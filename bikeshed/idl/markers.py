@@ -110,6 +110,7 @@ class IDLTreeBuilder:
         self._lineOffset: int = 1
         self._symbolTable: dict[str, widlparser.Construct] | None = None
         self._ui: IDLUI | None = None
+        self.idlElements: list[t.ElementT] = []
 
     def buildInto(self, container: t.ElementT, widl: widlparser.parser.Parser) -> None:
         self.buildIntoConstructs(container, widl.constructs)
@@ -133,6 +134,7 @@ class IDLTreeBuilder:
         self._lineOffset = 1
         self._symbolTable = symbolTable
         self._ui = ui
+        self.idlElements = []
         self._visitChildren(generator.children, None)
         self._flushText()
         self._parentEl = None
@@ -189,6 +191,8 @@ class IDLTreeBuilder:
         tag, attrs = spec
         child = etree.SubElement(self._parentEl, tag, attrs)
         child.text = text
+        if tag == "idl":
+            self.idlElements.append(child)
         self._lastChild = child
 
     def _emitWrapped(

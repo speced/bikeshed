@@ -150,6 +150,8 @@ class Spec:
         self.macros: t.DefaultDict[str, str] = defaultdict(defaultMacro)
 
         self.widl: widlparser.Parser = idl.getParser()
+        self.pendingIdlBlocks: list[tuple[t.ElementT, list[t.ElementT]]] = []
+        self.pendingCddlEls: list[t.ElementT] = []
 
         self.languages: dict[str, language.Language] = fetchLanguages(self.dataFile)
         self.doctypes: doctypes.DoctypeManager = fetchDoctypes(self.dataFile)

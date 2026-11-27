@@ -43,6 +43,7 @@ class CDDLBuilder:
         self.currentParameters = set()
         self.defined = set()
         self.definedNonParams = {}
+        self.cddlElements: list[t.ElementT] = []
         self._container: t.ElementT | None = None
         self._textBuf: list[str] = []
         self._lastChild: t.ElementT | None = None
@@ -80,12 +81,13 @@ class CDDLBuilder:
             if serialized:
                 self._textBuf.append(serialized)
 
-    def _emitElement(self, tag: str, attrs: dict[str, str], text: str) -> None:
+    def _emitElement(self, tag: str, attrs: dict[str, str], text: str) -> t.ElementT:
         self._flushText()
         assert self._container is not None
         child = etree.SubElement(self._container, tag, attrs)
         child.text = text
         self._lastChild = child
+        return child
 
     def _recordDefinition(self, type: str, name: str, dfnFor: str | None = None) -> bool:
         exactKey = (type, name, dfnFor)
@@ -113,7 +115,7 @@ class CDDLBuilder:
             attrs = {"bs-cddl-type": cddlType, "bs-lt": lt}
         else:
             attrs = {"bs-cddl-type": cddlType, "bs-cddl-for": dfnFor, "bs-lt": lt}
-        self._emitElement("cddl", attrs, name)
+        self.cddlElements.append(self._emitElement("cddl", attrs, name))
 
     def _emitValue(
         self,
@@ -344,6 +346,7 @@ def findCDDLBlocks(doc: t.SpecT) -> list[t.ElementT]:
 
 
 def markupCDDL(doc: t.SpecT) -> None:
+    doc.pendingCddlEls.clear()
     cddlEls = findCDDLBlocks(doc)
     if not cddlEls:
         return
@@ -360,16 +363,21 @@ def markupCDDL(doc: t.SpecT) -> None:
                     f"{err}\nInvalid CDDL block (first 100 characters):\n{text[0:100]}{'...' if len(text) > 100 else ''}",
                 )
         h.addClass(doc, el, "highlight")
+    doc.pendingCddlEls = builder.cddlElements
     doc.extraJC.addCDDLHighlighting()
 
 
-def markupCDDLBlock(pre: t.ElementT, doc: t.SpecT) -> set[t.ElementT]:
+def resolveCDDLElements(
+    cddlEls: t.Iterable[t.ElementT],
+    doc: t.SpecT,
+) -> tuple[list[t.ElementT], set[t.ElementT]]:
     """
-    Convert <cddl> blocks into "dfn" or links.
+    Convert <cddl> elements into "dfn" or links.
     """
+    newDfns: list[t.ElementT] = []
     localDfns: set[t.ElementT] = set()
 
-    for el in list(h.treeElements(pre, "cddl")):
+    for el in cddlEls:
         # Prefix CDDL types with "cddl-" to avoid confusion with other
         # types (notably CSS ones such as "value")
         cddlType = "cddl-" + (el.get("bs-cddl-type") or "")
@@ -406,6 +414,7 @@ def markupCDDLBlock(pre: t.ElementT, doc: t.SpecT) -> set[t.ElementT]:
                 h.removeAttr(el, "bs-lt")
             if cddlFor:
                 el.set("data-dfn-for", cddlFor)
+            newDfns.append(el)
         else:
             # Copy over the auto-generated linking text to the manual dfn.
             dfn = ref.el
@@ -425,7 +434,7 @@ def markupCDDLBlock(pre: t.ElementT, doc: t.SpecT) -> set[t.ElementT]:
             if el.get("id"):
                 # ID was defensively added by the Marker.
                 del el.attrib["id"]
-    return localDfns
+    return newDfns, localDfns
 
 
 def combineCDDLLinkingTexts(t1: str | None, t2: str | None) -> str:
@@ -440,26 +449,13 @@ def combineCDDLLinkingTexts(t1: str | None, t2: str | None) -> str:
 
 
 def processCDDL(doc: t.SpecT) -> None:
-    cddlBlocks = findCDDLBlocks(doc)
-    if not cddlBlocks:
+    if not doc.pendingCddlEls:
         return
 
-    localDfns: set[t.ElementT] = set()
-    for pre in cddlBlocks:
-        if h.isNormative(doc, pre):
-            localDfns.update(markupCDDLBlock(pre, doc))
-
-    cddlDfns: list[t.ElementT] = []
-    seenDfns: set[t.ElementT] = set()
-    for pre in cddlBlocks:
-        for dfn in h.treeElements(pre, "dfn"):
-            if dfn not in seenDfns:
-                seenDfns.add(dfn)
-                cddlDfns.append(dfn)
-    for dfn in localDfns:
-        if dfn not in seenDfns:
-            seenDfns.add(dfn)
-            cddlDfns.append(dfn)
+    cddlDfns, localDfns = resolveCDDLElements(doc.pendingCddlEls, doc)
+    doc.pendingCddlEls.clear()
+    if localDfns:
+        cddlDfns.extend(localDfns)
     if not cddlDfns:
         return
 
