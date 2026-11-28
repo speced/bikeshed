@@ -45,7 +45,7 @@ class Serializer:
         Serializes a bespoke Python `Element` tree into an HTML string.
 
         Because `Element` separates HTML attributes (`attrs`), CSS classes (`classes`),
-        and internal Bikeshed metadata (`bs`, `lineNumber`, `parseContext`), serialization
+        and internal Bikeshed metadata (promoted `bs-*` slots and `rareBs`), serialization
         never inspects or filters `bs-*` attributes, hits bare `<tag>` in O(1) whenever
         `not el.attrs and el.classes is None`, and walks `el.children` directly without
         LXML `.text`/`.tail` juggling or O(N) `len(el)` calls.
@@ -66,11 +66,7 @@ class Serializer:
         multiClassCache: dict[str, str] = {}
 
         def _getTagInfo(rawTag: str) -> TagInfoT:
-            tag = rawTag
-            if "{" in tag:
-                tag = tag.partition("}")[2]
-            if tag == "clippath":
-                tag = "clipPath"
+            tag = "clipPath" if rawTag == "clippath" else rawTag
             if tag in elements.VOID_ELEMENTS:
                 kind = 1
             elif tag in elements.RAW_ELEMENTS:
@@ -137,10 +133,6 @@ class Serializer:
                 return res
 
         def _formatAttr(k: str, v: str) -> str:
-            if "{" in k:
-                k = k.partition("}")[2]
-                if k.startswith("bs-"):
-                    return ""
             if k == "viewbox":
                 k = "viewBox"
             elif k == "clippath":
@@ -168,10 +160,6 @@ class Serializer:
             nAttrs = len(attrs)
             if nAttrs == 1:
                 for k, v in attrs.items():
-                    if "{" in k:
-                        k = k.partition("}")[2]
-                        if k.startswith("bs-"):
-                            return f"<{tag}{_formatClasses(classes)}>" if classes is not None else openTag
                     if k == "viewbox":
                         k = "viewBox"
                     elif k == "clippath":

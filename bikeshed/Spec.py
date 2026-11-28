@@ -143,6 +143,7 @@ class Spec:
         self.typeExpansions: dict[str, str | None] = {}
 
         self.cachedLinksFromHref: OrderedDict[str, list[t.ElementT]] = OrderedDict()
+        self.cachedLinkSectionNames: dict[t.ElementT, str | None] = {}
         self.informativeClassSet: frozenset[str] = frozenset(("note", "example", "non-normative", "informative"))
 
         defaultMacro: t.Callable[[], str] = lambda: "???"
@@ -428,6 +429,7 @@ class Spec:
         self.pendingIdlBlocks.clear()
         self.pendingCddlEls.clear()
         self.cachedLinksFromHref.clear()
+        self.cachedLinkSectionNames.clear()
         if hasattr(self, "fillContainers"):
             self.fillContainers.clear()
 

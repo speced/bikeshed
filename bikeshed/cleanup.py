@@ -47,12 +47,6 @@ def cleanupHTML(doc: t.SpecT) -> None:
     for el in h.findByTag(doc, "xmp", ordered=False):
         el.tag = "pre"
 
-    # If we accidentally recognized an autolink shortcut in SVG, kill it.
-    for el in h.findByTag(doc, "{http://www.w3.org/2000/svg}a", ordered=False):
-        if el.hasAttr("data-link-type"):
-            el.removeAttr("data-link-type")
-            el.tag = "{http://www.w3.org/2000/svg}tspan"
-
     # Add .algorithm to [data-algorithm] elements, for styling.
     for el in h.findByAttr(doc, "data-algorithm", ordered=False):
         el.addClass("algorithm")
@@ -66,22 +60,22 @@ def cleanupHTML(doc: t.SpecT) -> None:
     idlTypes = config.idlTypes
     cssClassTypes = _CSS_CLASS_TYPES
     for el in h.findByTag(doc, "dfn", ordered=False):
-        dfnType = el.get("data-dfn-type")
+        dfnType = el.attrs.get("data-dfn-type") if el.attrs is not None else None
         if dfnType in idlTypes:
             el.addClass("idl-code")
         if dfnType in cssClassTypes:
-            if not el.hasAncestor(lambda x: x.tag == "pre"):
+            if not el.hasAncestorTag("pre"):
                 el.addClass("css")
 
     nestedLinkWarnings: list[tuple[t.ElementT, t.ElementT]] = []
     for el in h.findByTag(doc, "a", ordered=False):
-        linkType = el.get("data-link-type")
+        linkType = el.attrs.get("data-link-type") if el.attrs is not None else None
         if linkType in idlTypes:
             el.addClass("idl-code")
         if linkType in cssClassTypes:
-            if not el.hasAncestor(lambda x: x.tag == "pre"):
+            if not el.hasAncestorTag("pre"):
                 el.addClass("css")
-        ancestor = el.closestAncestor(lambda x: x.tag == "a")
+        ancestor = el.closestAncestorTag("a")
         if ancestor is not None:
             nestedLinkWarnings.append((el, ancestor))
     if nestedLinkWarnings:
@@ -158,13 +152,7 @@ def cleanupHTML(doc: t.SpecT) -> None:
                     el.removeAttr(attrName)
 
     for el in strayHeadEls:
-        parent = el.parent
-        if parent is not None:
-            pos = parent.children.index(el)
-            if pos + 1 < len(parent.children):
-                nxt = parent.children[pos + 1]
-                if isinstance(nxt, str) and nxt.isspace():
-                    del parent.children[pos + 1]
+        el.removeTrailingWhitespaceSibling()
         head.appendElement(el)
     for el in styleScoped:
         parent = el.parent

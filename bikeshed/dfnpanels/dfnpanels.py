@@ -13,15 +13,16 @@ def addDfnPanels(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
     linksFromTargetId: OrderedDict[str, list[t.ElementT]] = OrderedDict()
     sectionNameFromLink = h.collectLinksWithSectionNames(doc)
     for a in sectionNameFromLink:
-        href = a.get("href")
-        if href is None:
+        attrs = a.attrs
+        if attrs is None:
             continue
-        if not href.startswith("#"):
+        href = attrs.get("href")
+        if href is None or not href.startswith("#"):
             continue
         linksFromTargetId.setdefault(href[1:], []).append(a)
     panelsJSON = doc.extraJC.addDfnPanels()
     for dfn in dfns:
-        id = dfn.get("id")
+        id = dfn.attrs.get("id") if dfn.attrs is not None else None
         dfnText = dfn.textContent()
         if not id:
             # Something went wrong, bail.
@@ -36,7 +37,7 @@ def addDfnPanels(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
         for text, els in refsFromSection.items():
             refsJson = []
             for el in els:
-                refID = el.get("id")
+                refID = el.attrs.get("id") if el.attrs is not None else None
                 if refID is None:
                     refID = f"ref-for-{id}"
                     el.set("id", h.safeID(doc, refID))
@@ -59,14 +60,17 @@ def addDfnPanels(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
 def addExternalDfnPanel(termEl: t.ElementT, ref: t.Ref, doc: t.SpecT) -> None:
     # Constructs "dfn panels" which show all the local references to an external term
 
-    # Calculate and cache the doc's links,
-    # so I'm not iterating the doc for links constantly.
+    # Calculate and cache the doc's external links and section names in one pass,
+    # so I'm not iterating the doc for links or walking headings constantly.
     if not doc.cachedLinksFromHref:
-        for a in h.findByTag(doc, "a"):
-            href = a.get("href")
-            if href is None:
+        sectionNames = h.collectLinksWithSectionNames(doc, collapseWhitespace=False, includeNestedLinks=True)
+        doc.cachedLinkSectionNames = sectionNames
+        for a in sectionNames:
+            attrs = a.attrs
+            if attrs is None:
                 continue
-            if href.startswith("#"):
+            href = attrs.get("href")
+            if href is None or href.startswith("#"):
                 continue
             doc.cachedLinksFromHref.setdefault(href, []).append(a)
 
@@ -76,9 +80,11 @@ def addExternalDfnPanel(termEl: t.ElementT, ref: t.Ref, doc: t.SpecT) -> None:
     panelsJSON = doc.extraJC.addDfnPanels()
 
     # Group the relevant links according to the section they're in.
+    sectionNames = doc.cachedLinkSectionNames
+    unnumberedSection = _t("Unnumbered Section")
     refsFromSection: OrderedDict[str, list[t.ElementT]] = OrderedDict()
     for link in doc.cachedLinksFromHref[ref.url]:
-        section = h.sectionName(doc, link) or _t("Unnumbered Section")
+        section = sectionNames.get(link) or unnumberedSection
         refsFromSection.setdefault(section, []).append(link)
 
     termEl.addClass("dfn-paneled")

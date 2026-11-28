@@ -41,20 +41,17 @@ class WptTitle:
 
 
 def _adjacentOnlyWhitespace(prevEl: t.ElementT, el: t.ElementT) -> bool:
+    if prevEl.nextSiblingElement() is not el:
+        return False
     parent = prevEl.parent
-    if parent is None or parent is not el.parent:
+    if parent is None:
         return False
     children = parent.children
     idx = children.index(prevEl)
     if idx + 1 < len(children) and children[idx + 1] is el:
         return True
-    if (
-        idx + 2 < len(children)
-        and isinstance(children[idx + 1], str)
-        and children[idx + 1].isspace()  # type: ignore[union-attr]
-        and children[idx + 2] is el
-    ):
-        return True
+    if idx + 2 < len(children) and isinstance(children[idx + 1], str) and children[idx + 2] is el:
+        return children[idx + 1].isspace()  # type: ignore[union-attr]
     return False
 
 

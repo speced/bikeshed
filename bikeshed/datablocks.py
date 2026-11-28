@@ -1283,7 +1283,6 @@ def fixManualDefTables(doc: t.SpecT) -> None:
         else:
             tag = "dfn"
             attr = "data-dfn-type"
-        tag = "a" if table.hasClass("partial") else "dfn"
         if table.hasClass("propdef"):
             type = "property"
         elif table.hasClass("descdef"):

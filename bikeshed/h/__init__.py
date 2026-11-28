@@ -41,7 +41,6 @@ from .dom import (
     isElement,
     isNode,
     isNormative,
-    isOddNode,
     linkTextsFromElement,
     outerHTML,
     parentElement,

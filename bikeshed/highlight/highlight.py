@@ -81,7 +81,7 @@ def determineHighlightLang(doc: t.SpecT, el: t.ElementT) -> str | t.Literal[Fals
     if el.tag == "code":
         # If an ancestor <pre> triggers highlighting, don't *also* trigger it
         # on a <code> descendant.
-        pre = el.closestAncestor(lambda x: h.tagName(x) in ("pre", "xmp"))
+        pre = el.closestAncestorTag("pre", "xmp")
         if pre is not None:
             preLang = determineHighlightLang(doc, pre)
             if preLang and preLang != "none":

@@ -42,15 +42,7 @@ def addAttributeInfoSpans(doc: t.SpecT) -> None:
         if dfn.get("data-dfn-for"):
             spanFor = dfn.get("data-dfn-for", "") + "/" + spanFor
         # If there's whitespace after the dfn, clear it out
-        parent = dfn.parent
-        if parent is not None:
-            idx = parent.children.index(dfn)
-            if (
-                idx + 1 < len(parent.children)
-                and isinstance(parent.children[idx + 1], str)
-                and parent.children[idx + 1].isspace()  # type: ignore[union-attr]
-            ):
-                del parent.children[idx + 1]
+        dfn.removeTrailingWhitespaceSibling()
         dfn.insertAfterText(", ", h.E.span({attrName: "", "bs-for": spanFor}))
 
 

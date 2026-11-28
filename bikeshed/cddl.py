@@ -79,7 +79,7 @@ class CDDLBuilder:
         assert self._container is not None
         child = h.Element(tag, attrs)
         if text:
-            child.children.append(text)
+            child.appendText(text)
         self._container.appendElement(child)
         return child
 

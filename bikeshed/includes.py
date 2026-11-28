@@ -86,8 +86,7 @@ def handleBikeshedInclude(el: t.ElementT, doc: t.SpecT) -> None:
             if childInclude.hasClass("include"):
                 childInclude.set("bs-hash", hash)
                 childInclude.set("bs-depth", str(depth + 1))
-        el.replaceWith(subtree)
-        subtree.replaceWithContents()
+        el.replaceWith(*subtree.clearChildren())
     else:
         m.die(
             "Whoops, an include block didn't get parsed correctly, so I can't include anything.",

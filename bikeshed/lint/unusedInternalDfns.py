@@ -11,8 +11,23 @@ def unusedInternalDfns(doc: t.SpecT) -> None:
     In particular, this'll probably help find *untagged* dfns that are defaulting to noexport.
     """
     noexportDfns = [el for el in h.findDfns(doc) if warnAboutUnused(el)]
+    if not noexportDfns:
+        return
 
-    localHrefs = {el.get("href", "")[1:] for el in h.findByTag(doc, "a", ordered=False) if local(el)}
+    hasIndex = h.hasByClass(doc, "index")
+    localHrefs: set[str] = set()
+    for el in h.findByTag(doc, "a", ordered=False):
+        attrs = el.attrs
+        if attrs is None:
+            continue
+        href = attrs.get("href")
+        if href is None or not href.startswith("#"):
+            continue
+        if el.classes is not None and "self-link" in el.classes:
+            continue
+        if hasIndex and el.hasAncestorClass("index"):
+            continue
+        localHrefs.add(href[1:])
 
     for el in noexportDfns:
         if el.get("id") not in localHrefs:
@@ -24,12 +39,3 @@ def unusedInternalDfns(doc: t.SpecT) -> None:
 
 def warnAboutUnused(el: t.ElementT) -> bool:
     return el.get("data-noexport") == "by-default" and el.get("data-dfn-type") not in config.unexportedIgnorableTypes
-
-
-def local(el: t.ElementT) -> bool:
-    return (
-        el.get("href") is not None
-        and el.get("href", "").startswith("#")
-        and not el.hasClass("self-link")
-        and el.closestAncestor(lambda x: x.hasClass("index")) is None
-    )

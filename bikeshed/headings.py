@@ -31,9 +31,7 @@ def processHeadings(doc: t.SpecT, scope: str = "doc") -> None:
 
 def resetHeadings(headings: list[t.ElementT]) -> None:
     for header in headings:
-        content = h.E.span({"class": "content"})
-        content.replaceContents(header)
-        header.appendChild(content)
+        header.wrapContents(h.E.span({"class": "content"}))
 
 
 def addHeadingIds(doc: t.SpecT, headings: list[t.ElementT]) -> None:

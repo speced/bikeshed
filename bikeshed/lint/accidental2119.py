@@ -24,24 +24,17 @@ def accidental2119(doc: t.SpecT) -> None:
         return
 
     body = doc.body
-    elType = h.Element
     keywordsSearch = _KEYWORDS_RE.search
 
-    def inBody(el: t.ElementT) -> bool:
-        cur: t.ElementT | None = el
-        while cur is not None:
-            if cur is body:
-                return True
-            cur = cur.parent
-        return False
-
-    def hasNonNormativeAncestor(el: t.ElementT) -> bool:
+    def isTopLevelNonNormInBody(el: t.ElementT) -> bool:
+        if el is body:
+            return True
         cur = el.parent
         while cur is not None:
             if cur.classes and not cur.classes.isdisjoint(informativeClasses):
-                return True
-            if cur is body:
                 return False
+            if cur is body:
+                return True
             cur = cur.parent
         return False
 
@@ -60,10 +53,9 @@ def accidental2119(doc: t.SpecT) -> None:
                         f"RFC2119 keyword in non-normative section (use: might, can, has to, or override with <span class=allow-2119>): {child}",
                         el=el,
                     )
-        for child in el.children:
-            if isinstance(child, elType):
-                searchFor2119(child)
+        for childEl in el.childElements():
+            searchFor2119(childEl)
 
     for root in nonNormRoots:
-        if inBody(root) and not hasNonNormativeAncestor(root):
+        if isTopLevelNonNormInBody(root):
             searchFor2119(root)

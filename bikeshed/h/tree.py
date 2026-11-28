@@ -58,27 +58,36 @@ PROMOTED_BS_ATTRS: frozenset[str] = frozenset(
 )
 
 
-def _orderKey(el: Element) -> list[float]:
+def _orderKey(el: Element) -> tuple[float, ...]:
     """
     Compute the lexicographic document-order path of `el` from root using per-parent
     monotonic `_sibOrder` floats. Runs in O(depth) (~2-6 hops) with zero full-tree walks.
     """
-    parent = el.parent
-    if parent is None:
-        return []
-    gp = parent.parent
-    if gp is None:
-        return [el._sibOrder]
-    ggp = gp.parent
-    if ggp is None:
-        return [parent._sibOrder, el._sibOrder]
-    path = [el._sibOrder, parent._sibOrder, gp._sibOrder]
-    cur = ggp
+    p1 = el.parent
+    if p1 is None:
+        return ()
+    p2 = p1.parent
+    if p2 is None:
+        return (el._sibOrder,)
+    p3 = p2.parent
+    if p3 is None:
+        return (p1._sibOrder, el._sibOrder)
+    p4 = p3.parent
+    if p4 is None:
+        return (p2._sibOrder, p1._sibOrder, el._sibOrder)
+    p5 = p4.parent
+    if p5 is None:
+        return (p3._sibOrder, p2._sibOrder, p1._sibOrder, el._sibOrder)
+    p6 = p5.parent
+    if p6 is None:
+        return (p4._sibOrder, p3._sibOrder, p2._sibOrder, p1._sibOrder, el._sibOrder)
+    path = [el._sibOrder, p1._sibOrder, p2._sibOrder, p3._sibOrder, p4._sibOrder, p5._sibOrder]
+    cur = p6
     while cur.parent is not None:
         path.append(cur._sibOrder)
         cur = cur.parent
     path.reverse()
-    return path
+    return tuple(path)
 
 
 def _renumberChildOrders(parent: Element) -> None:
@@ -470,6 +479,8 @@ class Element:
         return self
 
     def renameAttr(self, oldAttr: str, newAttr: str) -> Element:
+        if oldAttr == newAttr:
+            return self
         val = self.get(oldAttr)
         if val is not None:
             self.set(newAttr, val)
@@ -553,10 +564,29 @@ class Element:
             target.bsIgnore = True
         if self.classes is not None:
             if mergeClass and target.classes is not None:
+                idx = target.index
+                changed = False
                 for c in self.classes:
-                    target.addClass(c)
+                    if c not in target.classes:
+                        target.classes.add(c)
+                        changed = True
+                        if idx is not None:
+                            idx.onClassAdded(target, c)
+                if changed and target._normative is not None:
+                    target.invalidateNormative()
             else:
-                target.set("class", " ".join(self.classes))
+                newClasses = self.classes.copy()
+                oldClasses = target.classes
+                target.classes = newClasses
+                idx = target.index
+                if idx is not None:
+                    if oldClasses:
+                        for c in oldClasses - newClasses:
+                            idx.onClassRemoved(target, c)
+                    for c in newClasses - oldClasses if oldClasses else newClasses:
+                        idx.onClassAdded(target, c)
+                if target._normative is not None:
+                    target.invalidateNormative()
         return target
 
     def treeAttr(self, attrName: str) -> str | None:
@@ -598,7 +628,7 @@ class Element:
         return self.classes is not None and cls in self.classes
 
     def addClass(self, cls: str) -> Element:
-        if " " in cls:
+        if " " in cls or "\t" in cls or "\n" in cls:
             tokens = cls.split()
             if not tokens:
                 return self
@@ -854,14 +884,88 @@ class Element:
         return self
 
     def replaceWith(self, *replacements: t.NodeT) -> t.NodeT | None:
+        if not replacements:
+            self.remove()
+            return None
         if len(replacements) == 1 and self is replacements[0]:
             # Sometimes we replace a node.... with itself
             return self
-        self.insertBefore(*replacements)
-        self.remove()
-        if replacements:
+        parent = self.parent
+        assert parent is not None
+        # Detach any attached replacement elements other than `self` first so `pos` stays valid.
+        for n in replacements:
+            if isinstance(n, Element) and n is not self and n.parent is not None:
+                n.remove()
+
+        pChildren = parent.children
+        pos = pChildren.index(self)
+        prevEl = self._prevEl
+        nextEl = self._nextEl
+        if prevEl is not None:
+            prevEl._nextEl = nextEl
+        else:
+            parent._firstChildEl = nextEl
+        if nextEl is not None:
+            nextEl._prevEl = prevEl
+        else:
+            parent._lastChildEl = prevEl
+        self._prevEl = None
+        self._nextEl = None
+        self.parent = None
+        idx = self.index
+        if idx is not None:
+            idx.detachSubtree(self)
+
+        # Normalize replacements (skip empty strings, coalesce adjacent strings).
+        nodes: list[t.NodeT] = []
+        for n in replacements:
+            if isinstance(n, Element):
+                nodes.append(n)
+            elif n:
+                if nodes and isinstance(nodes[-1], str):
+                    nodes[-1] += n
+                else:
+                    nodes.append(n)
+
+        if not nodes:
+            del pChildren[pos]
+            if 0 < pos < len(pChildren) and isinstance(pChildren[pos - 1], str) and isinstance(pChildren[pos], str):
+                pChildren[pos - 1] += pChildren.pop(pos)  # type: ignore[operator]
             return replacements[0]
-        return None
+
+        start = pos
+        end = pos + 1
+        if end < len(pChildren) and isinstance(nodes[-1], str) and isinstance(pChildren[end], str):
+            nodes[-1] += pChildren[end]  # type: ignore[operator]
+            end += 1
+        if start > 0 and isinstance(nodes[0], str) and isinstance(pChildren[start - 1], str):
+            nodes[0] = pChildren[start - 1] + nodes[0]  # type: ignore[operator]
+            start -= 1
+        pChildren[start:end] = nodes
+
+        newEls = [n for n in nodes if isinstance(n, Element)]
+        if newEls:
+            for el in newEls:
+                el.parent = parent
+            parent._linkInsertElsBefore(newEls, nextEl)
+            pIdx = parent.index
+            if pIdx is not None:
+                for el in newEls:
+                    pIdx.attachSubtree(el)
+        return replacements[0]
+
+    def removeTrailingWhitespaceSibling(self) -> Element:
+        """Remove an immediately following whitespace-only text sibling in `self.parent.children`, if any."""
+        parent = self.parent
+        if parent is None:
+            return self
+        children = parent.children
+        pos = children.index(self)
+        if pos + 1 < len(children):
+            nxt = children[pos + 1]
+            if isinstance(nxt, str) and nxt.isspace():
+                del children[pos + 1]
+        return self
 
     def replaceWithContents(self) -> t.NodeT | None:
         return self.replaceWith(*self.clearChildren())
@@ -1021,6 +1125,21 @@ class Element:
             cur = cur.parent
         return None
 
+    def closestAncestorTag(self, *tags: str) -> Element | None:
+        cur = self.parent
+        if len(tags) == 1:
+            target = tags[0]
+            while cur is not None:
+                if cur._tag == target:
+                    return cur
+                cur = cur.parent
+            return None
+        while cur is not None:
+            if cur._tag in tags:
+                return cur
+            cur = cur.parent
+        return None
+
     def filterAncestors(self, pred: t.Callable[[Element], bool]) -> t.Iterator[Element]:
         cur = self.parent
         while cur is not None:
@@ -1032,6 +1151,17 @@ class Element:
         cur = self.parent
         while cur is not None:
             if pred(cur):
+                return True
+            cur = cur.parent
+        return False
+
+    def hasAncestorTag(self, *tags: str) -> bool:
+        return self.closestAncestorTag(*tags) is not None
+
+    def hasAncestorClass(self, cls: str) -> bool:
+        cur = self.parent
+        while cur is not None:
+            if cur.classes is not None and cls in cur.classes:
                 return True
             cur = cur.parent
         return False
@@ -1114,8 +1244,17 @@ class Element:
         children = self.children
         if not children:
             return ""
-        if len(children) == 1 and isinstance(children[0], str):
-            return children[0]
+        if len(children) == 1:
+            c0 = children[0]
+            if isinstance(c0, str):
+                return c0
+            if not exact and c0.bsDeco:
+                return ""
+            c0Children = c0.children
+            if not c0Children:
+                return ""
+            if len(c0Children) == 1 and isinstance(c0Children[0], str):
+                return c0Children[0]
         parts: list[str] = []
         stack: list[Element | str] = list(reversed(children))
         if exact:
@@ -1134,6 +1273,10 @@ class Element:
                         stack.extend(reversed(item.children))
                 else:
                     parts.append(item)
+        if not parts:
+            return ""
+        if len(parts) == 1:
+            return parts[0]
         return "".join(parts)
 
     def fixSurroundingTypography(self) -> Element:
@@ -1279,70 +1422,13 @@ class DocumentIndex:
     def attachSubtree(self, root: Element) -> None:
         """Attach `root` and all its descendants to this index."""
         byTag = self.byTag
-        byClass = self.byClass
-        langClassEls = self.langClassEls
-        byId = self.byId
-        dupeIds = self.dupeIds
-        byAttr = self.byAttr
-        byBs = self.byBs
         dirtyTags = self.dirtyTags
-        dirtyClasses = self.dirtyClasses
-        dirtyAttrs = self.dirtyAttrs
-        dirtyBs = self.dirtyBs
-        dirtyIds = self.dirtyIds
         indexedAttrs = INDEXED_ATTRS
         indexedBs = INDEXED_BS_ATTRS
 
-        # Fast path for leaf elements (the vast majority of dynamic insertions).
-        if root._firstChildEl is None:
-            root.index = self
-            root._normative = None
-            tag = root._tag
-            tb = byTag[tag]
-            tb[root] = None
-            if len(tb) > 1:
-                dirtyTags.add(tag)
-            classes = root.classes
-            if classes:
-                for c in classes:
-                    cb = byClass[c]
-                    cb[root] = None
-                    if len(cb) > 1:
-                        dirtyClasses.add(c)
-                    if "lang" in c and ("lang-" in c or "language-" in c):
-                        langClassEls[root] = None
-                        if len(langClassEls) > 1:
-                            self.dirtyLangClass = True
-            attrs = root.attrs
-            if attrs:
-                if "id" in attrs:
-                    idVal = attrs["id"]
-                    ib = byId.get(idVal)
-                    if ib is None:
-                        byId[idVal] = {root: None}
-                    else:
-                        ib[root] = None
-                        dupeIds.add(idVal)
-                        dirtyIds.add(idVal)
-                for k in attrs:
-                    if k in indexedAttrs:
-                        ab = byAttr[k]
-                        ab[root] = None
-                        if len(ab) > 1:
-                            dirtyAttrs.add(k)
-            rareBs = root.rareBs
-            if rareBs:
-                for k in rareBs:
-                    if k in indexedBs:
-                        bb = byBs[k]
-                        bb[root] = None
-                        if len(bb) > 1:
-                            dirtyBs.add(k)
-            return
-
-        stack = [root]
-        while stack:
-            node = stack.pop()
+        node = root
+        stack: list[Element] | None = None
+        while True:
             node.index = self
             node._normative = None
 
@@ -1354,12 +1440,15 @@ class DocumentIndex:
 
             classes = node.classes
             if classes:
+                byClass = self.byClass
+                dirtyClasses = self.dirtyClasses
                 for c in classes:
                     cb = byClass[c]
                     cb[node] = None
                     if len(cb) > 1:
                         dirtyClasses.add(c)
                     if "lang" in c and ("lang-" in c or "language-" in c):
+                        langClassEls = self.langClassEls
                         langClassEls[node] = None
                         if len(langClassEls) > 1:
                             self.dirtyLangClass = True
@@ -1368,13 +1457,16 @@ class DocumentIndex:
             if attrs:
                 if "id" in attrs:
                     idVal = attrs["id"]
+                    byId = self.byId
                     ib = byId.get(idVal)
                     if ib is None:
                         byId[idVal] = {node: None}
                     else:
                         ib[node] = None
-                        dupeIds.add(idVal)
-                        dirtyIds.add(idVal)
+                        self.dupeIds.add(idVal)
+                        self.dirtyIds.add(idVal)
+                byAttr = self.byAttr
+                dirtyAttrs = self.dirtyAttrs
                 for k in attrs:
                     if k in indexedAttrs:
                         ab = byAttr[k]
@@ -1384,6 +1476,8 @@ class DocumentIndex:
 
             rareBs = node.rareBs
             if rareBs:
+                byBs = self.byBs
+                dirtyBs = self.dirtyBs
                 for k in rareBs:
                     if k in indexedBs:
                         bb = byBs[k]
@@ -1392,57 +1486,25 @@ class DocumentIndex:
                             dirtyBs.add(k)
 
             cur = node._lastChildEl
-            while cur is not None:
-                stack.append(cur)
-                cur = cur._prevEl
+            if cur is not None:
+                if stack is None:
+                    stack = []
+                while cur is not None:
+                    stack.append(cur)
+                    cur = cur._prevEl
+            if not stack:
+                break
+            node = stack.pop()
 
     def detachSubtree(self, root: Element) -> None:
         """Detach `root` and all its descendants from this index (preserving order of remaining entries)."""
         byTag = self.byTag
-        byClass = self.byClass
-        langClassEls = self.langClassEls
-        byId = self.byId
-        dupeIds = self.dupeIds
-        byAttr = self.byAttr
-        byBs = self.byBs
         indexedAttrs = INDEXED_ATTRS
         indexedBs = INDEXED_BS_ATTRS
 
-        if root._firstChildEl is None:
-            root.index = None
-            root._normative = None
-            byTag[root._tag].pop(root, None)
-            classes = root.classes
-            if classes:
-                for c in classes:
-                    byClass[c].pop(root, None)
-                    if "lang" in c and ("lang-" in c or "language-" in c):
-                        langClassEls.pop(root, None)
-            attrs = root.attrs
-            if attrs:
-                if "id" in attrs:
-                    idVal = attrs["id"]
-                    ib = byId.get(idVal)
-                    if ib is not None:
-                        ib.pop(root, None)
-                        if not ib:
-                            del byId[idVal]
-                            dupeIds.discard(idVal)
-                        elif len(ib) == 1:
-                            dupeIds.discard(idVal)
-                for k in attrs:
-                    if k in indexedAttrs:
-                        byAttr[k].pop(root, None)
-            rareBs = root.rareBs
-            if rareBs:
-                for k in rareBs:
-                    if k in indexedBs:
-                        byBs[k].pop(root, None)
-            return
-
-        stack = [root]
-        while stack:
-            node = stack.pop()
+        node = root
+        stack: list[Element] | None = None
+        while True:
             node.index = None
             node._normative = None
 
@@ -1450,37 +1512,47 @@ class DocumentIndex:
 
             classes = node.classes
             if classes:
+                byClass = self.byClass
                 for c in classes:
                     byClass[c].pop(node, None)
                     if "lang" in c and ("lang-" in c or "language-" in c):
-                        langClassEls.pop(node, None)
+                        self.langClassEls.pop(node, None)
 
             attrs = node.attrs
             if attrs:
                 if "id" in attrs:
                     idVal = attrs["id"]
+                    byId = self.byId
                     ib = byId.get(idVal)
                     if ib is not None:
                         ib.pop(node, None)
                         if not ib:
                             del byId[idVal]
-                            dupeIds.discard(idVal)
+                            self.dupeIds.discard(idVal)
                         elif len(ib) == 1:
-                            dupeIds.discard(idVal)
+                            self.dupeIds.discard(idVal)
+                byAttr = self.byAttr
                 for k in attrs:
                     if k in indexedAttrs:
                         byAttr[k].pop(node, None)
 
             rareBs = node.rareBs
             if rareBs:
+                byBs = self.byBs
                 for k in rareBs:
                     if k in indexedBs:
                         byBs[k].pop(node, None)
 
             cur = node._lastChildEl
-            while cur is not None:
-                stack.append(cur)
-                cur = cur._prevEl
+            if cur is not None:
+                if stack is None:
+                    stack = []
+                while cur is not None:
+                    stack.append(cur)
+                    cur = cur._prevEl
+            if not stack:
+                break
+            node = stack.pop()
 
     def onTagChange(self, el: Element, oldTag: str, newTag: str) -> None:
         self.byTag[oldTag].pop(el, None)
@@ -1494,7 +1566,7 @@ class DocumentIndex:
         cb[el] = None
         if len(cb) > 1 and not self.building:
             self.dirtyClasses.add(cls)
-        if "lang" in cls and ("lang-" in cls or "language-" in cls):
+        if "lang" in cls and ("lang-" in cls or "language-" in cls) and el not in self.langClassEls:
             self.langClassEls[el] = None
             if len(self.langClassEls) > 1 and not self.building:
                 self.dirtyLangClass = True
@@ -1550,18 +1622,26 @@ class DocumentIndex:
         res.sort(key=_orderKey)
         return res
 
-    def byTagOrdered(self, tag: str) -> list[Element]:
-        bucket = self.byTag.get(tag)
+    def _orderedBucket(
+        self,
+        buckets: dict[str, dict[Element, None]],
+        dirtySet: set[str],
+        key: str,
+    ) -> list[Element]:
+        bucket = buckets.get(key)
         if not bucket:
             return []
         if len(bucket) == 1:
             return list(bucket)
-        if tag in self.dirtyTags:
+        if key in dirtySet:
             ordered = sorted(bucket, key=_orderKey)
-            self.byTag[tag] = dict.fromkeys(ordered)
-            self.dirtyTags.discard(tag)
+            buckets[key] = dict.fromkeys(ordered)
+            dirtySet.discard(key)
             return ordered
         return list(bucket)
+
+    def byTagOrdered(self, tag: str) -> list[Element]:
+        return self._orderedBucket(self.byTag, self.dirtyTags, tag)
 
     def byTagsOrdered(self, *tags: str) -> list[Element]:
         if len(tags) == 1:
@@ -1580,17 +1660,7 @@ class DocumentIndex:
         return res
 
     def byClassOrdered(self, cls: str) -> list[Element]:
-        bucket = self.byClass.get(cls)
-        if not bucket:
-            return []
-        if len(bucket) == 1:
-            return list(bucket)
-        if cls in self.dirtyClasses:
-            ordered = sorted(bucket, key=_orderKey)
-            self.byClass[cls] = dict.fromkeys(ordered)
-            self.dirtyClasses.discard(cls)
-            return ordered
-        return list(bucket)
+        return self._orderedBucket(self.byClass, self.dirtyClasses, cls)
 
     def byClassesOrdered(self, *classes: str) -> list[Element]:
         if len(classes) == 1:
@@ -1610,30 +1680,10 @@ class DocumentIndex:
     def byAttrOrdered(self, attr: str) -> list[Element]:
         if attr == "id":
             return self.allWithIdOrdered()
-        bucket = self.byAttr.get(attr)
-        if not bucket:
-            return []
-        if len(bucket) == 1:
-            return list(bucket)
-        if attr in self.dirtyAttrs:
-            ordered = sorted(bucket, key=_orderKey)
-            self.byAttr[attr] = dict.fromkeys(ordered)
-            self.dirtyAttrs.discard(attr)
-            return ordered
-        return list(bucket)
+        return self._orderedBucket(self.byAttr, self.dirtyAttrs, attr)
 
     def byBsOrdered(self, bsAttr: str) -> list[Element]:
-        bucket = self.byBs.get(bsAttr)
-        if not bucket:
-            return []
-        if len(bucket) == 1:
-            return list(bucket)
-        if bsAttr in self.dirtyBs:
-            ordered = sorted(bucket, key=_orderKey)
-            self.byBs[bsAttr] = dict.fromkeys(ordered)
-            self.dirtyBs.discard(bsAttr)
-            return ordered
-        return list(bucket)
+        return self._orderedBucket(self.byBs, self.dirtyBs, bsAttr)
 
     def byLangClassOrdered(self) -> list[Element]:
         bucket = self.langClassEls
@@ -1649,17 +1699,7 @@ class DocumentIndex:
         return list(bucket)
 
     def byIdOrdered(self, idVal: str) -> list[Element]:
-        bucket = self.byId.get(idVal)
-        if not bucket:
-            return []
-        if len(bucket) == 1:
-            return list(bucket)
-        if idVal in self.dirtyIds:
-            ordered = sorted(bucket, key=_orderKey)
-            self.byId[idVal] = dict.fromkeys(ordered)
-            self.dirtyIds.discard(idVal)
-            return ordered
-        return list(bucket)
+        return self._orderedBucket(self.byId, self.dirtyIds, idVal)
 
     def allWithIdOrdered(self) -> list[Element]:
         if not self.byId:

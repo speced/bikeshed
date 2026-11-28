@@ -307,7 +307,7 @@ def _parseSimpleSelector(s: str, pos: int) -> tuple[_SimpleSelT, int]:
                 attrs.append((attrName, "", ""))
             else:
                 opStart = pos
-                if s[pos] in "^$*~|":
+                if pos < n and s[pos] in "^$*~|":
                     pos += 1
                 if pos < n and s[pos] == "=":
                     pos += 1
@@ -468,19 +468,19 @@ def _matchSimple(el: Element, simple: _SimpleSelT) -> bool:
                 if parent is None or parent.firstChildElement() is not el:
                     return False
             elif pseudo.startswith("nth-child:"):
-                parent = el.parent
-                if parent is None:
+                if el.parent is None:
                     return False
                 targetIdx = int(pseudo[10:])
-                count = 0
-                for sib in parent.children:
-                    if isinstance(sib, Element):
-                        count += 1
-                        if sib is el:
-                            if count != targetIdx:
-                                return False
-                            break
-                else:
+                if targetIdx < 1:
+                    return False
+                count = 1
+                cur = el._prevEl
+                while cur is not None:
+                    count += 1
+                    if count > targetIdx:
+                        return False
+                    cur = cur._prevEl
+                if count != targetIdx:
                     return False
     if nots:
         for neg in nots:
@@ -496,13 +496,15 @@ def _matchComplex(el: Element, branch: _ComplexSelT, root: Element) -> bool:
         return True
     cur = el
     for i in range(len(branch) - 1, 0, -1):
+        # Ancestor combinators must stay within `root` (though `root` itself can match an ancestor part).
+        if cur is root:
+            return False
         comb = branch[i][0]
         targetSimple = branch[i - 1][1]
         if comb == ">":
             parent = cur.parent
             if parent is None:
                 return False
-            # Ensure parent stays within root (root itself can match ancestor selectors in CSSSelector)
             if not _matchSimple(parent, targetSimple):
                 return False
             cur = parent
@@ -528,50 +530,56 @@ def _indexedCandidates(idx: DocumentIndex, simple: _SimpleSelT) -> list[Element]
     tag, idVal, classes, attrs, _, _ = simple
     if idVal is not None:
         return idx.byIdOrdered(idVal)
-    # Pick smallest bucket among classes, indexed attrs, indexed bs-attrs, and tag.
-    best: dict[Element, None] | None = None
+    # Pick smallest bucket among classes, indexed attrs, indexed bs-attrs, id, and tag.
+    bestLen: int | None = None
     bestKind: str = ""
     bestKey: str = ""
 
-    def consider(bucket: dict[Element, None] | None, kind: str, key: str) -> None:
-        nonlocal best, bestKind, bestKey
-        if bucket is None:
-            best = {}
+    def consider(bucket: dict[Element, None] | None, kind: str, key: str) -> bool:
+        """Consider `bucket` as candidate source; returns False if bucket is empty (impossible match)."""
+        nonlocal bestLen, bestKind, bestKey
+        if not bucket:
+            return False
+        blen = len(bucket)
+        if bestLen is None or blen < bestLen:
+            bestLen = blen
             bestKind = kind
             bestKey = key
-            return
-        if best is None or len(bucket) < len(best):
-            best = bucket
-            bestKind = kind
-            bestKey = key
+        return True
 
     if classes:
         for c in classes:
-            consider(idx.byClass.get(c), "class", c)
+            if not consider(idx.byClass.get(c), "class", c):
+                return []
     if attrs:
-        for attrName, op, _ in attrs:
+        for attrName, op, expected in attrs:
             if attrName == "id":
-                consider(None if not idx.byId else idx.byTag.get("__none__"), "id", "")
-                if idx.byId:
-                    best = None
+                if op == "=":
+                    return idx.byIdOrdered(expected)
+                if not idx.byId:
+                    return []
+                idCount = len(idx.byId)
+                if bestLen is None or idCount < bestLen:
+                    bestLen = idCount
                     bestKind = "allId"
                     bestKey = ""
-                    break
-            elif attrName == "class" and op == "*":
-                pass
+            elif attrName == "class" and op == "~=" and expected:
+                if not consider(idx.byClass.get(expected), "class", expected):
+                    return []
             elif attrName in INDEXED_BS_ATTRS:
-                consider(idx.byBs.get(attrName), "bs", attrName)
+                if not consider(idx.byBs.get(attrName), "bs", attrName):
+                    return []
             elif attrName in INDEXED_ATTRS:
-                consider(idx.byAttr.get(attrName), "attr", attrName)
+                if not consider(idx.byAttr.get(attrName), "attr", attrName):
+                    return []
     if tag is not None:
-        consider(idx.byTag.get(tag), "tag", tag)
+        if not consider(idx.byTag.get(tag), "tag", tag):
+            return []
 
     if bestKind == "":
         return None
     if bestKind == "allId":
         return idx.allWithIdOrdered()
-    if best is not None and len(best) == 0:
-        return []
     if bestKind == "class":
         return idx.byClassOrdered(bestKey)
     if bestKind == "bs":
@@ -643,7 +651,7 @@ def escapeCSSIdent(val: str) -> str:
         die("Programming error: can't escape an empty ident.")
         return ""
     ident = ""
-    firstCode = val[0]
+    firstCode = ord(val[0])
     for i, code in enumerate(ord(x) for x in val):
         if code == 0:
             die(f"Invalid character: the string '{val}' somehow has a NUL in it.")
@@ -664,7 +672,12 @@ def escapeCSSIdent(val: str) -> str:
     return ident
 
 
+_SAFE_URL_FRAG_RE = re.compile(r"^[!$&'()*+,\-./0-9:;=?@A-Z_a-z~]*\Z")
+
+
 def escapeUrlFrag(val: str) -> str:
+    if _SAFE_URL_FRAG_RE.match(val) is not None:
+        return val
     result = ""
     for char in val:
         if validUrlUnit(char):
@@ -692,7 +705,7 @@ def validUrlUnit(char: str) -> bool:
     else:
         if 0xD800 <= c <= 0xDFFF or 0xFDD0 <= c <= 0xFDEF:
             return False
-        if (c % 0xFFFF) in [0xFFFE, 0xFFFF]:
+        if (c & 0xFFFF) in (0xFFFE, 0xFFFF):
             # Last two bytes are FFFE or FFFF
             return False
         return True
@@ -706,6 +719,16 @@ def _formatOuterAttr(k: str, v: str) -> str:
     if '"' in v:
         v = v.replace('"', "&quot;")
     return f' {k}="{v}"'
+
+
+def _escapeOuterText(text: str) -> str:
+    if "&" in text:
+        text = text.replace("&", "&amp;")
+    if "<" in text:
+        text = text.replace("<", "&lt;")
+    if ">" in text:
+        text = text.replace(">", "&gt;")
+    return text
 
 
 def _serializeOuterHTML(el: Element) -> str:
@@ -731,14 +754,7 @@ def _serializeOuterHTML(el: Element) -> str:
             if isinstance(c, Element):
                 _emit(c)
             else:
-                text = c
-                if "&" in text:
-                    text = text.replace("&", "&amp;")
-                if "<" in text:
-                    text = text.replace("<", "&lt;")
-                if ">" in text:
-                    text = text.replace(">", "&gt;")
-                out.append(text)
+                out.append(_escapeOuterText(c))
         out.append(f"</{tag}>")
 
     _emit(el)
@@ -753,15 +769,11 @@ def innerHTML(el: t.ElementT | None) -> str:
         if isinstance(c, Element):
             parts.append(_serializeOuterHTML(c))
         else:
-            parts.append(c)
+            parts.append(_escapeOuterText(c))
     return "".join(parts)
 
 
-def outerHTML(
-    el: t.NodeT | None,
-    literal: bool = False,
-    with_tail: bool = False,  # pylint: disable=unused-argument
-) -> str:
+def outerHTML(el: t.NodeT | None, literal: bool = False) -> str:
     if el is None:
         return ""
     if isinstance(el, str):
@@ -809,13 +821,8 @@ def printNodeTree(node: t.NodeT | str, maxDepth: int | None = None, depth: int =
         if len(content) > 60:
             content = content[:60] + " [...]"
         return "#text: " + content
-    if isOddNode(node):
-        return outerHTML(node)
     subLines: list[list[str]] = []
-    if isinstance(node, list):
-        s = "[]"
-    else:
-        s = f"{serializeTag(node, includeBs=True, shortenAttrs=True)}"
+    s = f"{serializeTag(node, includeBs=True, shortenAttrs=True)}"
     if len(s) > 60:
         s = f"<{node._tag} [...]>"
         subLines.append([])
@@ -999,13 +1006,34 @@ def sectionName(doc: t.SpecT, el: t.ElementT) -> str | None:  # pylint: disable=
     Return the name of the nearest section to el,
     or None if that section isn't meant to be referenced.
     """
-    try:
-        h = next(relevantHeadings(el))
-    except StopIteration:
+    headingEls = elements.HEADING_ELEMENTS
+    heading: Element | None = None
+    sib = el._prevEl
+    while sib is not None:
+        if sib._tag in headingEls:
+            heading = sib
+            break
+        sib = sib._prevEl
+    if heading is None:
+        cur = el.parent
+        while cur is not None:
+            if cur._tag in headingEls:
+                heading = cur
+                break
+            sib = cur._prevEl
+            while sib is not None:
+                if sib._tag in headingEls:
+                    heading = sib
+                    break
+                sib = sib._prevEl
+            if heading is not None:
+                break
+            cur = cur.parent
+    if heading is None:
         return "Unnamed section"
-    if h.hasClass("no-ref"):
+    if heading.classes is not None and "no-ref" in heading.classes:
         return None
-    return h.textContent()
+    return heading.textContent()
 
 
 def collectLinksWithSectionNames(
@@ -1013,28 +1041,46 @@ def collectLinksWithSectionNames(
     root: t.ElementT | None = None,
     links: dict[t.ElementT, str | None] | None = None,
     name: str | None = "Unnamed section",
+    *,
+    collapseWhitespace: bool = True,
+    includeNestedLinks: bool = False,
 ) -> dict[t.ElementT, str | None]:
-    # Tree-walk to collect all links, and compute their section names
-    # along the way.
+    # Iterative tree-walk to collect all links and compute their nearest section names along the way.
     if links is None:
         links = {}
     if root is None:
         root = doc.body
     headingEls = elements.HEADING_ELEMENTS
-    for child in root.children:
-        if not isinstance(child, Element):
-            continue
-        ctag = child._tag
-        if ctag == "a":
-            links[child] = name
-            continue
-        if ctag in headingEls:
-            if child.classes is not None and "no-ref" in child.classes:
-                name = None
-            else:
-                name = _WS_RE.sub(" ", child.textContent().strip())
-        if child.children:
-            collectLinksWithSectionNames(doc, child, links, name)
+    wsSub = _WS_RE.sub
+    stack: list[tuple[Element, str | None]] = []
+    cur = root._firstChildEl
+    curName = name
+    while True:
+        while cur is not None:
+            ctag = cur._tag
+            if ctag == "a":
+                links[cur] = curName
+                if not includeNestedLinks:
+                    cur = cur._nextEl
+                    continue
+            elif ctag in headingEls:
+                if cur.classes is not None and "no-ref" in cur.classes:
+                    curName = None
+                elif collapseWhitespace:
+                    curName = wsSub(" ", cur.textContent().strip())
+                else:
+                    curName = cur.textContent()
+            firstChild = cur._firstChildEl
+            if firstChild is not None:
+                nxt = cur._nextEl
+                if nxt is not None:
+                    stack.append((nxt, curName))
+                cur = firstChild
+                continue
+            cur = cur._nextEl
+        if not stack:
+            break
+        cur, curName = stack.pop()
     return links
 
 
@@ -1063,10 +1109,6 @@ def isElement(node: t.Any) -> t.TypeIs[t.ElementT]:
 
 def isNode(node: t.Any) -> t.TypeIs[t.NodeT]:
     return isinstance(node, (Element, str))
-
-
-def isOddNode(node: t.Any) -> bool:
-    return not isinstance(node, (Element, str))
 
 
 def isNormative(doc: t.SpecT, el: t.ElementT) -> bool:
@@ -1174,10 +1216,14 @@ _ISSUE_ID_RE = re.compile(r"issue-[0-9a-fA-F]{8}$")
 
 def dedupIDs(doc: t.SpecT) -> None:
     idx = doc.document.index
+    hasTranslateIds = bool(doc.md.translateIDs)
+    dupesList: list[tuple[str, list[Element]]]
+    seenIds: set[str] | None = None
+
     if idx is not None:
         if not idx.dupeIds:
             return
-        dupesOrdered: list[tuple[list[float], str, list[Element]]] = []
+        dupesOrdered: list[tuple[tuple[float, ...], str, list[Element]]] = []
         for dupeId in list(idx.dupeIds):
             els = idx.byIdOrdered(dupeId)
             if len(els) > 1:
@@ -1185,94 +1231,67 @@ def dedupIDs(doc: t.SpecT) -> None:
         if not dupesOrdered:
             return
         dupesOrdered.sort(key=lambda x: x[0])
-        seenIds: set[str] = set(idx.byId.keys())
-        complaints: list[tuple[SortableLineNumber, str]] = []
-        for _, dupeId, els in dupesOrdered:
-            warnAboutDupes = not (dupeId.startswith("ref-for-") or _ISSUE_ID_RE.match(dupeId))
-            complaintEls: list[Element] = []
-            if warnAboutDupes:
-                for el in els:
-                    if el.bsSilentlyDedup:
-                        continue
-                    complaintEls.append(el)
-            dedupIndex = 1
-            for el in els[1:]:
-                altId = el.rareBs.get("bs-alternate-id") if el.rareBs is not None else None
-                if altId and altId not in seenIds:
-                    newId = safeID(doc, altId)
-                    el.set("id", newId)
-                    seenIds.add(altId)
-                    seenIds.add(newId)
-                    if el in complaintEls:
-                        complaintEls.remove(el)
-                    continue
-                altId = f"{dupeId}{circledDigits(dedupIndex)}"
-                while altId in seenIds:
-                    dedupIndex += 1
-                    altId = f"{dupeId}{circledDigits(dedupIndex)}"
-                dedupIndex += 1
-                newId = safeID(doc, altId)
-                el.set("id", newId)
-                seenIds.add(altId)
-                seenIds.add(newId)
-
-            if len(complaintEls) > 1:
-                elLocations = sorted(
-                    ((sortableLineNumber(approx := approximateLineNumber(el)), el, approx) for el in complaintEls),
-                    key=lambda x: x[0],
-                )
-                details = ", ".join(f"<{el._tag}> on line {approx}" for _, el, approx in elLocations)
-                complaints.append((elLocations[0][0], f"  '{dupeId}': {details}"))
-
-        if complaints:
-            complaints.sort(key=lambda x: x[0])
-            warn(
-                "Multiple elements have the same id; deduping, but these IDs may not be stable across revisions:\n"
-                + "\n".join(msg for _, msg in complaints),
-            )
-        return
-
-    # Fallback if somehow called without an index
-    firstSeen: dict[str, t.ElementT] = {}
-    dupes: dict[str, list[t.ElementT]] = {}
-    for el in doc.document.iterElements():
-        elId = el.get("id")
-        if elId is None:
-            continue
-        if elId in firstSeen:
-            if elId in dupes:
-                dupes[elId].append(el)
+        dupesList = [(dupeId, els) for _, dupeId, els in dupesOrdered]
+        # When translateIDs is empty, idx.byId is kept live by el.set("id", ...) so no copy is needed.
+        if hasTranslateIds:
+            seenIds = set(idx.byId.keys())
+    else:
+        firstSeen: dict[str, Element] = {}
+        dupes: dict[str, list[Element]] = {}
+        for el in doc.document.iterElements():
+            elId = el.get("id")
+            if elId is None:
+                continue
+            if elId in firstSeen:
+                if elId in dupes:
+                    dupes[elId].append(el)
+                else:
+                    dupes[elId] = [firstSeen[elId], el]
             else:
-                dupes[elId] = [firstSeen[elId], el]
-        else:
-            firstSeen[elId] = el
-    if not dupes:
-        return
-    complaints = []
-    for dupeId, els in dupes.items():
+                firstSeen[elId] = el
+        if not dupes:
+            return
+        dupesList = list(dupes.items())
+        seenIds = set(firstSeen.keys())
+
+    byId = idx.byId if idx is not None and seenIds is None else None
+    complaints: list[tuple[SortableLineNumber, str]] = []
+    for dupeId, els in dupesList:
         warnAboutDupes = not (dupeId.startswith("ref-for-") or _ISSUE_ID_RE.match(dupeId))
-        complaintEls = []
+        complaintEls: list[Element] = []
         if warnAboutDupes:
             for el in els:
-                if el.bsSilentlyDedup:
-                    continue
-                complaintEls.append(el)
+                if not el.bsSilentlyDedup:
+                    complaintEls.append(el)
         dedupIndex = 1
         for el in els[1:]:
             altId = el.rareBs.get("bs-alternate-id") if el.rareBs is not None else None
-            if altId and altId not in firstSeen:
-                el.set("id", safeID(doc, altId))
-                firstSeen[altId] = el
+            if altId and (altId not in byId if byId is not None else altId not in seenIds):  # type: ignore[operator]
+                newId = safeID(doc, altId) if hasTranslateIds else altId
+                el.set("id", newId)
+                if seenIds is not None:
+                    seenIds.add(altId)
+                    seenIds.add(newId)
                 if el in complaintEls:
                     complaintEls.remove(el)
                 continue
             altId = f"{dupeId}{circledDigits(dedupIndex)}"
-            while altId in firstSeen:
-                dedupIndex += 1
-                altId = f"{dupeId}{circledDigits(dedupIndex)}"
+            if byId is not None:
+                while altId in byId:
+                    dedupIndex += 1
+                    altId = f"{dupeId}{circledDigits(dedupIndex)}"
+            else:
+                assert seenIds is not None
+                while altId in seenIds:
+                    dedupIndex += 1
+                    altId = f"{dupeId}{circledDigits(dedupIndex)}"
             dedupIndex += 1
-            el.set("id", safeID(doc, altId))
-            firstSeen[altId] = el
+            newId = safeID(doc, altId) if hasTranslateIds else altId
+            el.set("id", newId)
+            if seenIds is not None:
+                seenIds.add(altId)
+                seenIds.add(newId)
+
         if len(complaintEls) > 1:
             elLocations = sorted(
                 ((sortableLineNumber(approx := approximateLineNumber(el)), el, approx) for el in complaintEls),
@@ -1280,6 +1299,7 @@ def dedupIDs(doc: t.SpecT) -> None:
             )
             details = ", ".join(f"<{el._tag}> on line {approx}" for _, el, approx in elLocations)
             complaints.append((elLocations[0][0], f"  '{dupeId}': {details}"))
+
     if complaints:
         complaints.sort(key=lambda x: x[0])
         warn(
@@ -1341,21 +1361,69 @@ def parseLineNumber(el: t.ElementT) -> int | None:
 
 
 _CIRCLED_DIGITS_TABLE = str.maketrans("0123456789", "⓪①②③④⑤⑥⑦⑧⑨")
+_CIRCLED_DIGITS: tuple[str, ...] = tuple(str(i).translate(_CIRCLED_DIGITS_TABLE) for i in range(256))
 
 
 def circledDigits(num: int) -> str:
     assert num >= 0
+    if num < 256:
+        return _CIRCLED_DIGITS[num]
     return str(num).translate(_CIRCLED_DIGITS_TABLE)
+
+
+def _bodyFastPathExcluded(el: Element, idx: DocumentIndex | None) -> tuple[bool, Element | None]:
+    """
+    Determine whether an indexed document-wide lookup can answer a query rooted at `el`.
+    Returns `(True, None)` when `el` is the document root, `(True, head)` when `el` is the
+    sole `<body>` sibling of `<head>` under `idx.root`, or `(False, None)` otherwise.
+    """
+    if idx is None or idx.root is None:
+        return False, None
+    root = idx.root
+    if el is root:
+        return True, None
+    if el.parent is root:
+        head = root._firstChildEl
+        if head is not None and head._nextEl is el and el._nextEl is None:
+            return True, head
+    return False, None
 
 
 def collectIds(el: t.ElementT, ids: dict[str, t.ElementT] | None = None) -> dict[str, t.ElementT]:
     if ids is None:
         ids = {}
     idx = el.index
-    if idx is not None and el is idx.root:
-        for idVal, bucket in idx.byId.items():
-            if idVal and idVal not in ids:
-                ids[idVal] = next(iter(bucket)) if len(bucket) == 1 else idx.byIdOrdered(idVal)[0]
+    useIndex, head = _bodyFastPathExcluded(el, idx)
+    if useIndex:
+        assert idx is not None
+        excluded: set[Element] | None = None
+        if head is not None:
+            ex: set[Element] = set()
+            root = idx.root
+            if root is not None and root.attrs is not None and "id" in root.attrs:
+                ex.add(root)
+            for hEl in head.iterElements():
+                if hEl.attrs is not None and "id" in hEl.attrs:
+                    ex.add(hEl)
+            if ex:
+                excluded = ex
+        if excluded is None:
+            for idVal, bucket in idx.byId.items():
+                if idVal and idVal not in ids:
+                    ids[idVal] = next(iter(bucket)) if len(bucket) == 1 else idx.byIdOrdered(idVal)[0]
+        else:
+            for idVal, bucket in idx.byId.items():
+                if not idVal or idVal in ids:
+                    continue
+                if len(bucket) == 1:
+                    cand = next(iter(bucket))
+                    if cand not in excluded:
+                        ids[idVal] = cand
+                else:
+                    for cand in idx.byIdOrdered(idVal):
+                        if cand not in excluded:
+                            ids[idVal] = cand
+                            break
         return ids
     for child in el.iterElements():
         if child.attrs is not None:
@@ -1369,18 +1437,23 @@ def collectAutolinks(el: t.ElementT, links: list[t.ElementT] | None = None) -> l
     if links is None:
         links = []
     idx = el.index
-    if idx is not None and idx.root is not None and (el is idx.root or el._tag == "body"):
-        head = idx.root.firstChildElement()
+    useIndex, head = _bodyFastPathExcluded(el, idx)
+    if useIndex:
+        assert idx is not None
+        excluded = set(head.iterElements("a", "bs-link")) if head is not None else None
+        if excluded is not None and not excluded:
+            excluded = None
         found: list[Element] = []
         if bsLinks := idx.byTag.get("bs-link"):
-            for child in bsLinks:
-                if el._tag == "body" and child.parent is head:
-                    continue
-                found.append(child)
+            if excluded is None:
+                found.extend(bsLinks)
+            else:
+                found.extend(child for child in bsLinks if child not in excluded)
         if aLinks := idx.byTag.get("a"):
             for child in aLinks:
-                if child.attrs is None or ("href" not in child.attrs and child.attrs.get("data-link-type") != "biblio"):
-                    if el._tag == "body" and child.parent is head:
+                attrs = child.attrs
+                if attrs is None or ("href" not in attrs and attrs.get("data-link-type") != "biblio"):
+                    if excluded is not None and child in excluded:
                         continue
                     found.append(child)
         if len(found) > 1:
@@ -1400,15 +1473,42 @@ def collectSyntaxHighlightables(el: t.ElementT, els: list[t.ElementT] | None = N
     if els is None:
         els = []
     idx = el.index
-    if idx is not None and idx.root is not None and (el is idx.root or el._tag == "body"):
-        head = idx.root.firstChildElement()
-        for child in idx.byTagsOrdered("xmp", "pre", "code"):
-            if el._tag == "body" and child.parent is head:
-                continue
-            els.append(child)
+    useIndex, head = _bodyFastPathExcluded(el, idx)
+    if useIndex:
+        assert idx is not None
+        excluded = set(head.iterElements("xmp", "pre", "code")) if head is not None else None
+        if excluded:
+            for child in idx.byTagsOrdered("xmp", "pre", "code"):
+                if child not in excluded:
+                    els.append(child)
+        else:
+            els.extend(idx.byTagsOrdered("xmp", "pre", "code"))
         return els
     els.extend(el.iterElements("xmp", "pre", "code"))
     return els
+
+
+def _attachFreshChildren(el: Element, children: tuple[t.NodeT | None, ...]) -> None:
+    """Fast-path child attachment for a freshly created, empty, detached `Element`."""
+    if len(children) == 1:
+        c0 = children[0]
+        if c0 is None:
+            return
+        if isinstance(c0, str):
+            if c0:
+                el.children.append(c0)
+            return
+        if c0.parent is not None:
+            c0.remove()
+        el.children.append(c0)
+        c0.parent = el
+        c0._prevEl = None
+        c0._nextEl = None
+        c0._sibOrder = 1.0
+        el._firstChildEl = c0
+        el._lastChildEl = c0
+        return
+    el.appendChild(*children, allowEmpty=True)
 
 
 def createElement(
@@ -1418,7 +1518,7 @@ def createElement(
 ) -> t.ElementT:
     el = Element(tag, attrs)
     if children:
-        el.appendChild(*children, allowEmpty=True)
+        _attachFreshChildren(el, children)
     return el
 
 
@@ -1443,13 +1543,27 @@ class ElementCreationHelper:
             *children: t.NodeT | None,
         ) -> t.ElementT:
             if attrsOrChild is None:
-                return createElement(name, None, *children)
+                el = Element(name)
+                if children:
+                    _attachFreshChildren(el, children)
+                return el
             if isinstance(attrsOrChild, dict):
-                return createElement(name, attrsOrChild, *children)
+                el = Element(name, attrsOrChild)
+                if children:
+                    _attachFreshChildren(el, children)
+                return el
             if isinstance(attrsOrChild, (Element, str)):
-                return createElement(name, None, attrsOrChild, *children)
+                el = Element(name)
+                if not children:
+                    _attachFreshChildren(el, (attrsOrChild,))
+                else:
+                    el.appendChild(attrsOrChild, *children, allowEmpty=True)
+                return el
             assert isinstance(attrsOrChild, t.Mapping)
-            return createElement(name, attrsOrChild, *children)
+            el = Element(name, attrsOrChild)
+            if children:
+                _attachFreshChildren(el, children)
+            return el
 
         setattr(self, attrName, _creater)
         return _creater

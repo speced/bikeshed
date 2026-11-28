@@ -33,19 +33,20 @@ def addImplicitAlgorithms(doc: t.SpecT) -> None:
 
 
 def checkVarHygiene(doc: t.SpecT) -> None:
-    def isAlgo(el: t.ElementT) -> bool:
-        return el.get("data-algorithm") is not None
+    hasAlgorithms = bool(h.findByAttr(doc, "data-algorithm", ordered=False))
 
     def nearestAlgo(el: t.ElementT) -> t.ElementT | None:
         # Find the nearest "algorithm" container,
         # either an ancestor with [algorithm] or the nearest heading with same.
-        if isAlgo(el):
-            return el
-        ancestor = el.closestAncestor(isAlgo)
-        if ancestor is not None:
-            return ancestor
+        if not hasAlgorithms:
+            return None
+        cur: t.ElementT | None = el
+        while cur is not None:
+            if cur.attrs is not None and "data-algorithm" in cur.attrs:
+                return cur
+            cur = cur.parent
         for heading in h.relevantHeadings(el):
-            if isAlgo(heading):
+            if heading.attrs is not None and "data-algorithm" in heading.attrs:
                 return heading
             break
         return None
@@ -55,8 +56,10 @@ def checkVarHygiene(doc: t.SpecT) -> None:
         algo = nearestAlgo(el)
         if algo is None:
             return None
-        algoName = algo.get("data-algorithm")
-        algoFor = algo.get("data-algorithm-for")
+        attrs = algo.attrs
+        assert attrs is not None
+        algoName = attrs.get("data-algorithm")
+        algoFor = attrs.get("data-algorithm-for")
         return f"'{algoName}'" + (f" for {algoFor}" if algoFor else "")
 
     # Look for vars that only show up once. These are probably typos.
