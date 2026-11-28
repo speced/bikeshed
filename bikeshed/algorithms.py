@@ -10,8 +10,10 @@ def addImplicitAlgorithms(doc: t.SpecT) -> None:
     # If a container has an empty `algorithm` attribute,
     # but it contains only a single `<dfn>`,
     # assume that the dfn is a description of the algorithm.
-    for el in h.findAll("[data-algorithm='']:not(h1):not(h2):not(h3):not(h4):not(h5):not(h6)", doc):
-        dfns = h.findAll("dfn", el)
+    for el in h.findByAttr(doc, "data-algorithm"):
+        if el.get("data-algorithm") != "" or el.tag in h.HEADING_ELEMENTS:
+            continue
+        dfns = h.findByTag(el, "dfn")
         if len(dfns) == 1:
             dfnName = h.firstLinkTextFromElement(dfns[0]) or ""
             el.set("data-algorithm", dfnName)
@@ -60,7 +62,9 @@ def checkVarHygiene(doc: t.SpecT) -> None:
     # Look for vars that only show up once. These are probably typos.
     varCounts: defaultdict[tuple[str, str | None], list[t.ElementT]] = defaultdict(list)
     atLeastOneAlgo = False
-    for el in h.findAll("var:not([bs-ignore])", doc):
+    for el in h.findByTag(doc, "var"):
+        if el.bs is not None and "bs-ignore" in el.bs:
+            continue
         var = h.foldWhitespace(h.textContent(el)).strip()
         algo = algoName(el)
         varCounts[(var, algo)].append(el)
@@ -84,7 +88,7 @@ def checkVarHygiene(doc: t.SpecT) -> None:
         addVarClickHighlighting(doc)
 
     # Look for algorithms that show up twice; these are errors.
-    for algo, count in Counter(algoName(el) for el in h.findAll("[data-algorithm]", doc)).items():
+    for algo, count in Counter(algoName(el) for el in h.findByAttr(doc, "data-algorithm")).items():
         if count > 1:
             m.die(f"Multiple declarations of the {algo} algorithm.")
             return

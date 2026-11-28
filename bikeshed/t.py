@@ -49,7 +49,6 @@ if TYPE_CHECKING:
     )
 
     from _typeshed import SupportsKeysAndGetItem
-    from lxml import etree
     from typing_extensions import (
         NotRequired,
         Required,
@@ -57,7 +56,9 @@ if TYPE_CHECKING:
         TypeIs,
     )
 
-    type ElementT = etree._Element
+    from .h.tree import DocumentIndex, Element
+
+    type ElementT = Element
     type NodeT = str | ElementT
     type NodeListT = Sequence[NodeT]
 

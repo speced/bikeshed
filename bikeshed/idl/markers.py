@@ -4,7 +4,6 @@ import dataclasses
 import re
 
 import widlparser
-from lxml import etree
 
 from .. import config, h, t
 from .. import messages as m
@@ -98,13 +97,12 @@ class IDLSilent:
 
 class IDLTreeBuilder:
     """
-    Walks a widlparser MarkupGenerator tree and populates an lxml container directly,
+    Walks a widlparser MarkupGenerator tree and populates a DOM container directly,
     without round-tripping through HTML string serialization and reparsing.
     """
 
     def __init__(self) -> None:
         self._parentEl: t.ElementT | None = None
-        self._lastChild: t.ElementT | None = None
         self._textBuf: list[str] = []
         self._strippingLeading: bool = True
         self._lineOffset: int = 1
@@ -128,7 +126,6 @@ class IDLTreeBuilder:
         for construct in constructs:
             construct.define_markup(generator)
         self._parentEl = container
-        self._lastChild = None
         self._textBuf = []
         self._strippingLeading = True
         self._lineOffset = 1
@@ -138,7 +135,6 @@ class IDLTreeBuilder:
         self._visitChildren(generator.children, None)
         self._flushText()
         self._parentEl = None
-        self._lastChild = None
         self._symbolTable = None
         self._ui = None
 
@@ -152,9 +148,9 @@ class IDLTreeBuilder:
         symbolTable: dict[str, widlparser.Construct] | None = None,
         ui: IDLUI | None = None,
     ) -> list[t.NodeT]:
-        container = etree.Element("div")
+        container = h.Element("div")
         self.buildIntoConstructs(container, constructs, symbolTable=symbolTable, ui=ui)
-        return h.childNodes(container, clear=True)
+        return container.clearChildren()
 
     def _flushText(self) -> None:
         if not self._textBuf:
@@ -162,10 +158,7 @@ class IDLTreeBuilder:
         assert self._parentEl is not None
         chunk = "".join(self._textBuf)
         self._textBuf.clear()
-        if self._lastChild is None:
-            self._parentEl.text = chunk
-        else:
-            self._lastChild.tail = chunk
+        self._parentEl.appendText(chunk)
 
     def _emitText(self, text: str) -> None:
         if not text:
@@ -189,11 +182,12 @@ class IDLTreeBuilder:
         self._strippingLeading = False
         assert self._parentEl is not None
         tag, attrs = spec
-        child = etree.SubElement(self._parentEl, tag, attrs)
-        child.text = text
+        child = h.Element(tag, attrs)
+        if text:
+            child.children.append(text)
+        self._parentEl.appendElement(child)
         if tag == "idl":
             self.idlElements.append(child)
-        self._lastChild = child
 
     def _emitWrapped(
         self,
@@ -208,16 +202,15 @@ class IDLTreeBuilder:
         self._strippingLeading = False
         assert self._parentEl is not None
         tag, attrs = spec
-        child = etree.SubElement(self._parentEl, tag, attrs)
+        child = h.Element(tag, attrs)
+        self._parentEl.appendElement(child)
         prevParent = self._parentEl
         prevBuf = self._textBuf
         self._parentEl = child
-        self._lastChild = None
         self._textBuf = []
         self._visitChildren(children, construct)
         self._flushText()
         self._parentEl = prevParent
-        self._lastChild = child
         self._textBuf = prevBuf
 
     def _checkDictionaryArguments(self, args: list[widlparser.constructs.Argument], lineOffset: int) -> None:

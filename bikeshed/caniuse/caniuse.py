@@ -21,7 +21,7 @@ def addCanIUsePanels(doc: t.SpecT) -> list[t.ElementT]:
     lastUpdated = datetime.utcfromtimestamp(canIUseData.updated).date().isoformat()
 
     panels = []
-    elements = h.findAll("[bs-caniuse]", doc)
+    elements = h.findByBs(doc, "bs-caniuse")
     if not elements:
         return []
     validateCanIUseURLs(doc, canIUseData, elements)

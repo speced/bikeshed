@@ -22,7 +22,7 @@ def brokenLinks(doc: t.SpecT) -> None:
     m.say("Checking links, this may take a while...")
     logging.captureWarnings(True)  # Silence the requests library :/
     startTime = time.time()
-    for el in h.findAll("a", doc):
+    for el in h.findByTag(doc, "a"):
         if time.time() - startTime > timeout.total:
             if not doc.testing:
                 # This is the only real non-determinism in the testsuite,

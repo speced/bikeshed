@@ -676,23 +676,23 @@ def canonicalizeExpiryDate(base: date, expires: timedelta | datetime | date | No
 def parseDoc(doc: t.SpecT) -> None:
     # Look through the doc for any additional metadata information that might be needed.
 
-    for el in h.findAll(".replace-with-note-class", doc):
+    for el in h.findByClass(doc, "replace-with-note-class"):
         h.removeClass(el, "replace-with-note-class")
         h.addClass(doc, el, doc.md.noteClass)
-    for el in h.findAll(".replace-with-issue-class", doc):
+    for el in h.findByClass(doc, "replace-with-issue-class"):
         h.removeClass(el, "replace-with-issue-class")
         h.addClass(doc, el, doc.md.issueClass)
-    for el in h.findAll(".replace-with-assertion-class", doc):
+    for el in h.findByClass(doc, "replace-with-assertion-class"):
         h.removeClass(el, "replace-with-assertion-class")
         h.addClass(doc, el, doc.md.assertionClass)
-    for el in h.findAll(".replace-with-advisement-class", doc):
+    for el in h.findByClass(doc, "replace-with-advisement-class"):
         h.removeClass(el, "replace-with-advisement-class")
         h.addClass(doc, el, doc.md.advisementClass)
 
     if (
         "feedback-header" in doc.md.boilerplate
         and "issues-index" in doc.md.boilerplate
-        and h.find("." + doc.md.issueClass, doc) is not None
+        and h.hasByClass(doc, doc.md.issueClass)
     ):
         # There's at least one inline issue.
         doc.md.issues.append(("Inline In Spec", "#issues-index"))

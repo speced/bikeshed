@@ -7,7 +7,7 @@ from .. import messages as m
 def requiredIDs(doc: t.SpecT) -> None:
     if not doc.md.requiredIDs:
         return
-    doc_ids = {e.get("id") for e in h.findAll("[id]", doc)}
+    doc_ids = h.allIds(doc)
     for id in doc.md.requiredIDs:
         if id.startswith("#"):
             id = id[1:]

@@ -143,8 +143,7 @@ class Spec:
         self.typeExpansions: dict[str, str | None] = {}
 
         self.cachedLinksFromHref: OrderedDict[str, list[t.ElementT]] = OrderedDict()
-        self.cachedClassTests: dict[tuple[str, str], bool] = {}
-        self.cachedNormativeEls: dict[t.ElementT, bool] = {}
+        self.informativeClassSet: frozenset[str] = frozenset(("note", "example", "non-normative", "informative"))
 
         defaultMacro: t.Callable[[], str] = lambda: "???"
         self.macros: t.DefaultDict[str, str] = defaultdict(defaultMacro)
@@ -235,6 +234,9 @@ class Spec:
         self.md.fillTextMacros(self.macros, doc=self)
 
         self.md.validate(doc=self)
+        self.informativeClassSet = frozenset(
+            ("note", "example", "non-normative", "informative", *self.md.informativeClasses),
+        )
         m.retroactivelyCheckErrorLevel()
 
     def checkValidity(self) -> bool:
@@ -539,12 +541,12 @@ class Spec:
 
     def printTargets(self) -> None:
         exportMsg = "Exported terms:\n"
-        for el in h.findAll("[data-export]", self):
+        for el in h.findByAttr(self, "data-export"):
             for term in h.linkTextsFromElement(el):
                 exportMsg += "  " + term + "\n"
         m.say(exportMsg)
         unexportMsg = "Unexported terms:\n"
-        for el in h.findAll("[data-noexport]", self):
+        for el in h.findByAttr(self, "data-noexport"):
             for term in h.linkTextsFromElement(el):
                 unexportMsg += "  " + term + "\n"
         m.say(unexportMsg)
@@ -642,7 +644,7 @@ def fetchDoctypes(dataFile: retrieve.DataFileRequester) -> doctypes.DoctypeManag
 def addDomintroStyles(doc: Spec) -> None:
     # Adds common WHATWG styles for domintro blocks.
 
-    if h.find(".domintro", doc) is None:
+    if not h.hasByClass(doc, "domintro"):
         return
 
     doc.extraJC.addDomintro()
@@ -650,14 +652,15 @@ def addDomintroStyles(doc: Spec) -> None:
 
 def prepTR(doc: t.SpecT) -> None:
     # Don't try and override the W3C's icon.
-    for el in h.findAll("[rel ~= 'icon']", doc):
-        h.removeNode(el)
+    for el in h.findByAttr(doc, "rel"):
+        if "icon" in (el.get("rel") or "").split():
+            h.removeNode(el)
     # Make sure the W3C stylesheet is after all other styles.
-    for el in h.findAll("link", doc):
+    for el in h.findByTag(doc, "link"):
         if el.get("href", "").startswith("https://www.w3.org/StyleSheets/TR"):
             h.appendChild(doc.head, el)
     # Ensure that all W3C links are https.
-    for el in h.findAll("a", doc):
+    for el in h.findByTag(doc, "a"):
         upgradeToHttpsDomain(el)
     # Loaded from .include files
     extensions.BSPrepTR(doc)  # type: ignore # pylint: disable=no-member

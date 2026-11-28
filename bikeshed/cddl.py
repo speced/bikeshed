@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import get_args
 
 import cddlparser
-from lxml import etree
 
 from . import config, dfns, h, t
 from . import messages as m
@@ -23,7 +22,7 @@ _VALUE_WRAPPERS: dict[str, tuple[str, str]] = {
 
 class CDDLBuilder:
     """
-    Walks a cddlparser AST and populates an lxml container directly,
+    Walks a cddlparser AST and populates a DOM container directly,
     wrapping CDDL definitions and references in <cddl> and <a> elements.
     """
 
@@ -46,19 +45,16 @@ class CDDLBuilder:
         self.cddlElements: list[t.ElementT] = []
         self._container: t.ElementT | None = None
         self._textBuf: list[str] = []
-        self._lastChild: t.ElementT | None = None
 
     def buildInto(self, container: t.ElementT, ast: cddlparser.ast.CDDLTree) -> None:
         h.clearContents(container)
         self._container = container
         self._textBuf.clear()
-        self._lastChild = None
         self.currentRule = None
         self.currentParameters.clear()
         self._visit(ast, parent=None, forName=None)
         self._flushText()
         self._container = None
-        self._lastChild = None
 
     def _flushText(self) -> None:
         if not self._textBuf:
@@ -66,10 +62,7 @@ class CDDLBuilder:
         assert self._container is not None
         chunk = "".join(self._textBuf)
         self._textBuf.clear()
-        if self._lastChild is None:
-            self._container.text = chunk
-        else:
-            self._lastChild.tail = chunk
+        self._container.appendText(chunk)
 
     def _emitText(self, text: str) -> None:
         if text:
@@ -84,9 +77,10 @@ class CDDLBuilder:
     def _emitElement(self, tag: str, attrs: dict[str, str], text: str) -> t.ElementT:
         self._flushText()
         assert self._container is not None
-        child = etree.SubElement(self._container, tag, attrs)
-        child.text = text
-        self._lastChild = child
+        child = h.Element(tag, attrs)
+        if text:
+            child.children.append(text)
+        self._container.appendElement(child)
         return child
 
     def _recordDefinition(self, type: str, name: str, dfnFor: str | None = None) -> bool:
@@ -338,11 +332,7 @@ class CDDLBuilder:
 
 
 def findCDDLBlocks(doc: t.SpecT) -> list[t.ElementT]:
-    return [
-        el
-        for el in h.treeElements(doc.document, "pre", "xmp")
-        if el.get("bs-no-cddl") is None and h.hasClass(doc, el, "cddl")
-    ]
+    return [el for el in h.findByClass(doc, "cddl") if el.tag in ("pre", "xmp") and el.get("bs-no-cddl") is None]
 
 
 def markupCDDL(doc: t.SpecT) -> None:
@@ -433,7 +423,7 @@ def resolveCDDLElements(
                 el.set("bs-link-for", cddlFor)
             if el.get("id"):
                 # ID was defensively added by the Marker.
-                del el.attrib["id"]
+                h.removeAttr(el, "id")
     return newDfns, localDfns
 
 

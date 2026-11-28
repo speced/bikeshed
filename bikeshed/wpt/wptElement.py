@@ -40,6 +40,24 @@ class WptTitle:
         )
 
 
+def _adjacentOnlyWhitespace(prevEl: t.ElementT, el: t.ElementT) -> bool:
+    parent = prevEl.parent
+    if parent is None or parent is not el.parent:
+        return False
+    children = parent.children
+    idx = children.index(prevEl)
+    if idx + 1 < len(children) and children[idx + 1] is el:
+        return True
+    if (
+        idx + 2 < len(children)
+        and isinstance(children[idx + 1], str)
+        and children[idx + 1].isspace()  # type: ignore[union-attr]
+        and children[idx + 2] is el
+    ):
+        return True
+    return False
+
+
 def processWptElements(doc: t.SpecT) -> None:
     pathPrefix = doc.md.wptPathPrefix
 
@@ -48,7 +66,7 @@ def processWptElements(doc: t.SpecT) -> None:
     testData = loadTestData(doc)
     prefixPreloaded = False
     # <wpt> elements
-    wptElements = h.findAll("wpt", doc)
+    wptElements = h.findByTag(doc, "wpt")
     seenTestNames: set[str] = set()
     prevEl = None
     for el in wptElements:
@@ -74,7 +92,7 @@ def processWptElements(doc: t.SpecT) -> None:
             h.removeNode(el)
         else:
             title = WptTitle.fromEl(el)
-            if prevEl is not None and prevEl.getnext() is el and (prevEl.tail is None or prevEl.tail.strip() == ""):
+            if prevEl is not None and _adjacentOnlyWhitespace(prevEl, el):
                 appendTestList(
                     doc,
                     prevEl,
@@ -94,7 +112,7 @@ def processWptElements(doc: t.SpecT) -> None:
                 prevEl = el
 
     # <wpt-rest> elements
-    wptRestElements = h.findAll("wpt-rest", doc)
+    wptRestElements = h.findByTag(doc, "wpt-rest")
     if wptRestElements:
         if len(wptRestElements) > 1:
             m.die(f"Only one <wpt-rest> element allowed per document, you have {len(wptRestElements)}.")

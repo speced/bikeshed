@@ -143,9 +143,9 @@ def getLineNum(lineNum: str | int | t.ElementT | None = None, el: t.ElementT | N
         return str(lineNum)
     elif lineNum is not None:
         return getLineNum(el=lineNum)
-    elif el is not None and el.get("bs-line-number"):
-        s = el.get("bs-line-number", "")
-        context = el.get("bs-parse-context", None)
+    elif el is not None and el.lineNumber:
+        s = el.lineNumber
+        context = el.parseContext
         if context and not s.endswith(context):
             s += " of " + context
         return s
@@ -155,15 +155,15 @@ def getLineNum(lineNum: str | int | t.ElementT | None = None, el: t.ElementT | N
 
 
 def getApproxLineNumber(el: t.ElementT) -> str | None:
-    if el.get("bs-line-number"):
-        s = el.get("bs-line-number", "")
-        context = el.get("bs-parse-context", None)
+    if el.lineNumber:
+        s = el.lineNumber
+        context = el.parseContext
         if context and not s.endswith(context):
             s += " of " + context
         if s and s[0].isdigit():
             s = "~" + s
         return s
-    parentEl = el.getparent()
+    parentEl = el.parent
     if parentEl is not None:
         return getApproxLineNumber(parentEl)
     else:

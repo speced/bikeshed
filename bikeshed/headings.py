@@ -7,7 +7,7 @@ from . import messages as m
 def processHeadings(doc: t.SpecT, scope: str = "doc") -> None:
     # scope arg can be "doc" or "all"
     # "doc" ignores things that are part of boilerplate
-    allHeadings = h.findAll("h2, h3, h4, h5, h6", doc)
+    allHeadings = h.findHeadings(doc)
     for el in allHeadings:
         h.addClass(doc, el, "heading")
     headings = []
@@ -26,7 +26,7 @@ def processHeadings(doc: t.SpecT, scope: str = "doc") -> None:
     for el in headings:
         h.addClass(doc, el, "settled")
     if scope == "all" and doc.doctype.group.privSec:
-        checkPrivacySecurityHeadings(doc, h.findAll(".heading", doc))
+        checkPrivacySecurityHeadings(doc, h.findByClass(doc, "heading"))
 
 
 def resetHeadings(headings: list[t.ElementT]) -> None:
@@ -43,7 +43,7 @@ def addHeadingIds(doc: t.SpecT, headings: list[t.ElementT]) -> None:
             if header.get("data-dfn-type") is None:
                 # dfn headings will get their IDs assigned by the dfn code
                 neededIds.add(header)
-                contentEl = t.cast("t.ElementT", h.find(".content", header))
+                contentEl = t.cast("t.ElementT", h.findFirstByClass(header, "content"))
                 id = config.simplifyText(h.textContent(contentEl))
                 header.set("id", h.safeID(doc, id))
     h.addOldIDs(headings)
@@ -63,7 +63,7 @@ def checkPrivacySecurityHeadings(doc: t.SpecT, headings: list[t.ElementT]) -> No
     security = False
     privacy = False
     for header in headings:
-        contentEl = t.cast("t.ElementT", h.find(".content", header))
+        contentEl = t.cast("t.ElementT", h.findFirstByClass(header, "content"))
         text = h.textContent(contentEl).lower()
         if "security" in text and "considerations" in text:
             security = True
@@ -117,7 +117,7 @@ def determineHeadingLevels(doc: t.SpecT, headings: list[t.ElementT]) -> None:
 
         # Reset, if this is a re-run.
         if header.get("data-level"):
-            del header.attrib["data-level"]
+            h.removeAttr(header, "data-level")
 
         # If we encounter a no-num or an appendix, don't number it or any in the same section.
         if h.hasClass(doc, header, "no-num") or h.textContent(header).lstrip()[0:9].lower() == "appendix ":
@@ -137,4 +137,4 @@ def addHeadingBonuses(headings: list[t.ElementT]) -> None:
         level = header.get("data-level")
         if level is not None:
             secno = h.E.span({"class": "secno"}, level + ". ")
-            header.insert(0, secno)
+            h.prependChild(header, secno)

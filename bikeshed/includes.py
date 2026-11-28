@@ -16,15 +16,17 @@ def processInclusions(doc: t.SpecT) -> None:
         if iters > 1000:
             m.die("Looked for include-blocks more than 1000 times, something is wrong.")
             return
-        els = h.findAll("pre.include", doc)
+        els = [el for el in h.findByClass(doc, "include") if el.tag == "pre"]
         if not els:
             break
         for el in els:
             handleBikeshedInclude(el, doc)
-    for el in h.findAll("pre.include-code", doc):
-        handleCodeInclude(el, doc)
-    for el in h.findAll("pre.include-raw", doc):
-        handleRawInclude(el, doc)
+    for el in h.findByClass(doc, "include-code"):
+        if el.tag == "pre":
+            handleCodeInclude(el, doc)
+    for el in h.findByClass(doc, "include-raw"):
+        if el.tag == "pre":
+            handleRawInclude(el, doc)
 
 
 def handleBikeshedInclude(el: t.ElementT, doc: t.SpecT) -> None:
@@ -80,9 +82,10 @@ def handleBikeshedInclude(el: t.ElementT, doc: t.SpecT) -> None:
         nodes = h.nodesFromHtml(content, parseConfig, context=el, blockMarkdown=True)
         subtree = h.buildFragment(nodes)
         datablocks.transformDataBlocks(doc, subtree)
-        for childInclude in h.findAll("pre.include", subtree):
-            childInclude.set("bs-hash", hash)
-            childInclude.set("bs-depth", str(depth + 1))
+        for childInclude in subtree.iterElements("pre"):
+            if childInclude.hasClass("include"):
+                childInclude.set("bs-hash", hash)
+                childInclude.set("bs-depth", str(depth + 1))
         h.replaceNode(el, subtree)
         h.replaceWithContents(subtree)
     else:

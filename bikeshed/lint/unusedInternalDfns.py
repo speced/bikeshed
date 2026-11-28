@@ -10,9 +10,9 @@ def unusedInternalDfns(doc: t.SpecT) -> None:
     If you don't actually *use* a noexport dfn, that's probably an error.
     In particular, this'll probably help find *untagged* dfns that are defaulting to noexport.
     """
-    noexportDfns = [el for el in h.findAll(config.dfnElementsSelector, doc) if warnAboutUnused(el)]
+    noexportDfns = [el for el in h.findDfns(doc) if warnAboutUnused(el)]
 
-    localHrefs = [el.get("href", "")[1:] for el in h.findAll("a", doc) if local(doc, el)]
+    localHrefs = {el.get("href", "")[1:] for el in h.findByTag(doc, "a", ordered=False) if local(doc, el)}
 
     for el in noexportDfns:
         if el.get("id") not in localHrefs:

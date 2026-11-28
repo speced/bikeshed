@@ -14,10 +14,25 @@ if t.TYPE_CHECKING:
 
 
 def fixIntraDocumentReferences(doc: t.SpecT) -> None:
-    ids = {el.get("id"): el for el in h.findAll("[id]", doc)}
-    headingIDs = {el.get("id"): el for el in h.findAll("[id].heading", doc)}
-    for el in h.findAll("a[href^='#']:not([href='#']):not(.self-link):not([data-link-type])", doc):
-        href = t.cast(str, el.get("href"))
+    ids = h.idMap(doc)
+    headingIDs = {
+        el.attrs["id"]: el
+        for el in h.findByClass(doc, "heading", ordered=False)
+        if el.attrs is not None and "id" in el.attrs
+    }
+    for el in h.findByTag(doc, "a"):
+        attrs = el.attrs
+        if attrs is None:
+            continue
+        href = attrs.get("href")
+        if (
+            href is None
+            or not href.startswith("#")
+            or href == "#"
+            or "data-link-type" in attrs
+            or (el.classes is not None and "self-link" in el.classes)
+        ):
+            continue
         targetID = parse.unquote(href[1:])
         if el.get("bs-section") is not None and targetID not in headingIDs:
             m.die(f"Couldn't find target document section {targetID}:\n{h.outerHTML(el)}", el=el)
@@ -28,7 +43,7 @@ def fixIntraDocumentReferences(doc: t.SpecT) -> None:
         if h.isEmpty(el):
             # TODO Allow this to respect "safe" markup (<sup>, etc) in the title
             target = ids[targetID]
-            content = h.find(".content", target)
+            content = h.findFirstByClass(target, "content")
             if content is None:
                 m.die(
                     f"Tried to generate text for a section link, but the target isn't a heading:\n{h.outerHTML(el)}",
@@ -42,7 +57,7 @@ def fixIntraDocumentReferences(doc: t.SpecT) -> None:
 
 
 def fixInterDocumentReferences(doc: t.SpecT) -> None:
-    for el in h.findAll("[bs-spec-section]", doc):
+    for el in h.findByBs(doc, "bs-spec-section"):
         if el.get("bs-link-spec") is None:
             m.die(
                 f"Spec-section autolink doesn't have a 'spec' attribute:\n{h.outerHTML(el)}",
@@ -126,7 +141,8 @@ def fillInterDocumentReferenceFromSpecref(doc: t.SpecT, el: t.ElementT, spec: st
     el.tag = "a"
     el.set("href", bib.url + section)
     if h.isEmpty(el):
-        el.text = bib.title + " §\u202f" + section[1:]
+        h.clearContents(el)
+        el.appendText(bib.title + " §\u202f" + section[1:])
     # Remove so the second fixInterDocumentReferences() pass doesn't reprocess this link.
     h.removeAttr(el, "bs-spec-section")
 
@@ -153,15 +169,28 @@ def _getInheritedLinkAttrs(
         return _EMPTY_LINK_ATTRS
     if (res := cache.get(el)) is not None:
         return res
-    pType, pStatus, pFor, pSpec, pForHint = _getInheritedLinkAttrs(el.getparent(), cache)
-    attrib = el.attrib
-    res = _LinkAttrTupleT(
-        attrib.get("bs-link-type", attrib.get("data-link-type", pType)),
-        attrib.get("bs-link-status", pStatus),
-        attrib.get("bs-link-for", pFor),
-        attrib.get("bs-link-spec", pSpec),
-        attrib.get("bs-link-for-hint", pForHint),
+    parentRes = _getInheritedLinkAttrs(el.parent, cache)
+    bs = el.bs
+    attrs = el.attrs
+    if bs is None and attrs is None:
+        cache[el] = parentRes
+        return parentRes
+    pType, pStatus, pFor, pSpec, pForHint = parentRes
+    lType = (
+        bs["bs-link-type"]
+        if bs is not None and "bs-link-type" in bs
+        else (attrs["data-link-type"] if attrs is not None and "data-link-type" in attrs else pType)
     )
+    if bs is None:
+        res = parentRes if lType == pType else _LinkAttrTupleT(lType, pStatus, pFor, pSpec, pForHint)
+    else:
+        res = _LinkAttrTupleT(
+            lType,
+            bs.get("bs-link-status", pStatus),
+            bs.get("bs-link-for", pFor),
+            bs.get("bs-link-spec", pSpec),
+            bs.get("bs-link-for-hint", pForHint),
+        )
     cache[el] = res
     return res
 
@@ -242,18 +271,24 @@ def classifyLink(
     """
     if attrCache is None:
         attrCache = {}
-    attrib = el.attrib
-    pType, pStatus, pFor, pSpec, pForHint = _getInheritedLinkAttrs(el.getparent(), attrCache)
-    if "bs-link-status" not in attrib and pStatus is not None:
+    pType, pStatus, pFor, pSpec, pForHint = _getInheritedLinkAttrs(el.parent, attrCache)
+    bs = el.bs
+    if pStatus is not None and (bs is None or "bs-link-status" not in bs):
         el.set("bs-link-status", pStatus)
-    if "bs-link-for" not in attrib and pFor is not None:
+        bs = el.bs
+    if pFor is not None and (bs is None or "bs-link-for" not in bs):
         el.set("bs-link-for", pFor)
-    if "bs-link-spec" not in attrib and pSpec is not None:
+        bs = el.bs
+    if pSpec is not None and (bs is None or "bs-link-spec" not in bs):
         el.set("bs-link-spec", pSpec)
-    if "bs-link-for-hint" not in attrib and pForHint is not None:
+        bs = el.bs
+    if pForHint is not None and (bs is None or "bs-link-for-hint" not in bs):
         el.set("bs-link-for-hint", pForHint)
+        bs = el.bs
 
-    if not (attrib.get("data-link-type") or pType) and not attrib.get("bs-lt"):
+    hasType = bool((el.attrs is not None and el.attrs.get("data-link-type")) or pType)
+    hasLt = bool(bs is not None and bs.get("bs-lt"))
+    if not hasType and not hasLt:
         contents = h.textContent(el)
     else:
         contents = None
@@ -358,7 +393,7 @@ def processAutolinks(doc: t.SpecT) -> None:
             replacementText = el.get("bs-replace-text-on-link-success")
             if replacementText is not None:
                 h.clearContents(el)
-                el.text = replacementText
+                el.appendText(replacementText)
             decorateAutolink(doc, el, linkType=linkType, linkText=linkText, ref=ref)
 
             # Store the ref so ref-hint panels can get generated for it
@@ -378,7 +413,7 @@ def processAutolinks(doc: t.SpecT) -> None:
             if linkType == "maybe":
                 el.tag = "css"
                 if el.get("data-link-type"):
-                    del el.attrib["data-link-type"]
+                    h.removeAttr(el, "data-link-type")
             elif el.get("bs-unwrap-on-link-fail") is not None:
                 # Optional link that found nothing: leave the text as if it had never been a link.
                 h.replaceWithContents(el)
@@ -423,8 +458,10 @@ def removeMultipleLinks(doc: t.SpecT) -> None:
         return
     paras: defaultdict[tuple[t.ElementT, str], list[t.ElementT]]
     paras = defaultdict(list)
-    for el in h.findAll("a[data-link-type]", doc):
-        if h.hasAncestor(el, lambda x: x.tag in ["pre", "xmp"]):
+    for el in h.findByAttr(doc, "data-link-type", ordered=False):
+        if el.tag != "a":
+            continue
+        if h.hasAncestor(el, lambda x: x.tag in ("pre", "xmp")):
             # Don't strip out repeated links from opaque elements
             continue
         linkType = el.get("data-link-type")
@@ -433,9 +470,11 @@ def removeMultipleLinks(doc: t.SpecT) -> None:
             continue
         if (parent := h.parentElement(el)) is not None:
             paras[parent, el.get("href", "")].append(el)
+    idx = doc.document.index
     for links in paras.values():
         if len(links) > 1:
-            for el in links[1:]:
+            orderedLinks = idx.sortInDocumentOrder(links) if idx is not None else links
+            for el in orderedLinks[1:]:
                 el.tag = "span"
                 h.removeAttr(el, "href", "data-link-type")
 
@@ -447,21 +486,35 @@ def addSelfLinks(doc: t.SpecT) -> None:
     def makeSelfLink(el: t.ElementT) -> t.ElementT:
         return h.E.a({"href": "#" + h.escapeUrlFrag(el.get("id", "")), "class": "self-link"})
 
-    dfnElements = h.findAll(config.dfnElementsSelector, doc)
+    dfnElements = h.findDfns(doc)
 
     foundFirstNumberedSection = False
-    for el in h.findAll("h2, h3, h4, h5, h6", doc):
+    for el in h.findHeadings(doc):
         foundFirstNumberedSection = foundFirstNumberedSection or (el.get("data-level") is not None)
         if foundFirstNumberedSection:
             h.appendChild(el, makeSelfLink(el))
-    for el in h.findAll(".issue[id], .example[id], .note[id], li[id], dt[id]", doc):
-        if list(el.iterancestors("figure")):
+
+    idx = doc.document.index
+    assert idx is not None
+    selfLinkCandidates: dict[t.ElementT, None] = {}
+    for cls in ("issue", "example", "note"):
+        if b := idx.byClass.get(cls):
+            for el in b:
+                if el.attrs is not None and "id" in el.attrs:
+                    selfLinkCandidates[el] = None
+    for tag in ("li", "dt"):
+        if b := idx.byTag.get(tag):
+            for el in b:
+                if el.attrs is not None and "id" in el.attrs:
+                    selfLinkCandidates[el] = None
+    for el in idx.sortInDocumentOrder(selfLinkCandidates):
+        if any(el.iterAncestors("figure")):
             # Skipping - element is inside a figure and is part of an example.
             continue
         if el.get("bs-no-self-link") is not None:
             continue
         if el.tag == "details":
-            summary = h.find("summary", el)
+            summary = h.findFirstByTag(el, "summary")
             if summary is not None:
                 h.insertAfter(summary, makeSelfLink(el))
                 continue
@@ -470,7 +523,7 @@ def addSelfLinks(doc: t.SpecT) -> None:
         dfnpanels.addDfnPanels(doc, dfnElements)
     else:
         for el in dfnElements:
-            if list(el.iterancestors("a")):
+            if any(el.iterAncestors("a")):
                 m.warn(
                     f"Found <a> ancestor, skipping self-link. Swap <dfn>/<a> order?\n  {h.outerHTML(el)}",
                     el=el,

@@ -62,7 +62,7 @@ def addExternalDfnPanel(termEl: t.ElementT, ref: t.Ref, doc: t.SpecT) -> None:
     # Calculate and cache the doc's links,
     # so I'm not iterating the doc for links constantly.
     if not doc.cachedLinksFromHref:
-        for a in h.findAll("a", doc):
+        for a in h.findByTag(doc, "a"):
             href = a.get("href")
             if href is None:
                 continue

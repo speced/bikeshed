@@ -7,155 +7,179 @@ from PIL import Image
 from . import config, h, t
 from . import messages as m
 
+_CSS_CLASS_TYPES = config.maybeTypes.union(config.linkTypeToDfnType["propdesc"])
+
+
+def _isInside(el: t.ElementT, ancestor: t.ElementT) -> bool:
+    cur = el.parent
+    while cur is not None:
+        if cur is ancestor:
+            return True
+        cur = cur.parent
+    return False
+
 
 def cleanupHTML(doc: t.SpecT) -> None:
-    # Cleanup done immediately before serialization.
+    # Cleanup done immediately before serialization, using DocumentIndex buckets
+    # to visit only the elements relevant to each rule instead of scanning the entire DOM.
+    head = doc.head
+    body = doc.body
 
-    head = None
-    inBody = False
-    strayHeadEls = []
+    # Move any stray <link>, <meta>, or <style> inside <body> into <head>.
+    strayHeadEls = [el for el in h.findByTag(doc, "link", "meta", "style") if _isInside(el, body)]
+
+    # <style scoped> is forbidden.
     styleScoped = []
-    flattenEls = []
-    for el in doc.document.iter():
-        if head is None and el.tag == "head":
-            head = el
-            continue
-        if el.tag == "body":
-            inBody = True
-
-        # Move any stray <link>, <meta>, or <style> into the <head>.
-        if inBody and el.tag in ["link", "meta", "style"]:
-            strayHeadEls.append(el)
-
-        if el.tag == "style" and el.get("scoped") is not None:
+    for el in h.findByAttr(doc, "scoped"):
+        if el.tag == "style":
             m.die(
                 "<style scoped> is no longer part of HTML. Ensure your styles can apply document-globally and remove the scoped attribute.",
                 el=el,
             )
             styleScoped.append(el)
 
-        # Convert the technically-invalid <nobr> element to an appropriate <span>
-        if el.tag == "nobr":
-            el.tag = "span"
-            el.set("style", el.get("style", "") + ";white-space:nowrap")
+    # Convert the technically-invalid <nobr> element to an appropriate <span>.
+    for el in h.findByTag(doc, "nobr", ordered=False):
+        el.tag = "span"
+        el.set("style", el.get("style", "") + ";white-space:nowrap")
 
-        # And convert <xmp> to <pre>
-        if el.tag == "xmp":
-            el.tag = "pre"
+    # Convert <xmp> to <pre> (must run before pre.idl / pre.cddl styling and pre-ancestor checks).
+    for el in h.findByTag(doc, "xmp", ordered=False):
+        el.tag = "pre"
 
-        # If we accidentally recognized an autolink shortcut in SVG, kill it.
-        if el.tag == "{http://www.w3.org/2000/svg}a" and el.get("data-link-type") is not None:
+    # If we accidentally recognized an autolink shortcut in SVG, kill it.
+    for el in h.findByTag(doc, "{http://www.w3.org/2000/svg}a", ordered=False):
+        if el.hasAttr("data-link-type"):
             h.removeAttr(el, "data-link-type")
             el.tag = "{http://www.w3.org/2000/svg}tspan"
 
-        # Add .algorithm to [algorithm] elements, for styling
-        if el.get("data-algorithm") is not None and not h.hasClass(doc, el, "algorithm"):
-            h.addClass(doc, el, "algorithm")
+    # Add .algorithm to [data-algorithm] elements, for styling.
+    for el in h.findByAttr(doc, "data-algorithm", ordered=False):
+        el.addClass("algorithm")
 
-        # Mark pre.idl blocks as .def, for styling
-        if el.tag == "pre" and h.hasClass(doc, el, "idl") and not h.hasClass(doc, el, "def"):
-            h.addClass(doc, el, "def")
+    # Mark pre.idl and pre.cddl blocks as .def, for styling.
+    for el in h.findByClass(doc, "idl", "cddl", ordered=False):
+        if el.tag == "pre":
+            el.addClass("def")
 
-        # Mark pre.cddl blocks as .def, for styling
-        if el.tag == "pre" and h.hasClass(doc, el, "cddl") and not h.hasClass(doc, el, "def"):
-            h.addClass(doc, el, "def")
+    # Tag classes on wide types of dfns/links, and check for nested <a> elements.
+    idlTypes = config.idlTypes
+    cssClassTypes = _CSS_CLASS_TYPES
+    for el in h.findByTag(doc, "dfn", ordered=False):
+        dfnType = el.get("data-dfn-type")
+        if dfnType in idlTypes:
+            el.addClass("idl-code")
+        if dfnType in cssClassTypes:
+            if not h.hasAncestor(el, lambda x: x.tag == "pre"):
+                el.addClass("css")
 
-        # Tag classes on wide types of dfns/links
-        if el.tag == "dfn":
-            if el.get("data-dfn-type") in config.idlTypes:
-                h.addClass(doc, el, "idl-code")
-            if el.get("data-dfn-type") in config.maybeTypes.union(config.linkTypeToDfnType["propdesc"]):
-                if not h.hasAncestor(el, lambda x: x.tag == "pre"):
-                    h.addClass(doc, el, "css")
-        if el.tag == "a":
-            if el.get("data-link-type") in config.idlTypes:
-                h.addClass(doc, el, "idl-code")
-            if el.get("data-link-type") in config.maybeTypes.union(config.linkTypeToDfnType["propdesc"]):
-                if not h.hasAncestor(el, lambda x: x.tag == "pre"):
-                    h.addClass(doc, el, "css")
-
-        # Remove duplicate linking texts.
-        if (
-            el.tag in config.dfnElements
-            and el.get("data-lt") is not None
-            and el.get("data-lt") == h.textContent(el, exact=True)
-        ):
-            h.removeAttr(el, "data-lt")
-
-        # Transform the <css> fake tag into markup.
-        # (Used when the ''foo'' shorthand doesn't work.)
-        if el.tag == "css":
-            el.tag = "span"
-            h.addClass(doc, el, "css")
-
-        # Assert IDs are used to tag arbitrary sections with an ID so you can point tests at it.
-        # (The ID will be guaranteed stable across publications, but guaranteed to change when the text changes.)
-        #
-        # Transform the <assert> fake tag into a span with a unique ID based on its contents.
-        if el.tag == "assert":
-            el.tag = "span"
-            el.set("id", h.safeID(doc, "assert-" + h.hashContents(el)))
-        # For any <div assert> elements, add a unique ID based on its contents.
-        if el.tag == "div" and el.get("bs-assert") is not None:
-            el.set("id", h.safeID(doc, "assert-" + h.hashContents(el)))
-
-        # Add ARIA role of "note" to class="note" elements
-        if el.tag in ["div", "p"] and h.hasClass(doc, el, doc.md.noteClass):
-            el.set("role", "note")
-
-        # Look for nested <a> elements, and warn about them.
-        if el.tag == "a" and h.hasAncestor(el, lambda x: x.tag == "a"):
-            ancestor = h.closestAncestor(el, lambda x: x.tag == "a")
+    nestedLinkWarnings: list[tuple[t.ElementT, t.ElementT]] = []
+    for el in h.findByTag(doc, "a", ordered=False):
+        linkType = el.get("data-link-type")
+        if linkType in idlTypes:
+            el.addClass("idl-code")
+        if linkType in cssClassTypes:
+            if not h.hasAncestor(el, lambda x: x.tag == "pre"):
+                el.addClass("css")
+        ancestor = h.closestAncestor(el, lambda x: x.tag == "a")
+        if ancestor is not None:
+            nestedLinkWarnings.append((el, ancestor))
+    if nestedLinkWarnings:
+        idx = doc.document.index
+        if idx is not None and len(nestedLinkWarnings) > 1:
+            orderMap = {el: i for i, el in enumerate(idx.sortInDocumentOrder(el for el, _ in nestedLinkWarnings))}
+            nestedLinkWarnings.sort(key=lambda pair: orderMap[pair[0]])
+        for el, ancestor in nestedLinkWarnings:
             m.warn(
                 f"A link (probably auto-generated) is illegally nested in another link:\n{h.outerHTML(ancestor)}",
                 el=el,
             )
 
-        # If the <h1> contains only capital letters, add a class=allcaps for styling hook
-        if el.tag == "h1":
-            for letter in h.textContent(el):
-                if letter.isalpha() and letter.islower():
-                    break
-            else:
-                h.addClass(doc, el, "allcaps")
+    # Remove duplicate linking texts on dfn elements.
+    dfnElements = config.dfnElements
+    for el in h.findByAttr(doc, "data-lt", ordered=False):
+        if el.tag in dfnElements and el.get("data-lt") == h.textContent(el, exact=True):
+            h.removeAttr(el, "data-lt")
 
-        # If a markdown-generated <dt> contains only a single paragraph,
-        # remove that paragraph so it just contains naked text.
-        if el.tag == "dt" and el.get("data-md") is not None:
+    # Transform the <css> fake tag into markup.
+    for el in h.findByTag(doc, "css", ordered=False):
+        el.tag = "span"
+        el.addClass("css")
+
+    # Transform <assert> fake tags and <div bs-assert> elements with stable content-hash IDs.
+    for el in h.findByTag(doc, "assert", ordered=False):
+        el.tag = "span"
+        el.set("id", h.safeID(doc, "assert-" + h.hashContents(el)))
+    for el in h.findByBs(doc, "bs-assert", ordered=False):
+        if el.tag == "div":
+            el.set("id", h.safeID(doc, "assert-" + h.hashContents(el)))
+
+    # Add ARIA role of "note" to class="note" elements.
+    for el in h.findByClass(doc, doc.md.noteClass, ordered=False):
+        if el.tag in ("div", "p"):
+            el.set("role", "note")
+
+    # If the <h1> contains only capital letters, add a class=allcaps for styling hook.
+    for el in h.findByTag(doc, "h1", ordered=False):
+        for letter in h.textContent(el):
+            if letter.isalpha() and letter.islower():
+                break
+        else:
+            el.addClass("allcaps")
+
+    # If a markdown-generated <dt> contains only a single paragraph,
+    # remove that paragraph so it just contains naked text.
+    flattenEls = []
+    for el in h.findByAttr(doc, "data-md", ordered=False):
+        if el.tag == "dt":
             dtChild = h.hasOnlyChild(el)
-            if dtChild is not None and h.tagName(dtChild) == "p" and h.emptyText(el.text) and h.emptyText(dtChild.tail):
-                flattenEls.append(el)
+            if dtChild is not None and dtChild.tag == "p":
+                flattenEls.append((el, dtChild))
 
-        # Remove a bunch of attributes
-        if el.tag not in config.dfnElements:
-            h.removeAttr(el, "data-dfn-for", "data-dfn-type", "data-export", "data-noexport", "data-lt")
+    # Remove dfn-only attributes from non-dfn elements.
+    for attrName in ("data-dfn-for", "data-dfn-type", "data-export", "data-noexport", "data-lt"):
+        for el in h.findByAttr(doc, attrName, ordered=False):
+            if el.tag not in dfnElements:
+                h.removeAttr(el, attrName)
 
-        # Remove the internal-use-only detail of whether export/noexport is manual or default
+    # Remove the internal-use-only detail of whether export/noexport is manual or default.
+    for el in h.findByAttr(doc, "data-export", ordered=False):
         if el.get("data-export"):
             el.set("data-export", "")
+    for el in h.findByAttr(doc, "data-noexport", ordered=False):
         if el.get("data-noexport"):
             el.set("data-noexport", "")
 
-        if doc.md.slimBuildArtifact:
-            # Remove *all* data- attributes.
-            for attrName in el.attrib:
-                if str(attrName).startswith("data-"):
-                    h.removeAttr(el, str(attrName))
-    if head is not None:
-        for el in strayHeadEls:
-            head.append(el)
+    if doc.md.slimBuildArtifact:
+        # Remove *all* data- attributes.
+        for el in doc.document.iterElements():
+            if el.attrs:
+                for attrName in [k for k in el.attrs if k.startswith("data-")]:
+                    h.removeAttr(el, attrName)
+
+    for el in strayHeadEls:
+        parent = el.parent
+        if parent is not None:
+            pos = parent.children.index(el)
+            if pos + 1 < len(parent.children):
+                nxt = parent.children[pos + 1]
+                if isinstance(nxt, str) and nxt.isspace():
+                    del parent.children[pos + 1]
+        head.appendElement(el)
     for el in styleScoped:
-        parent = h.parentElement(el)
+        parent = el.parent
         if parent is not None:
             h.prependChild(parent, el)
-    for el in flattenEls:
-        h.moveContents(fromEl=el[0], toEl=el)
+    for el, dtChild in flattenEls:
+        h.moveContents(fromEl=dtChild, toEl=el)
 
 
 def forceCrossorigin(doc: t.SpecT) -> None:
     if not doc.md.forceCrossorigin:
         return
-    for el in h.findAll("link, script[src], audio, video, img", doc):
+    for el in h.findByTag(doc, "link", "script", "audio", "video", "img", ordered=False):
+        if el.tag == "script" and not el.hasAttr("src"):
+            continue
         if el.get("crossorigin") is not None or h.treeAttr(el, "bs-nocrossorigin") is not None:
             continue
         el.set("crossorigin", "")
@@ -164,7 +188,7 @@ def forceCrossorigin(doc: t.SpecT) -> None:
 def addImageSize(doc: t.SpecT) -> None:
     if doc.md.imgAutoSize is False:
         return
-    imgElements = h.findAll("img", doc)
+    imgElements = h.findByTag(doc, "img")
     for el in imgElements:
         if el.get("width") or el.get("height"):
             continue

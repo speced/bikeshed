@@ -9,7 +9,7 @@ def addTrackingVector(doc: t.SpecT) -> None:
     if doc.md.trackingVectorClass is None:
         return
 
-    els = h.findAll("[bs-tracking-vector]", doc)
+    els = h.findByBs(doc, "bs-tracking-vector")
 
     if len(els) == 0:
         return

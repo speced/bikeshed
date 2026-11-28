@@ -161,7 +161,7 @@ class StringBiblioEntry(BiblioEntry):
 
     def __init__(self, linkText: str, data: str, order: int = 0) -> None:
         doc = h.E.div({}, *h.parseRawHTML(data, context=f"biblio entry '{linkText}'"))
-        titleEl = h.find("cite", doc)
+        titleEl = h.findFirstByTag(doc, "cite")
         if titleEl is not None:
             title = h.textContent(titleEl)
         else:
@@ -600,7 +600,13 @@ def dedupBiblioReferences(doc: t.SpecT) -> None:
 
 
 def processBiblioLinks(doc: t.SpecT) -> None:
-    biblioLinks = h.findAll("a[data-link-type='biblio']", doc)
+    biblioLinks = [
+        el
+        for el in h.findByAttr(doc, "data-link-type", ordered=False)
+        if el.tag == "a" and el.get("data-link-type") == "biblio"
+    ]
+    if len(biblioLinks) > 1 and doc.document.index is not None:
+        biblioLinks = doc.document.index.sortInDocumentOrder(biblioLinks)
     for el in biblioLinks:
         if el.get("bs-lt"):
             linkText = el.get("bs-lt", "")
@@ -666,7 +672,7 @@ def processBiblioLinks(doc: t.SpecT) -> None:
         biblioDisplay = el.get("bs-biblio-display", doc.md.defaultBiblioDisplay)
         if biblioDisplay == "inline":
             if (
-                el.text == f"[{linkText}]"
+                len(el.children) == 1 and el.children[0] == f"[{linkText}]"
             ):  # False if it's already been replaced by an author supplied text using the [[FOOBAR inline|custom text]] syntax.
                 h.clearContents(el)
                 h.appendChild(el, h.E.cite(ref.title))

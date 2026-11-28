@@ -7,13 +7,13 @@ from .. import messages as m
 
 
 def processDfns(doc: t.SpecT) -> None:
-    dfns = h.findAll(config.dfnElementsSelector, doc)
+    dfns = h.findDfns(doc)
     classifyDfns(doc, dfns)
     h.fixupIDs(doc, dfns)
     doc.refs.addLocalDfns(doc, (dfn for dfn in dfns if dfn.get("id") is not None))
 
 
-def determineDfnType(doc: t.SpecT, dfn: t.ElementT, inferCSS: bool = False) -> str:
+def determineDfnType(doc: t.SpecT, dfn: t.ElementT, inferCSS: bool = False) -> str:  # pylint: disable=unused-argument
     # 1. Look at data-dfn-type
     if dfn.get("data-dfn-type"):
         return t.cast(str, dfn.get("data-dfn-type"))
@@ -24,25 +24,22 @@ def determineDfnType(doc: t.SpecT, dfn: t.ElementT, inferCSS: bool = False) -> s
             if id.startswith(prefix):
                 return type
     # 3. Look for a class or data-dfn-type on the ancestors
-    for ancestor in dfn.iterancestors():
+    for ancestor in dfn.iterAncestors():
         if ancestor.get("data-dfn-type"):
             return t.cast(str, ancestor.get("data-dfn-type"))
-        for cls, type in config.dfnClassToType.items():
-            if h.hasClass(doc, ancestor, cls):
-                return type
-            if h.hasClass(doc, ancestor, "idl") and not h.hasClass(doc, ancestor, "extract"):
-                return "interface"
+        if ancestor.classes:
+            ancClasses = ancestor.classes
+            for cls, type in config.dfnClassToType.items():
+                if cls in ancClasses:
+                    return type
+                if "idl" in ancClasses and "extract" not in ancClasses:
+                    return "interface"
     # 4. Introspect on the text
     if inferCSS:
         text = h.textContent(dfn)
         if text[0:1] == "@":
             return "at-rule"
-        if (
-            len(dfn) == 1
-            and dfn[0].get("data-link-type") == "maybe"
-            and h.emptyText(dfn.text)
-            and h.emptyText(dfn[0].tail)
-        ):
+        if (onlyChild := h.hasOnlyChild(dfn)) is not None and onlyChild.get("data-link-type") == "maybe":
             return "value"
         if text[0:1] == "<" and text[-1:] == ">":
             if "[" in text and "]" in text:

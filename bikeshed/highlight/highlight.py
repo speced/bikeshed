@@ -169,7 +169,7 @@ def normalizeLanguageName(lang: str | None) -> str | None:
 
 def normalizeHighlightMarkers(doc: t.SpecT) -> None:
     # Translate Prism-style highlighting into Pygment-style
-    for el in h.findAll("[class*=language-], [class*=lang-]", doc):
+    for el in h.findByLangClass(doc):
         if h.hasAttr(el, "bs-highlight"):
             continue
         match = re.search(r"(?:lang|language)-(\w+)", el.get("class") or "")
@@ -188,7 +188,7 @@ def addLineWrappers(doc: t.SpecT, el: t.ElementT, options: LineNumberOptions) ->
         )
     # Number the lines
     lineNumber = options.startingLine
-    for lineNo, node in t.cast("tuple[t.ElementT, t.ElementT]", grouper(h.childNodes(el), 2)):
+    for lineNo, node in t.cast("t.Iterable[tuple[t.ElementT, t.ElementT]]", grouper(h.childNodes(el), 2)):
         if options.addNumbers or lineNumber in options.highlights:
             lineNo.set("data-line", str(lineNumber))
         if lineNumber in options.highlights:

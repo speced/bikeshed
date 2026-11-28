@@ -1,0 +1,1197 @@
+# pylint: disable=protected-access
+from __future__ import annotations
+
+from collections import defaultdict
+
+from .. import t
+
+# HTML attributes indexed in DocumentIndex.byAttr (in addition to `id` in `byId` and `class` in `byClass`).
+INDEXED_ATTRS: frozenset[str] = frozenset(
+    {
+        "data-algorithm",
+        "data-dfn-for",
+        "data-dfn-type",
+        "data-export",
+        "data-fill-with",
+        "data-link-type",
+        "data-lt",
+        "data-md",
+        "data-noexport",
+        "rel",
+        "scoped",
+    },
+)
+
+# Internal `bs-*` attributes indexed in DocumentIndex.byBs.
+INDEXED_BS_ATTRS: frozenset[str] = frozenset(
+    {
+        "bs-assert",
+        "bs-attribute-info",
+        "bs-boilerplate",
+        "bs-caniuse",
+        "bs-datablock-type",
+        "bs-dict-member-info",
+        "bs-exclude-if",
+        "bs-heading",
+        "bs-include-if",
+        "bs-inline-github",
+        "bs-remote-issue-id",
+        "bs-spec-section",
+        "bs-tracking-vector",
+    },
+)
+
+
+def _orderKey(el: Element) -> list[float]:
+    """
+    Compute the lexicographic document-order path of `el` from root using per-parent
+    monotonic `_sibOrder` floats. Runs in O(depth) (~2-6 hops) with zero full-tree walks.
+    """
+    parent = el.parent
+    if parent is None:
+        return []
+    gp = parent.parent
+    if gp is None:
+        return [el._sibOrder]
+    ggp = gp.parent
+    if ggp is None:
+        return [parent._sibOrder, el._sibOrder]
+    path = [el._sibOrder, parent._sibOrder, gp._sibOrder]
+    cur = ggp
+    while cur.parent is not None:
+        path.append(cur._sibOrder)
+        cur = cur.parent
+    path.reverse()
+    return path
+
+
+def _renumberChildOrders(parent: Element) -> None:
+    """Reassign clean integer `_sibOrder` floats to all direct Element children of `parent`."""
+    cur = parent._firstChildEl
+    order = 1.0
+    while cur is not None:
+        cur._sibOrder = order
+        order += 1.0
+        cur = cur._nextEl
+
+
+class Element:
+    """
+    Bespoke Python HTML element node with real DOM child lists (`Element | str`),
+    O(1) doubly-linked element sibling pointers + fractional sibling order keys,
+    separated HTML/internal (`bs-*`) attributes, parsed CSS classes, and optional
+    live registration in a `DocumentIndex`.
+    """
+
+    __slots__ = (
+        "_firstChildEl",
+        "_lastChildEl",
+        "_nextEl",
+        "_normative",
+        "_prevEl",
+        "_sibOrder",
+        "_tag",
+        "attrs",
+        "bs",
+        "children",
+        "classes",
+        "index",
+        "lineNumber",
+        "parent",
+        "parseContext",
+    )
+
+    _tag: str
+    attrs: dict[str, str] | None
+    bs: dict[str, str] | None
+    classes: set[str] | None
+    lineNumber: str | None
+    parseContext: str | None
+    children: list[Element | str]
+    parent: Element | None
+    _firstChildEl: Element | None
+    _lastChildEl: Element | None
+    _prevEl: Element | None
+    _nextEl: Element | None
+    _sibOrder: float
+    index: DocumentIndex | None
+    _normative: bool | None
+
+    def __init__(self, tag: str, attrs: t.Mapping[str, str | None] | None = None) -> None:
+        self._tag = tag
+        self.attrs = None
+        self.bs = None
+        self.classes = None
+        self.lineNumber = None
+        self.parseContext = None
+        self.children = []
+        self.parent = None
+        self._firstChildEl = None
+        self._lastChildEl = None
+        self._prevEl = None
+        self._nextEl = None
+        self._sibOrder = 0.0
+        self.index = None
+        self._normative = None
+
+        if attrs:
+            htmlAttrs: dict[str, str] | None = None
+            bsAttrs: dict[str, str] | None = None
+            for k, v in attrs.items():
+                if v is None:
+                    continue
+                c0 = k[0] if k else ""
+                if c0 == "c" and k == "class":
+                    self.classes = set(v.split()) if v else set()
+                elif c0 == "b" and k.startswith("bs-"):
+                    if k == "bs-line-number":
+                        self.lineNumber = v
+                    elif k == "bs-parse-context":
+                        self.parseContext = v
+                    elif bsAttrs is None:
+                        bsAttrs = {k: v}
+                    else:
+                        bsAttrs[k] = v
+                else:
+                    if htmlAttrs is None:
+                        htmlAttrs = {k: v}
+                    else:
+                        htmlAttrs[k] = v
+            self.attrs = htmlAttrs
+            self.bs = bsAttrs
+
+    @classmethod
+    def fromParsed(
+        cls,
+        tag: str,
+        parsed: (
+            tuple[
+                dict[str, str] | None,
+                dict[str, str] | None,
+                set[str] | None,
+                str | None,
+                str | None,
+            ]
+            | None
+        ) = None,
+    ) -> Element:
+        """Fast-path constructor used by TreeBuilder when attributes are already partitioned."""
+        el = object.__new__(cls)
+        el._tag = tag
+        if parsed is None:
+            el.attrs = None
+            el.bs = None
+            el.classes = None
+            el.lineNumber = None
+            el.parseContext = None
+        else:
+            el.attrs, el.bs, el.classes, el.lineNumber, el.parseContext = parsed
+        el.children = []
+        el.parent = None
+        el._firstChildEl = None
+        el._lastChildEl = None
+        el._prevEl = None
+        el._nextEl = None
+        el._sibOrder = 0.0
+        el.index = None
+        el._normative = None
+        return el
+
+    @property
+    def tag(self) -> str:
+        return self._tag
+
+    @tag.setter
+    def tag(self, newTag: str) -> None:
+        oldTag = self._tag
+        if newTag == oldTag:
+            return
+        self._tag = newTag
+        idx = self.index
+        if idx is not None:
+            idx.onTagChange(self, oldTag, newTag)
+
+    @t.overload
+    def get(self, name: str) -> str | None: ...
+
+    @t.overload
+    def get[T](self, name: str, default: T) -> str | T: ...
+
+    def get[T](self, name: str, default: T | None = None) -> str | T | None:
+        attrs = self.attrs
+        if attrs is not None:
+            val = attrs.get(name)
+            if val is not None:
+                return val
+        if not name:
+            return default
+        c0 = name[0]
+        if c0 == "b":
+            if name == "bs-line-number":
+                return self.lineNumber if self.lineNumber is not None else default
+            if name == "bs-parse-context":
+                return self.parseContext if self.parseContext is not None else default
+            if name.startswith("bs-"):
+                bs = self.bs
+                if bs is not None:
+                    val = bs.get(name)
+                    if val is not None:
+                        return val
+        elif c0 == "c" and name == "class":
+            classes = self.classes
+            if classes is None:
+                return default
+            return " ".join(sorted(classes)) if classes else ""
+        return default
+
+    def set(self, name: str, value: str) -> None:
+        idx = self.index
+        c0 = name[0] if name else ""
+        if c0 == "c" and name == "class":
+            newClasses = set(value.split()) if value else set()
+            oldClasses = self.classes
+            self.classes = newClasses
+            if idx is not None:
+                if oldClasses:
+                    for c in oldClasses - newClasses:
+                        idx.onClassRemoved(self, c)
+                for c in newClasses - oldClasses if oldClasses else newClasses:
+                    idx.onClassAdded(self, c)
+            if self._normative is not None:
+                self.invalidateNormative()
+            return
+        if c0 == "b" and name.startswith("bs-"):
+            if name == "bs-line-number":
+                self.lineNumber = value
+                return
+            if name == "bs-parse-context":
+                self.parseContext = value
+                return
+            if self.bs is None:
+                self.bs = {name: value}
+                if idx is not None and name in INDEXED_BS_ATTRS:
+                    idx.onBsAdded(self, name)
+            else:
+                existed = name in self.bs
+                self.bs[name] = value
+                if not existed and idx is not None and name in INDEXED_BS_ATTRS:
+                    idx.onBsAdded(self, name)
+            return
+        if c0 == "i" and name == "id":
+            oldId = self.attrs.get("id") if self.attrs is not None else None
+            if self.attrs is None:
+                self.attrs = {"id": value}
+            else:
+                self.attrs["id"] = value
+            if idx is not None and oldId != value:
+                idx.onIdChange(self, oldId, value)
+            return
+        if self.attrs is None:
+            self.attrs = {name: value}
+            if idx is not None and name in INDEXED_ATTRS:
+                idx.onAttrAdded(self, name)
+        else:
+            existed = name in self.attrs
+            self.attrs[name] = value
+            if not existed and idx is not None and name in INDEXED_ATTRS:
+                idx.onAttrAdded(self, name)
+
+    def deleteAttr(self, name: str) -> None:
+        idx = self.index
+        c0 = name[0] if name else ""
+        if c0 == "c" and name == "class":
+            oldClasses = self.classes
+            if oldClasses is not None:
+                self.classes = None
+                if idx is not None:
+                    for c in oldClasses:
+                        idx.onClassRemoved(self, c)
+                if self._normative is not None:
+                    self.invalidateNormative()
+            return
+        if c0 == "b" and name.startswith("bs-"):
+            if name == "bs-line-number":
+                self.lineNumber = None
+                return
+            if name == "bs-parse-context":
+                self.parseContext = None
+                return
+            if self.bs is not None and name in self.bs:
+                del self.bs[name]
+                if not self.bs:
+                    self.bs = None
+                if idx is not None and name in INDEXED_BS_ATTRS:
+                    idx.onBsRemoved(self, name)
+            return
+        if self.attrs is not None and name in self.attrs:
+            oldVal = self.attrs.pop(name)
+            if not self.attrs:
+                self.attrs = None
+            if idx is not None:
+                if c0 == "i" and name == "id":
+                    idx.onIdChange(self, oldVal, None)
+                elif name in INDEXED_ATTRS:
+                    idx.onAttrRemoved(self, name)
+
+    def hasAttr(self, name: str) -> bool:
+        attrs = self.attrs
+        if attrs is not None and name in attrs:
+            return True
+        if not name:
+            return False
+        c0 = name[0]
+        if c0 == "b":
+            if name == "bs-line-number":
+                return self.lineNumber is not None
+            if name == "bs-parse-context":
+                return self.parseContext is not None
+            if name.startswith("bs-"):
+                return self.bs is not None and name in self.bs
+        elif c0 == "c" and name == "class":
+            return self.classes is not None
+        return False
+
+    def hasAnyAttrs(self) -> bool:
+        return (
+            bool(self.attrs)
+            or bool(self.bs)
+            or self.classes is not None
+            or self.lineNumber is not None
+            or self.parseContext is not None
+        )
+
+    def hasClass(self, cls: str) -> bool:
+        return self.classes is not None and cls in self.classes
+
+    def addClass(self, cls: str) -> None:
+        if " " in cls:
+            tokens = cls.split()
+            if not tokens:
+                return
+            if self.classes is None:
+                self.classes = set()
+            idx = self.index
+            for tok in tokens:
+                if tok not in self.classes:
+                    self.classes.add(tok)
+                    if idx is not None:
+                        idx.onClassAdded(self, tok)
+            if self._normative is not None:
+                self.invalidateNormative()
+            return
+        if not cls:
+            return
+        if self.classes is None:
+            self.classes = {cls}
+        elif cls in self.classes:
+            return
+        else:
+            self.classes.add(cls)
+        if self.index is not None:
+            self.index.onClassAdded(self, cls)
+        if self._normative is not None:
+            self.invalidateNormative()
+
+    def removeClass(self, cls: str) -> None:
+        if self.classes is None or cls not in self.classes:
+            return
+        self.classes.remove(cls)
+        if not self.classes:
+            self.classes = None
+        if self.index is not None:
+            self.index.onClassRemoved(self, cls)
+        if self._normative is not None:
+            self.invalidateNormative()
+
+    def invalidateNormative(self) -> None:
+        """Clear cached `_normative` flags on this subtree (pruning branches where already None)."""
+        stack = [self]
+        while stack:
+            node = stack.pop()
+            if node._normative is None:
+                continue
+            node._normative = None
+            cur = node._firstChildEl
+            while cur is not None:
+                if cur._normative is not None:
+                    stack.append(cur)
+                cur = cur._nextEl
+
+    def appendText(self, text: str) -> None:
+        if not text:
+            return
+        children = self.children
+        if children and isinstance(children[-1], str):
+            children[-1] += text
+        else:
+            children.append(text)
+
+    def _linkAppendEl(self, child: Element) -> None:
+        last = self._lastChildEl
+        if last is None:
+            self._firstChildEl = child
+            self._lastChildEl = child
+            child._prevEl = None
+            child._nextEl = None
+            child._sibOrder = 1.0
+        else:
+            last._nextEl = child
+            child._prevEl = last
+            child._nextEl = None
+            self._lastChildEl = child
+            child._sibOrder = last._sibOrder + 1.0
+
+    def _linkInsertElsBefore(self, newEls: list[Element], nextEl: Element | None) -> None:
+        """Link a non-empty list of detached Elements into `self`'s sibling chain right before `nextEl` (or at end)."""
+        if nextEl is None:
+            for el in newEls:
+                self._linkAppendEl(el)
+            return
+
+        prevEl = nextEl._prevEl
+        firstNew = newEls[0]
+        lastNew = newEls[-1]
+
+        # Wire doubly-linked list pointers
+        if prevEl is not None:
+            prevEl._nextEl = firstNew
+            firstNew._prevEl = prevEl
+        else:
+            self._firstChildEl = firstNew
+            firstNew._prevEl = None
+
+        for i in range(len(newEls) - 1):
+            a = newEls[i]
+            b = newEls[i + 1]
+            a._nextEl = b
+            b._prevEl = a
+
+        lastNew._nextEl = nextEl
+        nextEl._prevEl = lastNew
+
+        # Assign strictly increasing `_sibOrder` floats
+        k = len(newEls)
+        if prevEl is None:
+            base = nextEl._sibOrder - k
+            for i, el in enumerate(newEls):
+                el._sibOrder = base + i
+        else:
+            lo = prevEl._sibOrder
+            hi = nextEl._sibOrder
+            step = (hi - lo) / (k + 1)
+            prevOrder = lo
+            ok = True
+            for i, el in enumerate(newEls, 1):
+                o = lo + step * i
+                if o <= prevOrder or o >= hi:
+                    ok = False
+                    break
+                el._sibOrder = o
+                prevOrder = o
+            if not ok:
+                _renumberChildOrders(self)
+
+    def appendElement(self, child: Element) -> Element:
+        if child.parent is not None:
+            child.detach()
+        self.children.append(child)
+        child.parent = self
+        self._linkAppendEl(child)
+        idx = self.index
+        if idx is not None:
+            if idx.building:
+                idx.registerDuringBuild(child)
+            else:
+                idx.attachSubtree(child)
+        return child
+
+    def detach(self) -> None:
+        """Remove `self` from its parent (coalescing adjacent text siblings) and detach from its DocumentIndex."""
+        parent = self.parent
+        if parent is None:
+            return
+        # Unlink from parent's doubly-linked element sibling list in O(1)
+        prev = self._prevEl
+        nxt = self._nextEl
+        if prev is not None:
+            prev._nextEl = nxt
+        else:
+            parent._firstChildEl = nxt
+        if nxt is not None:
+            nxt._prevEl = prev
+        else:
+            parent._lastChildEl = prev
+        self._prevEl = None
+        self._nextEl = None
+
+        children = parent.children
+        i = children.index(self)
+        del children[i]
+        if 0 < i < len(children) and isinstance(children[i - 1], str) and isinstance(children[i], str):
+            children[i - 1] += children.pop(i)  # type: ignore[operator]
+        self.parent = None
+        idx = self.index
+        if idx is not None:
+            idx.detachSubtree(self)
+
+    def clearChildren(self) -> list[Element | str]:
+        """Remove and return all children (detaching any Element children from parent and DocumentIndex)."""
+        old = self.children
+        if not old:
+            return []
+        self.children = []
+        idx = self.index
+        cur = self._firstChildEl
+        self._firstChildEl = None
+        self._lastChildEl = None
+        while cur is not None:
+            nxt = cur._nextEl
+            cur.parent = None
+            cur._prevEl = None
+            cur._nextEl = None
+            if idx is not None:
+                idx.detachSubtree(cur)
+            cur = nxt
+        return old
+
+    def clone(self, *, deep: bool = True, stripLineNumbers: bool = False) -> Element:
+        """Fast deep or shallow copy of this element (always detached, with `parent=None`, `index=None`)."""
+        newEl = object.__new__(Element)
+        newEl._tag = self._tag
+        newEl.attrs = self.attrs.copy() if self.attrs is not None else None
+        newEl.bs = self.bs.copy() if self.bs is not None else None
+        newEl.classes = self.classes.copy() if self.classes is not None else None
+        newEl.lineNumber = None if stripLineNumbers else self.lineNumber
+        newEl.parseContext = self.parseContext
+        newEl.parent = None
+        newEl._firstChildEl = None
+        newEl._lastChildEl = None
+        newEl._prevEl = None
+        newEl._nextEl = None
+        newEl._sibOrder = 0.0
+        newEl.index = None
+        newEl._normative = None
+        if deep and self.children:
+            newChildren: list[Element | str] = []
+            prevCopy: Element | None = None
+            order = 1.0
+            for c in self.children:
+                if isinstance(c, Element):
+                    cc = c.clone(deep=True, stripLineNumbers=stripLineNumbers)
+                    cc.parent = newEl
+                    cc._sibOrder = order
+                    order += 1.0
+                    if prevCopy is None:
+                        newEl._firstChildEl = cc
+                    else:
+                        prevCopy._nextEl = cc
+                        cc._prevEl = prevCopy
+                    prevCopy = cc
+                    newChildren.append(cc)
+                else:
+                    newChildren.append(c)
+            newEl._lastChildEl = prevCopy
+            newEl.children = newChildren
+        else:
+            newEl.children = []
+        return newEl
+
+    def elementChildren(self) -> list[Element]:
+        res: list[Element] = []
+        cur = self._firstChildEl
+        while cur is not None:
+            res.append(cur)
+            cur = cur._nextEl
+        return res
+
+    def firstChildElement(self) -> Element | None:
+        return self._firstChildEl
+
+    def iterElements(self, *tags: str) -> t.Iterator[Element]:
+        """Pre-order DFS yielding `self` and all descendant Elements, optionally filtered by `tags`."""
+        if not tags:
+            stack = [self]
+            while stack:
+                el = stack.pop()
+                yield el
+                cur = el._lastChildEl
+                while cur is not None:
+                    stack.append(cur)
+                    cur = cur._prevEl
+        elif len(tags) == 1:
+            target = tags[0]
+            stack = [self]
+            while stack:
+                el = stack.pop()
+                if el._tag == target:
+                    yield el
+                cur = el._lastChildEl
+                while cur is not None:
+                    stack.append(cur)
+                    cur = cur._prevEl
+        else:
+            tagSet = frozenset(tags)
+            stack = [self]
+            while stack:
+                el = stack.pop()
+                if el._tag in tagSet:
+                    yield el
+                cur = el._lastChildEl
+                while cur is not None:
+                    stack.append(cur)
+                    cur = cur._prevEl
+
+    def iterAncestors(self, tag: str | None = None, *, includeSelf: bool = False) -> t.Iterator[Element]:
+        cur: Element | None = self if includeSelf else self.parent
+        if tag is None:
+            while cur is not None:
+                yield cur
+                cur = cur.parent
+        else:
+            while cur is not None:
+                if cur._tag == tag:
+                    yield cur
+                cur = cur.parent
+
+    def nextSiblingElement(self) -> Element | None:
+        return self._nextEl
+
+    def iterSiblings(self, *, preceding: bool = False) -> t.Iterator[Element]:
+        if preceding:
+            cur = self._prevEl
+            while cur is not None:
+                yield cur
+                cur = cur._prevEl
+        else:
+            cur = self._nextEl
+            while cur is not None:
+                yield cur
+                cur = cur._nextEl
+
+    def textOnly(self) -> str:
+        """Return text if this element contains only a single string (or empty), else full textContent."""
+        children = self.children
+        if not children:
+            return ""
+        if len(children) == 1 and isinstance(children[0], str):
+            return children[0]
+        parts: list[str] = []
+        stack: list[Element | str] = list(reversed(children))
+        while stack:
+            item = stack.pop()
+            if isinstance(item, Element):
+                if item.children:
+                    stack.extend(reversed(item.children))
+            else:
+                parts.append(item)
+        return "".join(parts)
+
+    def __repr__(self) -> str:
+        return f"<Element {self._tag}>"
+
+
+class DocumentIndex:
+    """
+    Live inverted index maintained over a document's `Element` tree.
+
+    Buckets are insertion-ordered `dict[Element, None]` maps giving O(1) insert, O(1) delete,
+    and O(1) membership. During `buildDocument`, elements are registered in exact pre-order so
+    every bucket starts clean and in document order. Out-of-order insertions mark only affected
+    buckets dirty; ordered queries lazily Timsort ONLY the requested dirty bucket using O(depth)
+    `_orderKey` paths (never doing a full-tree walk!).
+    """
+
+    __slots__ = (
+        "building",
+        "byAttr",
+        "byBs",
+        "byClass",
+        "byId",
+        "byTag",
+        "dirtyAttrs",
+        "dirtyBs",
+        "dirtyClasses",
+        "dirtyIds",
+        "dirtyLangClass",
+        "dirtyTags",
+        "dupeIds",
+        "langClassEls",
+        "root",
+    )
+
+    root: Element
+    byTag: defaultdict[str, dict[Element, None]]
+    byClass: defaultdict[str, dict[Element, None]]
+    langClassEls: dict[Element, None]
+    byId: dict[str, dict[Element, None]]
+    dupeIds: set[str]
+    byAttr: defaultdict[str, dict[Element, None]]
+    byBs: defaultdict[str, dict[Element, None]]
+    building: bool
+    dirtyTags: set[str]
+    dirtyClasses: set[str]
+    dirtyAttrs: set[str]
+    dirtyBs: set[str]
+    dirtyIds: set[str]
+    dirtyLangClass: bool
+
+    def __init__(self, root: Element, *, building: bool = False) -> None:
+        self.root = root
+        self.byTag = defaultdict(dict)
+        self.byClass = defaultdict(dict)
+        self.langClassEls = {}
+        self.byId = {}
+        self.dupeIds = set()
+        self.byAttr = defaultdict(dict)
+        self.byBs = defaultdict(dict)
+        self.building = building
+        self.dirtyTags = set()
+        self.dirtyClasses = set()
+        self.dirtyAttrs = set()
+        self.dirtyBs = set()
+        self.dirtyIds = set()
+        self.dirtyLangClass = False
+        self.registerDuringBuild(root)
+
+    def registerDuringBuild(self, el: Element) -> None:
+        """Register a freshly created element in strict pre-order during `buildDocument`."""
+        el.index = self
+        self.byTag[el._tag][el] = None
+        classes = el.classes
+        if classes:
+            byClass = self.byClass
+            for c in classes:
+                byClass[c][el] = None
+                if "lang" in c and ("lang-" in c or "language-" in c):
+                    self.langClassEls[el] = None
+        attrs = el.attrs
+        if attrs:
+            if "id" in attrs:
+                idVal = attrs["id"]
+                idBucket = self.byId.get(idVal)
+                if idBucket is None:
+                    self.byId[idVal] = {el: None}
+                else:
+                    idBucket[el] = None
+                    self.dupeIds.add(idVal)
+            indexedAttrs = INDEXED_ATTRS
+            byAttr = self.byAttr
+            for k in attrs:
+                if k in indexedAttrs:
+                    byAttr[k][el] = None
+        bs = el.bs
+        if bs:
+            indexedBs = INDEXED_BS_ATTRS
+            byBs = self.byBs
+            for k in bs:
+                if k in indexedBs:
+                    byBs[k][el] = None
+
+    def attachSubtree(self, root: Element) -> None:
+        """Attach `root` and all its descendants to this index."""
+        byTag = self.byTag
+        byClass = self.byClass
+        langClassEls = self.langClassEls
+        byId = self.byId
+        dupeIds = self.dupeIds
+        byAttr = self.byAttr
+        byBs = self.byBs
+        dirtyTags = self.dirtyTags
+        dirtyClasses = self.dirtyClasses
+        dirtyAttrs = self.dirtyAttrs
+        dirtyBs = self.dirtyBs
+        dirtyIds = self.dirtyIds
+        indexedAttrs = INDEXED_ATTRS
+        indexedBs = INDEXED_BS_ATTRS
+
+        # Fast path for leaf elements (the vast majority of dynamic insertions).
+        if root._firstChildEl is None:
+            root.index = self
+            root._normative = None
+            tag = root._tag
+            tb = byTag[tag]
+            tb[root] = None
+            if len(tb) > 1:
+                dirtyTags.add(tag)
+            classes = root.classes
+            if classes:
+                for c in classes:
+                    cb = byClass[c]
+                    cb[root] = None
+                    if len(cb) > 1:
+                        dirtyClasses.add(c)
+                    if "lang" in c and ("lang-" in c or "language-" in c):
+                        langClassEls[root] = None
+                        if len(langClassEls) > 1:
+                            self.dirtyLangClass = True
+            attrs = root.attrs
+            if attrs:
+                if "id" in attrs:
+                    idVal = attrs["id"]
+                    ib = byId.get(idVal)
+                    if ib is None:
+                        byId[idVal] = {root: None}
+                    else:
+                        ib[root] = None
+                        dupeIds.add(idVal)
+                        dirtyIds.add(idVal)
+                for k in attrs:
+                    if k in indexedAttrs:
+                        ab = byAttr[k]
+                        ab[root] = None
+                        if len(ab) > 1:
+                            dirtyAttrs.add(k)
+            bs = root.bs
+            if bs:
+                for k in bs:
+                    if k in indexedBs:
+                        bb = byBs[k]
+                        bb[root] = None
+                        if len(bb) > 1:
+                            dirtyBs.add(k)
+            return
+
+        stack = [root]
+        while stack:
+            node = stack.pop()
+            node.index = self
+            node._normative = None
+
+            tag = node._tag
+            tb = byTag[tag]
+            tb[node] = None
+            if len(tb) > 1:
+                dirtyTags.add(tag)
+
+            classes = node.classes
+            if classes:
+                for c in classes:
+                    cb = byClass[c]
+                    cb[node] = None
+                    if len(cb) > 1:
+                        dirtyClasses.add(c)
+                    if "lang" in c and ("lang-" in c or "language-" in c):
+                        langClassEls[node] = None
+                        if len(langClassEls) > 1:
+                            self.dirtyLangClass = True
+
+            attrs = node.attrs
+            if attrs:
+                if "id" in attrs:
+                    idVal = attrs["id"]
+                    ib = byId.get(idVal)
+                    if ib is None:
+                        byId[idVal] = {node: None}
+                    else:
+                        ib[node] = None
+                        dupeIds.add(idVal)
+                        dirtyIds.add(idVal)
+                for k in attrs:
+                    if k in indexedAttrs:
+                        ab = byAttr[k]
+                        ab[node] = None
+                        if len(ab) > 1:
+                            dirtyAttrs.add(k)
+
+            bs = node.bs
+            if bs:
+                for k in bs:
+                    if k in indexedBs:
+                        bb = byBs[k]
+                        bb[node] = None
+                        if len(bb) > 1:
+                            dirtyBs.add(k)
+
+            cur = node._lastChildEl
+            while cur is not None:
+                stack.append(cur)
+                cur = cur._prevEl
+
+    def detachSubtree(self, root: Element) -> None:
+        """Detach `root` and all its descendants from this index (preserving order of remaining entries)."""
+        byTag = self.byTag
+        byClass = self.byClass
+        langClassEls = self.langClassEls
+        byId = self.byId
+        dupeIds = self.dupeIds
+        byAttr = self.byAttr
+        byBs = self.byBs
+        indexedAttrs = INDEXED_ATTRS
+        indexedBs = INDEXED_BS_ATTRS
+
+        if root._firstChildEl is None:
+            root.index = None
+            root._normative = None
+            byTag[root._tag].pop(root, None)
+            classes = root.classes
+            if classes:
+                for c in classes:
+                    byClass[c].pop(root, None)
+                    if "lang" in c and ("lang-" in c or "language-" in c):
+                        langClassEls.pop(root, None)
+            attrs = root.attrs
+            if attrs:
+                if "id" in attrs:
+                    idVal = attrs["id"]
+                    ib = byId.get(idVal)
+                    if ib is not None:
+                        ib.pop(root, None)
+                        if not ib:
+                            del byId[idVal]
+                            dupeIds.discard(idVal)
+                        elif len(ib) == 1:
+                            dupeIds.discard(idVal)
+                for k in attrs:
+                    if k in indexedAttrs:
+                        byAttr[k].pop(root, None)
+            bs = root.bs
+            if bs:
+                for k in bs:
+                    if k in indexedBs:
+                        byBs[k].pop(root, None)
+            return
+
+        stack = [root]
+        while stack:
+            node = stack.pop()
+            node.index = None
+            node._normative = None
+
+            byTag[node._tag].pop(node, None)
+
+            classes = node.classes
+            if classes:
+                for c in classes:
+                    byClass[c].pop(node, None)
+                    if "lang" in c and ("lang-" in c or "language-" in c):
+                        langClassEls.pop(node, None)
+
+            attrs = node.attrs
+            if attrs:
+                if "id" in attrs:
+                    idVal = attrs["id"]
+                    ib = byId.get(idVal)
+                    if ib is not None:
+                        ib.pop(node, None)
+                        if not ib:
+                            del byId[idVal]
+                            dupeIds.discard(idVal)
+                        elif len(ib) == 1:
+                            dupeIds.discard(idVal)
+                for k in attrs:
+                    if k in indexedAttrs:
+                        byAttr[k].pop(node, None)
+
+            bs = node.bs
+            if bs:
+                for k in bs:
+                    if k in indexedBs:
+                        byBs[k].pop(node, None)
+
+            cur = node._lastChildEl
+            while cur is not None:
+                stack.append(cur)
+                cur = cur._prevEl
+
+    def onTagChange(self, el: Element, oldTag: str, newTag: str) -> None:
+        self.byTag[oldTag].pop(el, None)
+        tb = self.byTag[newTag]
+        tb[el] = None
+        if len(tb) > 1 and not self.building:
+            self.dirtyTags.add(newTag)
+
+    def onClassAdded(self, el: Element, cls: str) -> None:
+        cb = self.byClass[cls]
+        cb[el] = None
+        if len(cb) > 1 and not self.building:
+            self.dirtyClasses.add(cls)
+        if "lang" in cls and ("lang-" in cls or "language-" in cls):
+            self.langClassEls[el] = None
+            if len(self.langClassEls) > 1 and not self.building:
+                self.dirtyLangClass = True
+
+    def onClassRemoved(self, el: Element, cls: str) -> None:
+        self.byClass[cls].pop(el, None)
+        if "lang" in cls and ("lang-" in cls or "language-" in cls):
+            if not (el.classes and any("lang" in c and ("lang-" in c or "language-" in c) for c in el.classes)):
+                self.langClassEls.pop(el, None)
+
+    def onIdChange(self, el: Element, oldId: str | None, newId: str | None) -> None:
+        if oldId is not None:
+            oldBucket = self.byId.get(oldId)
+            if oldBucket is not None:
+                oldBucket.pop(el, None)
+                if not oldBucket:
+                    del self.byId[oldId]
+                    self.dupeIds.discard(oldId)
+                elif len(oldBucket) == 1:
+                    self.dupeIds.discard(oldId)
+        if newId is not None:
+            newBucket = self.byId.get(newId)
+            if newBucket is None:
+                self.byId[newId] = {el: None}
+            else:
+                newBucket[el] = None
+                self.dupeIds.add(newId)
+                if not self.building:
+                    self.dirtyIds.add(newId)
+
+    def onAttrAdded(self, el: Element, name: str) -> None:
+        ab = self.byAttr[name]
+        ab[el] = None
+        if len(ab) > 1 and not self.building:
+            self.dirtyAttrs.add(name)
+
+    def onAttrRemoved(self, el: Element, name: str) -> None:
+        self.byAttr[name].pop(el, None)
+
+    def onBsAdded(self, el: Element, name: str) -> None:
+        bb = self.byBs[name]
+        bb[el] = None
+        if len(bb) > 1 and not self.building:
+            self.dirtyBs.add(name)
+
+    def onBsRemoved(self, el: Element, name: str) -> None:
+        self.byBs[name].pop(el, None)
+
+    def sortInDocumentOrder(self, els: t.Iterable[Element]) -> list[Element]:
+        res = list(els)
+        if len(res) <= 1:
+            return res
+        res.sort(key=_orderKey)
+        return res
+
+    def byTagOrdered(self, tag: str) -> list[Element]:
+        bucket = self.byTag.get(tag)
+        if not bucket:
+            return []
+        if len(bucket) == 1:
+            return list(bucket)
+        if tag in self.dirtyTags:
+            ordered = sorted(bucket, key=_orderKey)
+            self.byTag[tag] = dict.fromkeys(ordered)
+            self.dirtyTags.discard(tag)
+            return ordered
+        return list(bucket)
+
+    def byTagsOrdered(self, *tags: str) -> list[Element]:
+        if len(tags) == 1:
+            return self.byTagOrdered(tags[0])
+        nonEmpty: list[str] = [tag for tag in tags if self.byTag.get(tag)]
+        if not nonEmpty:
+            return []
+        if len(nonEmpty) == 1:
+            return self.byTagOrdered(nonEmpty[0])
+        res: list[Element] = []
+        for tag in nonEmpty:
+            res.extend(self.byTag[tag])
+        if len(res) <= 1:
+            return res
+        res.sort(key=_orderKey)
+        return res
+
+    def byClassOrdered(self, cls: str) -> list[Element]:
+        bucket = self.byClass.get(cls)
+        if not bucket:
+            return []
+        if len(bucket) == 1:
+            return list(bucket)
+        if cls in self.dirtyClasses:
+            ordered = sorted(bucket, key=_orderKey)
+            self.byClass[cls] = dict.fromkeys(ordered)
+            self.dirtyClasses.discard(cls)
+            return ordered
+        return list(bucket)
+
+    def byClassesOrdered(self, *classes: str) -> list[Element]:
+        if len(classes) == 1:
+            return self.byClassOrdered(classes[0])
+        nonEmpty = [c for c in classes if self.byClass.get(c)]
+        if not nonEmpty:
+            return []
+        if len(nonEmpty) == 1:
+            return self.byClassOrdered(nonEmpty[0])
+        seen: dict[Element, None] = {}
+        for c in nonEmpty:
+            seen.update(self.byClass[c])
+        if len(seen) <= 1:
+            return list(seen)
+        return sorted(seen, key=_orderKey)
+
+    def byAttrOrdered(self, attr: str) -> list[Element]:
+        if attr == "id":
+            return self.allWithIdOrdered()
+        bucket = self.byAttr.get(attr)
+        if not bucket:
+            return []
+        if len(bucket) == 1:
+            return list(bucket)
+        if attr in self.dirtyAttrs:
+            ordered = sorted(bucket, key=_orderKey)
+            self.byAttr[attr] = dict.fromkeys(ordered)
+            self.dirtyAttrs.discard(attr)
+            return ordered
+        return list(bucket)
+
+    def byBsOrdered(self, bsAttr: str) -> list[Element]:
+        bucket = self.byBs.get(bsAttr)
+        if not bucket:
+            return []
+        if len(bucket) == 1:
+            return list(bucket)
+        if bsAttr in self.dirtyBs:
+            ordered = sorted(bucket, key=_orderKey)
+            self.byBs[bsAttr] = dict.fromkeys(ordered)
+            self.dirtyBs.discard(bsAttr)
+            return ordered
+        return list(bucket)
+
+    def byLangClassOrdered(self) -> list[Element]:
+        bucket = self.langClassEls
+        if not bucket:
+            return []
+        if len(bucket) == 1:
+            return list(bucket)
+        if self.dirtyLangClass:
+            ordered = sorted(bucket, key=_orderKey)
+            self.langClassEls = dict.fromkeys(ordered)
+            self.dirtyLangClass = False
+            return ordered
+        return list(bucket)
+
+    def byIdOrdered(self, idVal: str) -> list[Element]:
+        bucket = self.byId.get(idVal)
+        if not bucket:
+            return []
+        if len(bucket) == 1:
+            return list(bucket)
+        if idVal in self.dirtyIds:
+            ordered = sorted(bucket, key=_orderKey)
+            self.byId[idVal] = dict.fromkeys(ordered)
+            self.dirtyIds.discard(idVal)
+            return ordered
+        return list(bucket)
+
+    def allWithIdOrdered(self) -> list[Element]:
+        if not self.byId:
+            return []
+        res: list[Element] = []
+        for bucket in self.byId.values():
+            res.extend(bucket)
+        if len(res) <= 1:
+            return res
+        res.sort(key=_orderKey)
+        return res
+
+    def idMap(self) -> dict[str, Element]:
+        """Return `{id: last_element_with_id}` matching `{el.get('id'): el for el in findAll('[id]', doc)}`."""
+        if not self.dupeIds:
+            return {k: next(iter(v)) for k, v in self.byId.items()}
+        res: dict[str, Element] = {}
+        for k, v in self.byId.items():
+            if len(v) == 1:
+                res[k] = next(iter(v))
+            else:
+                ordered = self.byIdOrdered(k)
+                res[k] = ordered[-1]
+        return res

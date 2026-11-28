@@ -24,7 +24,7 @@ class IDLParser(widlparser.parser.Parser):
 def markupIDL(doc: t.SpecT) -> None:
     doc.pendingIdlBlocks.clear()
     idlEls: list[t.ElementT] = []
-    for el in h.treeElements(doc.document, "pre", "xmp", "script"):
+    for el in h.findByTag(doc, "pre", "xmp", "script"):
         if el.tag == "script":
             if el.get("type") == "idl":
                 # To help with syntax-highlighting, <script type=idl> is also allowed here.
@@ -57,7 +57,7 @@ def markupIDL(doc: t.SpecT) -> None:
     doc.widl.deferSymbolLookup = False
     doc.extraJC.addIDLHighlighting()
 
-    # Build lxml markup directly from the already-parsed constructs and run the
+    # Build DOM markup directly from the already-parsed constructs and run the
     # deferred required-dictionary-argument check against the full symbol table.
     symbolTable = doc.widl.symbol_table
     for el, ui, extraneousXmp, blockConstructs in parsedBlocks:
@@ -65,7 +65,7 @@ def markupIDL(doc: t.SpecT) -> None:
             m.warn("Instead of nesting an <xmp> inside of <pre>, just use an <xmp> directly.", el=extraneousXmp)
         ui.flush()
         builder: IDLTreeBuilder = DebugIDLBuilder() if doc.debug else IDLBuilder()
-        if len(el) == 0:
+        if not h.hasChildElements(el):
             builder.buildIntoConstructs(el, blockConstructs, symbolTable=symbolTable, ui=ui)
             if isinstance(builder, IDLBuilder) and builder.errors:
                 for error in builder.errors:
@@ -167,7 +167,7 @@ def markupIDLBlock(
                 el.set("bs-link-for", idlFor)
             if el.get("id"):
                 # ID was defensively added by the Marker.
-                del el.attrib["id"]
+                h.removeAttr(el, "id")
     return newDfns, localDfns
 
 

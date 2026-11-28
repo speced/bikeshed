@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import collections
-import copy
 import dataclasses
 
 from .. import h, t
@@ -222,9 +221,7 @@ def _reconstructOrigElement(orig: _OrigElement, fullText: str) -> t.ElementT:
     """
     Reconstructs an original markup element and its valid child elements using text slices from fullText.
     """
-    newEl = copy.deepcopy(orig.element)
-    h.clearContents(newEl)
-    newEl.tail = None
+    newEl = orig.element.clone(deep=False)
 
     validChildren = [c for c in orig.children if c.valid]
     validChildren.sort(key=lambda c: (c.start, c.end))
@@ -278,9 +275,7 @@ def _reconstructPostElement(
             nodes.append(fullText[current:itemStart])
         if itemType == "post":
             assert isinstance(item, _PostElement)
-            newEl = copy.deepcopy(item.element)
-            h.clearContents(newEl)
-            newEl.tail = None
+            newEl = item.element.clone(deep=False)
             childContent = _reconstructPostElement(item, fullText, allPostElements, origByPost)
             # Removed post elements leave themselves out and just drop in their contents.
             if item.remove:

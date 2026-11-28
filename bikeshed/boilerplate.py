@@ -274,11 +274,12 @@ def addAtRisk(doc: t.SpecT) -> None:
 def addStyles(doc: t.SpecT) -> None:
     el = getFillContainer("stylesheet", doc)
     if el is not None:
-        el.text = retrieve.retrieveBoilerplateFile(doc, "stylesheet")
+        h.clearContents(el)
+        el.appendText(retrieve.retrieveBoilerplateFile(doc, "stylesheet"))
 
 
 def addCustomBoilerplate(doc: t.SpecT) -> None:
-    for el in h.findAll("[bs-boilerplate]", doc):
+    for el in h.findByBs(doc, "bs-boilerplate"):
         tag = el.get("bs-boilerplate", "")
         if doc.fillContainers[tag]:
             h.replaceContents(doc.fillContainers[tag][0], el)
@@ -312,7 +313,7 @@ def addBikeshedBoilerplate(doc: t.SpecT) -> None:
 
 
 def addIndexSection(doc: t.SpecT) -> None:
-    hasLocalDfns = len(h.findAll(config.dfnElementsSelector, doc)) > 0
+    hasLocalDfns = h.hasDfns(doc)
     hasExternalDfns = doc.externalRefsUsed.hasRefs()
     if not hasLocalDfns and not hasExternalDfns:
         return
@@ -339,7 +340,7 @@ def addIndexOfLocallyDefinedTerms(doc: t.SpecT, container: t.ElementT) -> None:
     )
 
     indexEntries = defaultdict(list)
-    for el in h.findAll(config.dfnElementsSelector, doc):
+    for el in h.findDfns(doc):
         dfnID = el.get("id")
         dfnType = el.get("data-dfn-type")
         if dfnID is None or dfnType is None:
@@ -386,7 +387,7 @@ def disambiguator(ref: r.Ref, types: set[str] | None, specs: list[str] | None) -
 def addExplicitIndexes(doc: t.SpecT) -> None:
     # Explicit indexes can be requested for specs with <index spec="example-spec-1"></index>
 
-    for el in h.findAll("index", doc):
+    for el in h.findByTag(doc, "index"):
         status = el.get("bs-link-status")
         if status == "ED":
             status = "current"
@@ -620,7 +621,9 @@ def addIndexOfExternallyDefinedTerms(doc: t.SpecT, container: t.ElementT) -> Non
 def addPropertyIndex(doc: t.SpecT) -> None:
     # Extract all the data from the propdef and descdef tables
 
-    if len(h.findAll("table.propdef, table.descdef", doc)) == 0:
+    propdefTables = [el for el in h.findByClass(doc, "propdef") if el.tag == "table"]
+    descdefTables = [el for el in h.findByClass(doc, "descdef") if el.tag == "table"]
+    if not propdefTables and not descdefTables:
         return
     html = getFillContainer("property-index", doc=doc, default=True)
     if html is None:
@@ -634,29 +637,30 @@ def addPropertyIndex(doc: t.SpecT) -> None:
         ),
     )
 
-    def extractKeyValFromRow(row: t.ElementT, table: t.ElementT) -> tuple[str, str]:
+    def extractKeyValFromRow(cells: list[t.ElementT], table: t.ElementT) -> tuple[str, str]:
         # Extract the key, minus the trailing :
-        result = re.match(r"(.*):", h.textContent(row[0]).strip())
+        result = re.match(r"(.*):", h.textContent(cells[0]).strip())
         if result is None:
             m.die(
-                f"Propdef row headers must be a word followed by a colon. Got:\n{h.textContent(row[0]).strip()}",
+                f"Propdef row headers must be a word followed by a colon. Got:\n{h.textContent(cells[0]).strip()}",
                 el=table,
             )
             return "", ""
         key = result.group(1).strip().capitalize()
         # Extract the value from the second cell
-        val = h.textContent(row[1]).strip()
+        val = h.textContent(cells[1]).strip()
         return key, val
 
     # Extract propdef info
     props = []
-    for table in h.findAll("table.propdef", doc):
+    for table in propdefTables:
         prop = {}
         names = []
-        for row in h.findAll("tr", table):
-            key, val = extractKeyValFromRow(row, table)
+        for row in h.findByTag(table, "tr"):
+            cells = row.elementChildren()
+            key, val = extractKeyValFromRow(cells, table)
             if key == "Name":
-                names = [h.textContent(x) for x in h.findAll("dfn", row[1])]
+                names = [h.textContent(x) for x in h.findByTag(cells[1], "dfn")]
             else:
                 prop[key] = val
         for name in names:
@@ -666,14 +670,15 @@ def addPropertyIndex(doc: t.SpecT) -> None:
     props.sort(key=lambda x: x["Name"])
     # Extract descdef info
     atRules = defaultdict(list)
-    for table in h.findAll("table.descdef", doc):
+    for table in descdefTables:
         desc = {}
         names = []
         atRule = ""
-        for row in h.findAll("tr", table):
-            key, val = extractKeyValFromRow(row, table)
+        for row in h.findByTag(table, "tr"):
+            cells = row.elementChildren()
+            key, val = extractKeyValFromRow(cells, table)
             if key == "Name":
-                names = [h.textContent(x) for x in h.findAll("dfn", row[1])]
+                names = [h.textContent(x) for x in h.findByTag(cells[1], "dfn")]
             elif key == "For":
                 atRule = val
             else:
@@ -774,7 +779,7 @@ def addPropertyIndex(doc: t.SpecT) -> None:
 
 
 def addIDLSection(doc: t.SpecT) -> None:
-    idlBlocks = [x for x in h.findAll("pre.idl, xmp.idl", doc) if h.isNormative(doc, x)]
+    idlBlocks = [x for x in h.findByClass(doc, "idl") if x.tag in ("pre", "xmp") and h.isNormative(doc, x)]
     if len(idlBlocks) == 0:
         return
     html = getFillContainer("idl-index", doc=doc, default=True)
@@ -793,16 +798,16 @@ def addIDLSection(doc: t.SpecT) -> None:
         blockCopy = h.copyNode(block)
         h.appendContents(container, blockCopy)
         h.appendChild(container, "\n")
-    for el in h.findAll("[id]", container):
+    for el in h.findByAttr(container, "id"):
         if el.tag == "dfn":
             el.tag = "a"
             el.set("href", "#" + el.get("id", ""))
-        del el.attrib["id"]
+        h.removeAttr(el, "id")
     h.addClass(doc, container, "highlight")
 
 
 def addCDDLSection(doc: t.SpecT) -> None:
-    allCddlBlocks = [x for x in h.findAll("pre.cddl, xmp.cddl", doc) if h.isNormative(doc, x)]
+    allCddlBlocks = [x for x in h.findByClass(doc, "cddl") if x.tag in ("pre", "xmp") and h.isNormative(doc, x)]
     if len(allCddlBlocks) == 0:
         return
     html = getFillContainer("cddl-index", doc=doc, default=True)
@@ -822,8 +827,12 @@ def addCDDLSection(doc: t.SpecT) -> None:
     # are considered to apply to all modules. In particular, they do not create
     # a "default" module
     cddlModules = [
-        (x.get("id", ""), x.get("data-lt", x.text or "").split("|"))
-        for x in h.findAll("dfn[data-dfn-type=cddl-module]", doc)
+        (
+            x.get("id", ""),
+            x.get("data-lt", x.children[0] if x.children and isinstance(x.children[0], str) else "").split("|"),
+        )
+        for x in h.findByAttr(doc, "data-dfn-type")
+        if x.tag == "dfn" and x.get("data-dfn-type") == "cddl-module"
     ]
     if len(cddlModules) == 0:
         cddlModules = [("", [""])]
@@ -850,11 +859,11 @@ def addCDDLSection(doc: t.SpecT) -> None:
             blockCopy = h.copyNode(block)
             h.appendContents(container, blockCopy)
             h.appendChild(container, "\n")
-        for el in h.findAll("[id]", container):
+        for el in h.findByAttr(container, "id"):
             if el.tag == "dfn":
                 el.tag = "a"
                 el.set("href", "#" + el.get("id", ""))
-            del el.attrib["id"]
+            h.removeAttr(el, "id")
         h.addClass(doc, container, "highlight")
 
 
@@ -892,7 +901,7 @@ def addTOCSection(doc: t.SpecT) -> None:
     containers: list[t.ElementT | None] = [None, None, None, None, None, None, None, None]
     containers[1] = toc
     containers[2] = h.appendChild(toc, h.E.ol({"class": "toc"}))
-    for header in h.findAll("h2, h3, h4, h5, h6", doc):
+    for header in h.findHeadings(doc):
         level = int(header.tag[-1])
         container = containers[level]
         if isinstance(container, int):
@@ -921,7 +930,7 @@ def addTOCSection(doc: t.SpecT) -> None:
 
         if addToTOC:
             assert container is not None
-            content = h.find(".content", header)
+            content = h.findFirstByClass(header, "content")
             assert content is not None
             li = h.appendChild(
                 container,
@@ -940,12 +949,14 @@ def addTOCSection(doc: t.SpecT) -> None:
         previousLevel = level
 
     container = t.cast("t.ElementT", containers[1])
-    for el in h.findAll(".content a, .content dfn", container):
-        el.tag = "span"
-        h.removeAttr(el, "href", "data-link-type")
-    for el in h.findAll(".content [id]", container):
-        del el.attrib["id"]
-    for el in h.findAll("ol:empty", container):
+    for contentEl in h.findByClass(container, "content"):
+        for el in contentEl.iterElements():
+            if el.tag in ("a", "dfn"):
+                el.tag = "span"
+                h.removeAttr(el, "href", "data-link-type")
+            if el.attrs is not None and "id" in el.attrs:
+                h.removeAttr(el, "id")
+    for el in [ol for ol in container.iterElements("ol") if not ol.children]:
         h.removeNode(el)
 
 
@@ -953,7 +964,7 @@ def addSpecMetadataSection(doc: t.SpecT) -> None:
     def printEditor(editor: dict[str, str | None]) -> t.ElementT | None:
         dd = h.E.dd({"class": "editor p-author h-card vcard"})
         if editor["w3cid"]:
-            dd.attrib["data-editor-id"] = editor["w3cid"]
+            dd.set("data-editor-id", editor["w3cid"])
         if editor["link"]:
             h.appendChild(
                 dd,
@@ -1280,7 +1291,7 @@ def addReferencesSection(doc: t.SpecT) -> None:
 
 
 def addIssuesSection(doc: t.SpecT) -> None:
-    issues = h.findAll(".issue", doc)
+    issues = h.findByClass(doc, "issue")
     if len(issues) == 0:
         return
     container = getFillContainer("issues-index", doc=doc, default=True)
@@ -1297,7 +1308,6 @@ def addIssuesSection(doc: t.SpecT) -> None:
     container = h.appendChild(container, h.E.div({"style": "counter-reset:issue"}))
     for issue in issues:
         el = h.copyNode(issue)
-        el.tail = None
         if el.tag not in ("pre", "xmp"):
             el.tag = "div"
         h.appendChild(container, el)
@@ -1306,9 +1316,9 @@ def addIssuesSection(doc: t.SpecT) -> None:
             " ",
             h.E.a({"href": "#" + issue.get("id", ""), "class": "issue-return", "title": _t("Jump to section")}, "↵"),
         )
-    for idel in h.findAll("[id]", container):
-        del idel.attrib["id"]
-    for dfnel in h.findAll(config.dfnElementsSelector, container):
+    for idel in h.findByAttr(container, "id"):
+        h.removeAttr(idel, "id")
+    for dfnel in h.findDfns(container):
         dfnel.tag = "span"
 
 
@@ -1332,7 +1342,7 @@ def addDarkmodeIndicators(doc: t.SpecT) -> None:
     # If a boilerplate already contains a color-scheme,
     # assume they know what they're doing.
     # Otherwise, add the color-scheme meta to indicate darkmode-ness.
-    existingColorScheme = h.find('meta[name="color-scheme"]', doc)
+    existingColorScheme = next((el for el in h.findByTag(doc, "meta") if el.get("name") == "color-scheme"), None)
     if existingColorScheme is not None:
         return
     h.appendChild(
@@ -1343,7 +1353,10 @@ def addDarkmodeIndicators(doc: t.SpecT) -> None:
     # Specs using the Bikeshed stylesheet will get darkmode colors
     # automatically, but W3C specs don't. Instead, auto-add their
     # darkmode styles.
-    w3cStylesheet = h.find('link[href^="https://www.w3.org/StyleSheets/TR"]', doc)
+    w3cStylesheet = next(
+        (el for el in h.findByTag(doc, "link") if el.get("href", "").startswith("https://www.w3.org/StyleSheets/TR")),
+        None,
+    )
     if w3cStylesheet is not None:
         h.appendChild(
             doc.head,
@@ -1362,13 +1375,13 @@ def correctFrontMatter(doc: t.SpecT) -> None:
     # Detect and move around some bits of information,
     # if you provided them in your
     # If you provided an <h1> manually, use that element rather than whatever the boilerplate contains.
-    h1s = [h1 for h1 in h.findAll("h1", doc) if h.isNormative(doc, h1)]
+    h1s = [h1 for h1 in h.findByTag(doc, "h1") if h.isNormative(doc, h1)]
     if len(h1s) == 2:
         h.replaceNode(h1s[0], h1s[1])
 
 
 def locateFillContainers(doc: t.SpecT) -> t.FillContainersT:
     fillContainers = defaultdict(list)
-    for el in h.findAll("[data-fill-with]", doc):
+    for el in h.findByAttr(doc, "data-fill-with"):
         fillContainers[t.cast(str, el.get("data-fill-with"))].append(el)
     return fillContainers

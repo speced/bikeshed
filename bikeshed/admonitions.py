@@ -15,11 +15,13 @@ from .translate import _t
 def processIssuesAndExamples(doc: t.SpecT) -> None:
     # Add an auto-genned and stable-against-changes-elsewhere id to all issues and
     # examples, and link to remote issues if possible:
-    for el in h.findAll(".issue:not([id])", doc):
-        el.set("id", h.safeID(doc, "issue-" + h.hashContents(el)))
-    for el in h.findAll(".example:not([id])", doc):
-        el.set("id", h.safeID(doc, "example-" + h.hashContents(el)))
-    for el in h.findAll("[bs-remote-issue-id]", doc):
+    for el in h.findByClass(doc, "issue"):
+        if not el.hasAttr("id"):
+            el.set("id", h.safeID(doc, "issue-" + h.hashContents(el)))
+    for el in h.findByClass(doc, "example"):
+        if not el.hasAttr("id"):
+            el.set("id", h.safeID(doc, "example-" + h.hashContents(el)))
+    for el in h.findByBs(doc, "bs-remote-issue-id"):
         remoteIssueID = el.get("bs-remote-issue-id", "").strip()
         # Eventually need to support a way to trigger other repo url structures,
         # but defaulting to GH is fine for now.
@@ -65,7 +67,7 @@ def processIssuesAndExamples(doc: t.SpecT) -> None:
                     " ",
                     h.E.a({"href": remoteIssueURL}, text),
                 )
-    h.fixupIDs(doc, h.findAll(".issue, .example", doc))
+    h.fixupIDs(doc, h.findByClass(doc, "issue", "example"))
 
 
 def inlineRemoteIssues(doc: t.SpecT) -> None:
@@ -81,7 +83,7 @@ def inlineRemoteIssues(doc: t.SpecT) -> None:
     # Collect all the inline issues in the document
     inlineIssues = []
     GitHubIssue = namedtuple("GitHubIssue", ["user", "repo", "num", "el"])
-    for el in h.findAll("[bs-inline-github]", doc):
+    for el in h.findByBs(doc, "bs-inline-github"):
         user, repo, num = el.get("bs-inline-github", "").split()
         inlineIssues.append(GitHubIssue(user, repo, num, el=el))
     if not inlineIssues:
@@ -207,7 +209,7 @@ def inlineRemoteIssues(doc: t.SpecT) -> None:
 
 def addNoteHeaders(doc: t.SpecT) -> None:
     # Finds <foo heading="bar"> and turns it into a marker-heading
-    for el in h.findAll("[bs-heading]", doc):
+    for el in h.findByBs(doc, "bs-heading"):
         h.addClass(doc, el, "no-marker")
         if h.hasClass(doc, el, "note"):
             preText = _t("NOTE: ")

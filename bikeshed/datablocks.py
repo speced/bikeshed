@@ -26,10 +26,10 @@ if t.TYPE_CHECKING:
 
 @dataclass(slots=True)
 class _TextSlot:
-    """A single lxml `.text` or `.tail` field split on newlines for in-place editing."""
+    """A single string child in `parent.children[childIdx]` split on newlines for in-place editing."""
 
-    owner: t.ElementT
-    isTail: bool
+    parent: t.ElementT
+    childIdx: int
     # Setting a part to "" clears its text while keeping the newline; None removes the line break too.
     parts: list[str | None]
 
@@ -69,6 +69,39 @@ def transformDataBlocks(doc: t.SpecT, tree: t.SpecT | t.ElementT) -> None:
     root = tree if h.isElement(tree) else tree.document
     customOpaqueElements = frozenset(doc.md.opaqueElements) - h.DEFAULT_OPAQUE_ELEMENTS
     atomicTags = h.DEFAULT_OPAQUE_ELEMENTS | customOpaqueElements
+
+    idx = root.index
+    if idx is not None and root is idx.root:
+        candidates: dict[t.ElementT, None] = {}
+        if b := idx.byBs.get("bs-datablock-type"):
+            candidates.update(b)
+        if b := idx.byTag.get("pre"):
+            candidates.update(b)
+        for tag in customOpaqueElements:
+            if b := idx.byTag.get(tag):
+                candidates.update(b)
+        for el in idx.sortInDocumentOrder(candidates):
+            if el.index is None or el is root:
+                continue
+            blockType = el.get("bs-datablock-type")
+            if blockType is not None:
+                h.removeAttr(el, "bs-datablock-type")
+                if blockType not in blockTypes:
+                    m.die(f"Unknown datablock type '{blockType}'.", el=el)
+                    continue
+                blockData = el.children[0] if el.children and isinstance(el.children[0], str) else ""
+                newEl = blockTypes[blockType](blockData, el, doc)
+                if newEl is not None:
+                    h.replaceNode(el, newEl)
+                    _transformDataBlocksInSubtree(doc, newEl, blockTypes, customOpaqueElements, atomicTags)
+                else:
+                    h.removeNode(el)
+            elif el.tag == "pre":
+                transformPre(el, atomicTags)
+            elif el.tag in customOpaqueElements:
+                transformOpaque(el, atomicTags)
+        return
+
     _transformDataBlocksInSubtree(doc, root, blockTypes, customOpaqueElements, atomicTags)
 
 
@@ -79,16 +112,14 @@ def _transformDataBlocksInSubtree(
     customOpaqueElements: frozenset[str],
     atomicTags: frozenset[str],
 ) -> None:
-    for el in list(parent):
-        if not h.isElement(el):
-            continue
+    for el in parent.elementChildren():
         blockType = el.get("bs-datablock-type")
         if blockType is not None:
             h.removeAttr(el, "bs-datablock-type")
             if blockType not in blockTypes:
                 m.die(f"Unknown datablock type '{blockType}'.", el=el)
                 continue
-            blockData = el.text or ""
+            blockData = el.children[0] if el.children and isinstance(el.children[0], str) else ""
             newEl = blockTypes[blockType](blockData, el, doc)
             if newEl is not None:
                 h.replaceNode(el, newEl)
@@ -105,9 +136,17 @@ def _transformDataBlocksInSubtree(
 
 def transformPre(el: t.ElementT, atomicTags: frozenset[str]) -> None:
     # Removes empty initial lines and shared indent, unwrapping outer <code> wrapper(s).
-    unwrapOuterCode = not el.text and len(el) > 0 and el[0].tag == "code"
-    if unwrapOuterCode and el[-1].tag == "code" and (el[-1].tail or "").strip() == "":
-        el[-1].tail = None
+    children = el.children
+    unwrapOuterCode = bool(children) and h.isElement(children[0]) and children[0].tag == "code"
+    if (
+        unwrapOuterCode
+        and len(children) >= 2
+        and isinstance(children[-1], str)
+        and children[-1].isspace()
+        and h.isElement(children[-2])
+        and children[-2].tag == "code"
+    ):
+        children.pop()
     lineNumAdjustment = dedentElement(
         el,
         stripLeadingBlankLines=True,
@@ -136,26 +175,33 @@ def dedentElement(
     expands leading tabs to `tabSize` spaces, and removes the smallest shared indent.
     """
     # Fast path when `el` contains only plain text (no child elements).
-    if len(el) == 0:
-        lines = (el.text or "").split("\n")
+    children = el.children
+    if not children:
+        return 1 if stripLeadingBlankLines else 0
+    if len(children) == 1 and isinstance(children[0], str):
+        lines = children[0].split("\n")
         lineNumAdjustment = 0
         if stripLeadingBlankLines:
             while lines and lines[0].strip() == "":
                 lineNumAdjustment += 1
                 lines = lines[1:]
         lines = removeIndent(lines, tabSize)
-        el.text = "\n".join(lines) if lines else None
+        joined = "\n".join(lines) if lines else ""
+        if joined:
+            children[0] = joined
+        else:
+            children.clear()
         return lineNumAdjustment
 
-    # Walk the DOM in document order to map text fields onto logical lines.
+    # Walk the DOM in document order to map text children onto logical lines.
     slots: list[_TextSlot] = []
     domLines: list[_DomLine] = [_DomLine()]
 
-    def addTextSlot(owner: t.ElementT, isTail: bool, text: str | None) -> None:
+    def addTextSlot(parent: t.ElementT, childIdx: int, text: str) -> None:
         if not text:
             return
         parts: list[str | None] = list(text.split("\n"))
-        slot = _TextSlot(owner, isTail, parts)
+        slot = _TextSlot(parent, childIdx, parts)
         slots.append(slot)
         curLine = domLines[-1]
         curLine.segments.append((slot, 0))
@@ -170,20 +216,20 @@ def dedentElement(
             )
 
     def walk(node: t.ElementT, *, skipFirstOpenTag: bool = False) -> None:
-        addTextSlot(node, False, node.text)
-        for childIdx, child in enumerate(node):
-            if not h.isElement(child):
-                addTextSlot(child, True, child.tail)
+        seenElement = False
+        for childIdx, child in enumerate(node.children):
+            if isinstance(child, str):
+                addTextSlot(node, childIdx, child)
                 continue
             # When unwrapping `<pre><code>...`, treat the first `<code>` open tag as transparent
             # on line 0 so leading blank lines and indentation inside `<code>` are handled normally.
-            if not (skipFirstOpenTag and childIdx == 0):
+            if not (skipFirstOpenTag and not seenElement):
                 domLines[-1].hasOpenTag = True
+            seenElement = True
             # Skip recursing into nested opaque/datablock elements; they are dedented on their own visit.
             if child.tag not in atomicTags and not h.hasAttr(child, "bs-datablock-type"):
                 walk(child)
                 domLines[-1].hasCloseTag = True
-            addTextSlot(child, True, child.tail)
 
     walk(el, skipFirstOpenTag=unwrapOuterCode)
 
@@ -249,13 +295,15 @@ def dedentElement(
             if part is not None and part.startswith(minIndent):
                 slot.parts[idx] = part[minIndentSize:]
 
-    # Rejoin each text slot and write it back to its `.text` or `.tail` field.
+    # Rejoin each text slot and write it back to its `parent.children[childIdx]`.
+    parentsWithEmpties: dict[t.ElementT, None] = {}
     for slot in slots:
         newText = "\n".join(p for p in slot.parts if p is not None)
-        if slot.isTail:
-            slot.owner.tail = newText or None
-        else:
-            slot.owner.text = newText or None
+        slot.parent.children[slot.childIdx] = newText
+        if newText == "":
+            parentsWithEmpties[slot.parent] = None
+    for parent in parentsWithEmpties:
+        parent.children = [c for c in parent.children if c != ""]
 
     return lineNumAdjustment
 
@@ -372,7 +420,7 @@ def transformPropdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | No
             h.wrapContents(th, h.E.a({"href": "https://www.w3.org/TR/cssom/#serializing-css-values"}))
         elif key == "Applies to":
             h.wrapContents(th, h.E.a({"href": "https://www.w3.org/TR/css-cascade/#applies-to"}))
-            if len(td) == 0 and (td.text or "").lower() == "all elements":
+            if len(td.children) == 1 and isinstance(td.children[0], str) and td.children[0].lower() == "all elements":
                 h.wrapContents(
                     td,
                     h.E.a(
@@ -1231,7 +1279,9 @@ def removeIndent(lines: list[str], tabSize: int) -> list[str]:
 def fixManualDefTables(doc: t.SpecT) -> None:
     # Def tables generated via datablocks are guaranteed correct,
     # but manually-written ones often don't link up the names in the first row.
-    for table in h.findAll("table.propdef, table.descdef, table.elementdef", doc):
+    for table in h.findByClass(doc, "propdef", "descdef", "elementdef"):
+        if table.tag != "table":
+            continue
         if h.hasClass(doc, table, "partial"):
             tag = "a"
             attr = "data-link-type"
@@ -1245,7 +1295,13 @@ def fixManualDefTables(doc: t.SpecT) -> None:
             type = "descriptor"
         elif h.hasClass(doc, table, "elementdef"):
             type = "element"
-        cell = h.find("tr:first-child > :nth-child(2)", table)
+        cell = None
+        for tr in table.iterElements("tr"):
+            if tr.parent is not None and tr.parent.firstChildElement() is tr:
+                rowCells = tr.elementChildren()
+                if len(rowCells) >= 2:
+                    cell = rowCells[1]
+                    break
         if cell is not None:
             names = [x.strip() for x in h.textContent(cell).split(",")]
             newContents = list(config.intersperse((h.createElement(tag, {attr: type}, name) for name in names), ", "))
@@ -1253,10 +1309,17 @@ def fixManualDefTables(doc: t.SpecT) -> None:
 
 
 def formatElementdefTables(doc: t.SpecT) -> None:
-    for table in h.findAll("table.elementdef", doc):
-        elements = h.findAll("tr:first-child dfn", table)
+    for table in h.findByClass(doc, "elementdef"):
+        if table.tag != "table":
+            continue
+        elements: list[t.ElementT] = []
+        for tr in table.iterElements("tr"):
+            if tr.parent is not None and tr.parent.firstChildElement() is tr:
+                elements.extend(tr.iterElements("dfn"))
         elementsFor = " ".join(h.textContent(x) for x in elements)
-        for el in h.findAll("a[bs-element-attr-group]", table):
+        for el in table.iterElements("a"):
+            if el.bs is None or "bs-element-attr-group" not in el.bs:
+                continue
             groupName = h.textContent(el).strip()
             groupAttrs = sorted(
                 doc.refs.queryAllRefs(linkType="element-attr", linkFor=groupName),
@@ -1293,7 +1356,9 @@ def formatElementdefTables(doc: t.SpecT) -> None:
 
 
 def formatArgumentdefTables(doc: t.SpecT) -> None:
-    for table in h.findAll("table.argumentdef", doc):
+    for table in h.findByClass(doc, "argumentdef"):
+        if table.tag != "table":
+            continue
         forMethod = table.get("data-dfn-for", "")
         if not forMethod:
             continue
@@ -1310,12 +1375,14 @@ def formatArgumentdefTables(doc: t.SpecT) -> None:
             continue
         else:
             method = methods[0]
-        for i, tr in enumerate(h.findAll("tbody > tr", table)):
+        tbodyRows = [tr for tbody in table.iterElements("tbody") for tr in tbody.elementChildren() if tr.tag == "tr"]
+        for i, tr in enumerate(tbodyRows):
+            tds = list(tr.iterElements("td"))
             try:
-                argCell, typeCell, nullCell, optCell, _ = h.findAll("td", tr)
+                argCell, typeCell, nullCell, optCell, _ = tds
             except ValueError:
                 m.die(
-                    f"In the argumentdef table for '{method.full_name}', row {i} is misformatted, with {len(h.findAll('td', tr))} cells instead of 5.",
+                    f"In the argumentdef table for '{method.full_name}', row {i} is misformatted, with {len(tds)} cells instead of 5.",
                     el=table,
                 )
                 continue
