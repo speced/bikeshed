@@ -794,6 +794,21 @@ class Element:
         return self
 
     def insertAfter(self, *els: t.NodeT) -> Element:
+        """Insert `els` immediately after `self` in its parent's children."""
+        parent = self.parent
+        assert parent is not None
+        if not els:
+            return self
+        nodes = _normalizeInsertNodes(els)
+        pos = parent.children.index(self) + 1
+        _spliceChildren(parent, pos, nodes, self._nextEl)
+        for n in reversed(nodes):
+            if isinstance(n, Element):
+                return n
+        return self
+
+    def insertAfterText(self, *els: t.NodeT) -> Element:
+        """Insert `els` after `self` and any immediately following text node in its parent's children."""
         parent = self.parent
         assert parent is not None
         if not els:

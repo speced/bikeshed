@@ -51,7 +51,7 @@ def addAttributeInfoSpans(doc: t.SpecT) -> None:
                 and parent.children[idx + 1].isspace()  # type: ignore[union-attr]
             ):
                 del parent.children[idx + 1]
-        dfn.insertAfter(", ", h.E.span({attrName: "", "bs-for": spanFor}))
+        dfn.insertAfterText(", ", h.E.span({attrName: "", "bs-for": spanFor}))
 
 
 def fillAttributeInfoSpans(doc: t.SpecT) -> None:
