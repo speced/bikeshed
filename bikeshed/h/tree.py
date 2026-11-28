@@ -22,7 +22,7 @@ INDEXED_ATTRS: frozenset[str] = frozenset(
     },
 )
 
-# Internal `bs-*` attributes indexed in DocumentIndex.byBs.
+# Internal `bs-*` attributes indexed in DocumentIndex.byBs (all stored in `Element.rareBs`).
 INDEXED_BS_ATTRS: frozenset[str] = frozenset(
     {
         "bs-assert",
@@ -38,6 +38,22 @@ INDEXED_BS_ATTRS: frozenset[str] = frozenset(
         "bs-remote-issue-id",
         "bs-spec-section",
         "bs-tracking-vector",
+    },
+)
+
+# High-frequency internal `bs-*` attributes promoted to direct typed slots on `Element`.
+# All remaining low-frequency `bs-*` attributes live in `Element.rareBs`.
+PROMOTED_BS_ATTRS: frozenset[str] = frozenset(
+    {
+        "bs-autolink-syntax",
+        "bs-deco",
+        "bs-ignore",
+        "bs-line-number",
+        "bs-link-for",
+        "bs-lt",
+        "bs-nohighlight",
+        "bs-parse-context",
+        "bs-silently-dedup",
     },
 )
 
@@ -75,6 +91,53 @@ def _renumberChildOrders(parent: Element) -> None:
         cur = cur._nextEl
 
 
+def _normalizeInsertNodes(nodes: t.Sequence[t.NodeT]) -> list[t.NodeT]:
+    """Detach any attached Elements in `nodes`, skip empty strings, and coalesce adjacent strings."""
+    res: list[t.NodeT] = []
+    for n in nodes:
+        if isinstance(n, Element):
+            if n.parent is not None:
+                n.remove()
+            res.append(n)
+        elif n:
+            if res and isinstance(res[-1], str):
+                res[-1] += n
+            else:
+                res.append(n)
+    return res
+
+
+def _spliceChildren(parent: Element, pos: int, nodes: list[t.NodeT], nextEl: Element | None) -> None:
+    """Splice normalized `nodes` into `parent.children` at `pos`, updating sibling links, boundary strings, and index."""
+    if not nodes:
+        return
+    pChildren = parent.children
+    idx = parent.index
+
+    # Coalesce right boundary with pChildren[pos] if both are strings.
+    if pos < len(pChildren) and isinstance(nodes[-1], str) and isinstance(pChildren[pos], str):
+        pChildren[pos] = nodes.pop() + pChildren[pos]  # type: ignore[operator]
+        if not nodes:
+            return
+
+    # Coalesce left boundary with pChildren[pos - 1] if both are strings.
+    if pos > 0 and isinstance(nodes[0], str) and isinstance(pChildren[pos - 1], str):
+        pChildren[pos - 1] += nodes[0]  # type: ignore[operator]
+        nodes = nodes[1:]
+        if not nodes:
+            return
+
+    pChildren[pos:pos] = nodes
+    newEls = [n for n in nodes if isinstance(n, Element)]
+    if newEls:
+        for el in newEls:
+            el.parent = parent
+        parent._linkInsertElsBefore(newEls, nextEl)
+        if idx is not None:
+            for el in newEls:
+                idx.attachSubtree(el)
+
+
 class Element:
     """
     Bespoke Python HTML element node with real DOM child lists (`Element | str`),
@@ -92,21 +155,35 @@ class Element:
         "_sibOrder",
         "_tag",
         "attrs",
-        "bs",
+        "bsAutolinkSyntax",
+        "bsDeco",
+        "bsIgnore",
+        "bsLinkFor",
+        "bsLt",
+        "bsNohighlight",
+        "bsSilentlyDedup",
         "children",
         "classes",
         "index",
         "lineNumber",
         "parent",
         "parseContext",
+        "rareBs",
     )
 
     _tag: str
     attrs: dict[str, str] | None
-    bs: dict[str, str] | None
+    rareBs: dict[str, str] | None
     classes: set[str] | None
     lineNumber: str | None
     parseContext: str | None
+    bsLt: str | None
+    bsAutolinkSyntax: str | None
+    bsLinkFor: str | None
+    bsSilentlyDedup: bool
+    bsNohighlight: bool
+    bsDeco: bool
+    bsIgnore: bool
     children: list[Element | str]
     parent: Element | None
     _firstChildEl: Element | None
@@ -120,10 +197,17 @@ class Element:
     def __init__(self, tag: str, attrs: t.Mapping[str, str | None] | None = None) -> None:
         self._tag = tag
         self.attrs = None
-        self.bs = None
+        self.rareBs = None
         self.classes = None
         self.lineNumber = None
         self.parseContext = None
+        self.bsLt = None
+        self.bsAutolinkSyntax = None
+        self.bsLinkFor = None
+        self.bsSilentlyDedup = False
+        self.bsNohighlight = False
+        self.bsDeco = False
+        self.bsIgnore = False
         self.children = []
         self.parent = None
         self._firstChildEl = None
@@ -136,7 +220,7 @@ class Element:
 
         if attrs:
             htmlAttrs: dict[str, str] | None = None
-            bsAttrs: dict[str, str] | None = None
+            rareBsAttrs: dict[str, str] | None = None
             for k, v in attrs.items():
                 if v is None:
                     continue
@@ -144,48 +228,54 @@ class Element:
                 if c0 == "c" and k == "class":
                     self.classes = set(v.split()) if v else set()
                 elif c0 == "b" and k.startswith("bs-"):
-                    if k == "bs-line-number":
-                        self.lineNumber = v
-                    elif k == "bs-parse-context":
-                        self.parseContext = v
-                    elif bsAttrs is None:
-                        bsAttrs = {k: v}
+                    if k in PROMOTED_BS_ATTRS:
+                        if k == "bs-lt":
+                            self.bsLt = v
+                        elif k == "bs-link-for":
+                            self.bsLinkFor = v
+                        elif k == "bs-nohighlight":
+                            self.bsNohighlight = True
+                        elif k == "bs-autolink-syntax":
+                            self.bsAutolinkSyntax = v
+                        elif k == "bs-silently-dedup":
+                            self.bsSilentlyDedup = True
+                        elif k == "bs-deco":
+                            self.bsDeco = True
+                        elif k == "bs-ignore":
+                            self.bsIgnore = True
+                        elif k == "bs-line-number":
+                            self.lineNumber = v
+                        else:
+                            self.parseContext = v
+                    elif rareBsAttrs is None:
+                        rareBsAttrs = {k: v}
                     else:
-                        bsAttrs[k] = v
+                        rareBsAttrs[k] = v
                 else:
                     if htmlAttrs is None:
                         htmlAttrs = {k: v}
                     else:
                         htmlAttrs[k] = v
             self.attrs = htmlAttrs
-            self.bs = bsAttrs
+            self.rareBs = rareBsAttrs
 
     @classmethod
-    def fromParsed(
-        cls,
-        tag: str,
-        parsed: (
-            tuple[
-                dict[str, str] | None,
-                dict[str, str] | None,
-                set[str] | None,
-                str | None,
-                str | None,
-            ]
-            | None
-        ) = None,
-    ) -> Element:
-        """Fast-path constructor used by TreeBuilder when attributes are already partitioned."""
+    def newEmpty(cls, tag: str) -> Element:
+        """Fast-path empty constructor used by TreeBuilder before populating slots directly."""
         el = object.__new__(cls)
         el._tag = tag
-        if parsed is None:
-            el.attrs = None
-            el.bs = None
-            el.classes = None
-            el.lineNumber = None
-            el.parseContext = None
-        else:
-            el.attrs, el.bs, el.classes, el.lineNumber, el.parseContext = parsed
+        el.attrs = None
+        el.rareBs = None
+        el.classes = None
+        el.lineNumber = None
+        el.parseContext = None
+        el.bsLt = None
+        el.bsAutolinkSyntax = None
+        el.bsLinkFor = None
+        el.bsSilentlyDedup = False
+        el.bsNohighlight = False
+        el.bsDeco = False
+        el.bsIgnore = False
         el.children = []
         el.parent = None
         el._firstChildEl = None
@@ -227,16 +317,29 @@ class Element:
             return default
         c0 = name[0]
         if c0 == "b":
-            if name == "bs-line-number":
-                return self.lineNumber if self.lineNumber is not None else default
-            if name == "bs-parse-context":
+            if name in PROMOTED_BS_ATTRS:
+                if name == "bs-lt":
+                    return self.bsLt if self.bsLt is not None else default
+                if name == "bs-link-for":
+                    return self.bsLinkFor if self.bsLinkFor is not None else default
+                if name == "bs-nohighlight":
+                    return "" if self.bsNohighlight else default
+                if name == "bs-line-number":
+                    return self.lineNumber if self.lineNumber is not None else default
+                if name == "bs-autolink-syntax":
+                    return self.bsAutolinkSyntax if self.bsAutolinkSyntax is not None else default
+                if name == "bs-silently-dedup":
+                    return "" if self.bsSilentlyDedup else default
+                if name == "bs-deco":
+                    return "" if self.bsDeco else default
+                if name == "bs-ignore":
+                    return "" if self.bsIgnore else default
                 return self.parseContext if self.parseContext is not None else default
-            if name.startswith("bs-"):
-                bs = self.bs
-                if bs is not None:
-                    val = bs.get(name)
-                    if val is not None:
-                        return val
+            rareBs = self.rareBs
+            if rareBs is not None and name.startswith("bs-"):
+                val = rareBs.get(name)
+                if val is not None:
+                    return val
         elif c0 == "c" and name == "class":
             classes = self.classes
             if classes is None:
@@ -261,19 +364,33 @@ class Element:
                 self.invalidateNormative()
             return
         if c0 == "b" and name.startswith("bs-"):
-            if name == "bs-line-number":
-                self.lineNumber = value
+            if name in PROMOTED_BS_ATTRS:
+                if name == "bs-lt":
+                    self.bsLt = value
+                elif name == "bs-link-for":
+                    self.bsLinkFor = value
+                elif name == "bs-silently-dedup":
+                    self.bsSilentlyDedup = True
+                elif name == "bs-autolink-syntax":
+                    self.bsAutolinkSyntax = value
+                elif name == "bs-nohighlight":
+                    self.bsNohighlight = True
+                elif name == "bs-deco":
+                    self.bsDeco = True
+                elif name == "bs-ignore":
+                    self.bsIgnore = True
+                elif name == "bs-line-number":
+                    self.lineNumber = value
+                else:
+                    self.parseContext = value
                 return
-            if name == "bs-parse-context":
-                self.parseContext = value
-                return
-            if self.bs is None:
-                self.bs = {name: value}
+            if self.rareBs is None:
+                self.rareBs = {name: value}
                 if idx is not None and name in INDEXED_BS_ATTRS:
                     idx.onBsAdded(self, name)
             else:
-                existed = name in self.bs
-                self.bs[name] = value
+                existed = name in self.rareBs
+                self.rareBs[name] = value
                 if not existed and idx is not None and name in INDEXED_BS_ATTRS:
                     idx.onBsAdded(self, name)
             return
@@ -296,7 +413,7 @@ class Element:
             if not existed and idx is not None and name in INDEXED_ATTRS:
                 idx.onAttrAdded(self, name)
 
-    def deleteAttr(self, name: str) -> None:
+    def _deleteAttr(self, name: str) -> None:
         idx = self.index
         c0 = name[0] if name else ""
         if c0 == "c" and name == "class":
@@ -310,16 +427,30 @@ class Element:
                     self.invalidateNormative()
             return
         if c0 == "b" and name.startswith("bs-"):
-            if name == "bs-line-number":
-                self.lineNumber = None
+            if name in PROMOTED_BS_ATTRS:
+                if name == "bs-lt":
+                    self.bsLt = None
+                elif name == "bs-link-for":
+                    self.bsLinkFor = None
+                elif name == "bs-silently-dedup":
+                    self.bsSilentlyDedup = False
+                elif name == "bs-autolink-syntax":
+                    self.bsAutolinkSyntax = None
+                elif name == "bs-nohighlight":
+                    self.bsNohighlight = False
+                elif name == "bs-deco":
+                    self.bsDeco = False
+                elif name == "bs-ignore":
+                    self.bsIgnore = False
+                elif name == "bs-line-number":
+                    self.lineNumber = None
+                else:
+                    self.parseContext = None
                 return
-            if name == "bs-parse-context":
-                self.parseContext = None
-                return
-            if self.bs is not None and name in self.bs:
-                del self.bs[name]
-                if not self.bs:
-                    self.bs = None
+            if self.rareBs is not None and name in self.rareBs:
+                del self.rareBs[name]
+                if not self.rareBs:
+                    self.rareBs = None
                 if idx is not None and name in INDEXED_BS_ATTRS:
                     idx.onBsRemoved(self, name)
             return
@@ -333,6 +464,18 @@ class Element:
                 elif name in INDEXED_ATTRS:
                     idx.onAttrRemoved(self, name)
 
+    def removeAttr(self, *attrNames: str) -> Element:
+        for attrName in attrNames:
+            self._deleteAttr(attrName)
+        return self
+
+    def renameAttr(self, oldAttr: str, newAttr: str) -> Element:
+        val = self.get(oldAttr)
+        if val is not None:
+            self.set(newAttr, val)
+            self._deleteAttr(oldAttr)
+        return self
+
     def hasAttr(self, name: str) -> bool:
         attrs = self.attrs
         if attrs is not None and name in attrs:
@@ -341,33 +484,124 @@ class Element:
             return False
         c0 = name[0]
         if c0 == "b":
-            if name == "bs-line-number":
-                return self.lineNumber is not None
-            if name == "bs-parse-context":
+            if name in PROMOTED_BS_ATTRS:
+                if name == "bs-nohighlight":
+                    return self.bsNohighlight
+                if name == "bs-lt":
+                    return self.bsLt is not None
+                if name == "bs-link-for":
+                    return self.bsLinkFor is not None
+                if name == "bs-silently-dedup":
+                    return self.bsSilentlyDedup
+                if name == "bs-autolink-syntax":
+                    return self.bsAutolinkSyntax is not None
+                if name == "bs-deco":
+                    return self.bsDeco
+                if name == "bs-ignore":
+                    return self.bsIgnore
+                if name == "bs-line-number":
+                    return self.lineNumber is not None
                 return self.parseContext is not None
-            if name.startswith("bs-"):
-                return self.bs is not None and name in self.bs
-        elif c0 == "c" and name == "class":
+            return self.rareBs is not None and name in self.rareBs
+        if c0 == "c" and name == "class":
             return self.classes is not None
         return False
 
-    def hasAnyAttrs(self) -> bool:
+    def hasAnyAttr(self, *attrNames: str) -> bool:
+        return any(self.hasAttr(attrName) for attrName in attrNames)
+
+    def hasAttrs(self) -> bool:
         return (
             bool(self.attrs)
-            or bool(self.bs)
+            or bool(self.rareBs)
             or self.classes is not None
             or self.lineNumber is not None
             or self.parseContext is not None
+            or self.bsLt is not None
+            or self.bsAutolinkSyntax is not None
+            or self.bsLinkFor is not None
+            or self.bsSilentlyDedup
+            or self.bsNohighlight
+            or self.bsDeco
+            or self.bsIgnore
         )
+
+    def transferAttributes(self, target: Element, *, mergeClass: bool = False) -> Element:
+        if self.attrs:
+            for k, v in self.attrs.items():
+                target.set(k, v)
+        if self.rareBs:
+            for k, v in self.rareBs.items():
+                target.set(k, v)
+        if self.lineNumber is not None:
+            target.lineNumber = self.lineNumber
+        if self.parseContext is not None:
+            target.parseContext = self.parseContext
+        if self.bsLt is not None:
+            target.bsLt = self.bsLt
+        if self.bsAutolinkSyntax is not None:
+            target.bsAutolinkSyntax = self.bsAutolinkSyntax
+        if self.bsLinkFor is not None:
+            target.bsLinkFor = self.bsLinkFor
+        if self.bsSilentlyDedup:
+            target.bsSilentlyDedup = True
+        if self.bsNohighlight:
+            target.bsNohighlight = True
+        if self.bsDeco:
+            target.bsDeco = True
+        if self.bsIgnore:
+            target.bsIgnore = True
+        if self.classes is not None:
+            if mergeClass and target.classes is not None:
+                for c in self.classes:
+                    target.addClass(c)
+            else:
+                target.set("class", " ".join(self.classes))
+        return target
+
+    def treeAttr(self, attrName: str) -> str | None:
+        cur: Element | None = self
+        if attrName.startswith("bs-") and attrName not in PROMOTED_BS_ATTRS:
+            while cur is not None:
+                if cur.rareBs is not None and attrName in cur.rareBs:
+                    return cur.rareBs[attrName]
+                cur = cur.parent
+            return None
+        while cur is not None:
+            val = cur.get(attrName)
+            if val is not None:
+                return val
+            cur = cur.parent
+        return None
+
+    def closestAttr(self, *attrs: str) -> tuple[str, str] | tuple[None, None]:
+        cur: Element | None = self
+        if all(a.startswith("bs-") and a not in PROMOTED_BS_ATTRS for a in attrs):
+            while cur is not None:
+                rareBs = cur.rareBs
+                if rareBs is not None:
+                    for attrName in attrs:
+                        val = rareBs.get(attrName)
+                        if val is not None:
+                            return attrName, val
+                cur = cur.parent
+            return None, None
+        while cur is not None:
+            for attrName in attrs:
+                val = cur.get(attrName)
+                if val is not None:
+                    return attrName, val
+            cur = cur.parent
+        return None, None
 
     def hasClass(self, cls: str) -> bool:
         return self.classes is not None and cls in self.classes
 
-    def addClass(self, cls: str) -> None:
+    def addClass(self, cls: str) -> Element:
         if " " in cls:
             tokens = cls.split()
             if not tokens:
-                return
+                return self
             if self.classes is None:
                 self.classes = set()
             idx = self.index
@@ -378,23 +612,24 @@ class Element:
                         idx.onClassAdded(self, tok)
             if self._normative is not None:
                 self.invalidateNormative()
-            return
+            return self
         if not cls:
-            return
+            return self
         if self.classes is None:
             self.classes = {cls}
         elif cls in self.classes:
-            return
+            return self
         else:
             self.classes.add(cls)
         if self.index is not None:
             self.index.onClassAdded(self, cls)
         if self._normative is not None:
             self.invalidateNormative()
+        return self
 
-    def removeClass(self, cls: str) -> None:
+    def removeClass(self, cls: str) -> Element:
         if self.classes is None or cls not in self.classes:
-            return
+            return self
         self.classes.remove(cls)
         if not self.classes:
             self.classes = None
@@ -402,6 +637,7 @@ class Element:
             self.index.onClassRemoved(self, cls)
         if self._normative is not None:
             self.invalidateNormative()
+        return self
 
     def invalidateNormative(self) -> None:
         """Clear cached `_normative` flags on this subtree (pruning branches where already None)."""
@@ -493,7 +729,7 @@ class Element:
 
     def appendElement(self, child: Element) -> Element:
         if child.parent is not None:
-            child.detach()
+            child.remove()
         self.children.append(child)
         child.parent = self
         self._linkAppendEl(child)
@@ -505,11 +741,78 @@ class Element:
                 idx.attachSubtree(child)
         return child
 
-    def detach(self) -> None:
+    @t.overload
+    def appendChild(self, *children: t.NodeT | None, allowEmpty: t.Literal[False] = False) -> Element: ...
+
+    @t.overload
+    def appendChild(self, *children: t.NodeT | None, allowEmpty: bool) -> Element | None: ...
+
+    def appendChild(self, *children: t.NodeT | None, allowEmpty: bool = False) -> Element | None:
+        if len(children) == 0:
+            if not allowEmpty:
+                msg = "Empty child list appended without allowEmpty=True"
+                raise Exception(msg)
+            return None
+        pChildren = self.children
+        idx = self.index
+        ret: Element | None = None
+        for child in children:
+            if child is None:
+                continue
+            if isinstance(child, Element):
+                if child.parent is not None:
+                    child.remove()
+                pChildren.append(child)
+                child.parent = self
+                self._linkAppendEl(child)
+                if idx is not None:
+                    idx.attachSubtree(child)
+                ret = child
+            else:
+                if child:
+                    if pChildren and isinstance(pChildren[-1], str):
+                        pChildren[-1] += child
+                    else:
+                        pChildren.append(child)
+                ret = None
+        return ret
+
+    def prependChild(self, *children: t.NodeT) -> None:
+        if not children:
+            return
+        nodes = _normalizeInsertNodes(children)
+        _spliceChildren(self, 0, nodes, self._firstChildEl)
+
+    def insertBefore(self, *els: t.NodeT) -> Element:
+        parent = self.parent
+        assert parent is not None
+        if not els:
+            return self
+        nodes = _normalizeInsertNodes(els)
+        pos = parent.children.index(self)
+        _spliceChildren(parent, pos, nodes, self)
+        return self
+
+    def insertAfter(self, *els: t.NodeT) -> Element:
+        parent = self.parent
+        assert parent is not None
+        if not els:
+            return self
+        nodes = _normalizeInsertNodes(els)
+        pos = parent.children.index(self) + 1
+        if pos < len(parent.children) and isinstance(parent.children[pos], str):
+            pos += 1
+        _spliceChildren(parent, pos, nodes, self._nextEl)
+        for n in reversed(nodes):
+            if isinstance(n, Element):
+                return n
+        return self
+
+    def remove(self) -> Element:
         """Remove `self` from its parent (coalescing adjacent text siblings) and detach from its DocumentIndex."""
         parent = self.parent
         if parent is None:
-            return
+            return self
         # Unlink from parent's doubly-linked element sibling list in O(1)
         prev = self._prevEl
         nxt = self._nextEl
@@ -533,6 +836,20 @@ class Element:
         idx = self.index
         if idx is not None:
             idx.detachSubtree(self)
+        return self
+
+    def replaceWith(self, *replacements: t.NodeT) -> t.NodeT | None:
+        if len(replacements) == 1 and self is replacements[0]:
+            # Sometimes we replace a node.... with itself
+            return self
+        self.insertBefore(*replacements)
+        self.remove()
+        if replacements:
+            return replacements[0]
+        return None
+
+    def replaceWithContents(self) -> t.NodeT | None:
+        return self.replaceWith(*self.clearChildren())
 
     def clearChildren(self) -> list[Element | str]:
         """Remove and return all children (detaching any Element children from parent and DocumentIndex)."""
@@ -554,15 +871,47 @@ class Element:
             cur = nxt
         return old
 
+    def clearContents(self) -> Element:
+        self.clearChildren()
+        return self
+
+    def appendContents(self, container: Element | t.NodeListT) -> Element:
+        if isinstance(container, Element):
+            nodes: t.NodeListT = container.clearChildren()
+        else:
+            nodes = container
+        self.appendChild(*nodes, allowEmpty=True)
+        return self
+
+    def replaceContents(self, newElements: Element | t.NodeListT) -> Element:
+        self.clearChildren()
+        return self.appendContents(newElements)
+
+    def wrapContents(self, wrapperEl: Element) -> Element:
+        wrapperEl.appendContents(self)
+        self.appendChild(wrapperEl, allowEmpty=True)
+        return self
+
+    def copy(self) -> Element:
+        """Deep copy of this element with line numbers stripped (detached from parent and index)."""
+        return self.clone(deep=True, stripLineNumbers=True)
+
     def clone(self, *, deep: bool = True, stripLineNumbers: bool = False) -> Element:
         """Fast deep or shallow copy of this element (always detached, with `parent=None`, `index=None`)."""
         newEl = object.__new__(Element)
         newEl._tag = self._tag
         newEl.attrs = self.attrs.copy() if self.attrs is not None else None
-        newEl.bs = self.bs.copy() if self.bs is not None else None
+        newEl.rareBs = self.rareBs.copy() if self.rareBs is not None else None
         newEl.classes = self.classes.copy() if self.classes is not None else None
         newEl.lineNumber = None if stripLineNumbers else self.lineNumber
         newEl.parseContext = self.parseContext
+        newEl.bsLt = self.bsLt
+        newEl.bsAutolinkSyntax = self.bsAutolinkSyntax
+        newEl.bsLinkFor = self.bsLinkFor
+        newEl.bsSilentlyDedup = self.bsSilentlyDedup
+        newEl.bsNohighlight = self.bsNohighlight
+        newEl.bsDeco = self.bsDeco
+        newEl.bsIgnore = self.bsIgnore
         newEl.parent = None
         newEl._firstChildEl = None
         newEl._lastChildEl = None
@@ -596,6 +945,17 @@ class Element:
             newEl.children = []
         return newEl
 
+    def childNodes(self, *, clear: bool = False) -> list[Element | str]:
+        if clear:
+            return self.clearChildren()
+        return list(self.children)
+
+    def childElements(self) -> t.Iterator[Element]:
+        cur = self._firstChildEl
+        while cur is not None:
+            yield cur
+            cur = cur._nextEl
+
     def elementChildren(self) -> list[Element]:
         res: list[Element] = []
         cur = self._firstChildEl
@@ -606,6 +966,69 @@ class Element:
 
     def firstChildElement(self) -> Element | None:
         return self._firstChildEl
+
+    def hasChildElements(self) -> bool:
+        return self._firstChildEl is not None
+
+    def isEmpty(self) -> bool:
+        children = self.children
+        if not children:
+            return True
+        return len(children) == 1 and isinstance(children[0], str) and children[0].isspace()
+
+    def hasOnlyChild(self, *, wsAllowed: bool = True) -> Element | None:
+        children = self.children
+        n = len(children)
+        if n == 0 or n > 3:
+            return None
+        single: Element | None = None
+        for c in children:
+            if isinstance(c, Element):
+                if single is not None:
+                    return None
+                single = c
+            else:
+                if not wsAllowed or not c.isspace():
+                    return None
+        return single
+
+    def isOnlyChild(self, *, wsAllowed: bool = True) -> bool:
+        parent = self.parent
+        if parent is None:
+            return True
+        return parent.hasOnlyChild(wsAllowed=wsAllowed) is not None
+
+    def closestAncestor(self, pred: t.Callable[[Element], bool]) -> Element | None:
+        cur = self.parent
+        while cur is not None:
+            if pred(cur):
+                return cur
+            cur = cur.parent
+        return None
+
+    def filterAncestors(self, pred: t.Callable[[Element], bool]) -> t.Iterator[Element]:
+        cur = self.parent
+        while cur is not None:
+            if pred(cur):
+                yield cur
+            cur = cur.parent
+
+    def hasAncestor(self, pred: t.Callable[[Element], bool]) -> bool:
+        cur = self.parent
+        while cur is not None:
+            if pred(cur):
+                return True
+            cur = cur.parent
+        return False
+
+    def nodeIter(self, *, clear: bool = False) -> t.Iterator[Element | str]:
+        yield self
+        children = self.clearChildren() if clear else list(self.children)
+        for c in children:
+            if isinstance(c, Element):
+                yield from c.nodeIter(clear=clear)
+            else:
+                yield c
 
     def iterElements(self, *tags: str) -> t.Iterator[Element]:
         """Pre-order DFS yielding `self` and all descendant Elements, optionally filtered by `tags`."""
@@ -668,8 +1091,11 @@ class Element:
                 yield cur
                 cur = cur._nextEl
 
-    def textOnly(self) -> str:
-        """Return text if this element contains only a single string (or empty), else full textContent."""
+    def textContent(self, *, exact: bool = False) -> str:
+        """
+        Return the descendant text content of this element.
+        If `exact` is False (default), elements with `bsDeco=True` (`bs-deco`) are skipped.
+        """
         children = self.children
         if not children:
             return ""
@@ -677,14 +1103,62 @@ class Element:
             return children[0]
         parts: list[str] = []
         stack: list[Element | str] = list(reversed(children))
-        while stack:
-            item = stack.pop()
-            if isinstance(item, Element):
-                if item.children:
-                    stack.extend(reversed(item.children))
-            else:
-                parts.append(item)
+        if exact:
+            while stack:
+                item = stack.pop()
+                if isinstance(item, Element):
+                    if item.children:
+                        stack.extend(reversed(item.children))
+                else:
+                    parts.append(item)
+        else:
+            while stack:
+                item = stack.pop()
+                if isinstance(item, Element):
+                    if not item.bsDeco and item.children:
+                        stack.extend(reversed(item.children))
+                else:
+                    parts.append(item)
         return "".join(parts)
+
+    def fixSurroundingTypography(self) -> Element:
+        parent = self.parent
+        if parent is None:
+            return self
+        children = parent.children
+        idx = children.index(self)
+        if idx + 1 < len(children):
+            nxt = children[idx + 1]
+            if isinstance(nxt, str) and nxt.startswith("'"):
+                children[idx + 1] = "’" + nxt[1:]
+        return self
+
+    def dispose(self) -> None:
+        """
+        Break all parent/sibling/index reference cycles across this subtree so CPython's
+        refcounting reclaims the DOM immediately without cyclic GC pauses.
+        """
+        idx = self.index
+        if idx is not None:
+            idx.dispose()
+        stack = [self]
+        while stack:
+            node = stack.pop()
+            children = node.children
+            if children:
+                for c in children:
+                    if isinstance(c, Element):
+                        stack.append(c)
+                children.clear()
+            node.parent = None
+            node._firstChildEl = None
+            node._lastChildEl = None
+            node._prevEl = None
+            node._nextEl = None
+            node.index = None
+            node.attrs = None
+            node.rareBs = None
+            node.classes = None
 
     def __repr__(self) -> str:
         return f"<Element {self._tag}>"
@@ -719,7 +1193,7 @@ class DocumentIndex:
         "root",
     )
 
-    root: Element
+    root: Element | None
     byTag: defaultdict[str, dict[Element, None]]
     byClass: defaultdict[str, dict[Element, None]]
     langClassEls: dict[Element, None]
@@ -779,11 +1253,11 @@ class DocumentIndex:
             for k in attrs:
                 if k in indexedAttrs:
                     byAttr[k][el] = None
-        bs = el.bs
-        if bs:
+        rareBs = el.rareBs
+        if rareBs:
             indexedBs = INDEXED_BS_ATTRS
             byBs = self.byBs
-            for k in bs:
+            for k in rareBs:
                 if k in indexedBs:
                     byBs[k][el] = None
 
@@ -841,9 +1315,9 @@ class DocumentIndex:
                         ab[root] = None
                         if len(ab) > 1:
                             dirtyAttrs.add(k)
-            bs = root.bs
-            if bs:
-                for k in bs:
+            rareBs = root.rareBs
+            if rareBs:
+                for k in rareBs:
                     if k in indexedBs:
                         bb = byBs[k]
                         bb[root] = None
@@ -893,9 +1367,9 @@ class DocumentIndex:
                         if len(ab) > 1:
                             dirtyAttrs.add(k)
 
-            bs = node.bs
-            if bs:
-                for k in bs:
+            rareBs = node.rareBs
+            if rareBs:
+                for k in rareBs:
                     if k in indexedBs:
                         bb = byBs[k]
                         bb[node] = None
@@ -944,9 +1418,9 @@ class DocumentIndex:
                 for k in attrs:
                     if k in indexedAttrs:
                         byAttr[k].pop(root, None)
-            bs = root.bs
-            if bs:
-                for k in bs:
+            rareBs = root.rareBs
+            if rareBs:
+                for k in rareBs:
                     if k in indexedBs:
                         byBs[k].pop(root, None)
             return
@@ -982,9 +1456,9 @@ class DocumentIndex:
                     if k in indexedAttrs:
                         byAttr[k].pop(node, None)
 
-            bs = node.bs
-            if bs:
-                for k in bs:
+            rareBs = node.rareBs
+            if rareBs:
+                for k in rareBs:
                     if k in indexedBs:
                         byBs[k].pop(node, None)
 
@@ -1182,6 +1656,22 @@ class DocumentIndex:
             return res
         res.sort(key=_orderKey)
         return res
+
+    def dispose(self) -> None:
+        """Clear all index buckets and drop the root reference to break cycles with Elements."""
+        self.byTag.clear()
+        self.byClass.clear()
+        self.langClassEls.clear()
+        self.byId.clear()
+        self.dupeIds.clear()
+        self.byAttr.clear()
+        self.byBs.clear()
+        self.dirtyTags.clear()
+        self.dirtyClasses.clear()
+        self.dirtyAttrs.clear()
+        self.dirtyBs.clear()
+        self.dirtyIds.clear()
+        self.root = None
 
     def idMap(self) -> dict[str, Element]:
         """Return `{id: last_element_with_id}` matching `{el.get('id'): el for el in findAll('[id]', doc)}`."""

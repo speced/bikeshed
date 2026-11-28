@@ -21,7 +21,7 @@ def addAttributeInfoSpans(doc: t.SpecT) -> None:
         if dfn is None:
             continue
         if any(
-            el.bs is not None and ("bs-attribute-info" in el.bs or "bs-dict-member-info" in el.bs)
+            el.rareBs is not None and ("bs-attribute-info" in el.rareBs or "bs-dict-member-info" in el.rareBs)
             for el in dt.iterElements("span")
         ):
             # Already has a span, nothing to add
@@ -51,7 +51,7 @@ def addAttributeInfoSpans(doc: t.SpecT) -> None:
                 and parent.children[idx + 1].isspace()  # type: ignore[union-attr]
             ):
                 del parent.children[idx + 1]
-        h.insertAfter(dfn, ", ", h.E.span({attrName: "", "bs-for": spanFor}))
+        dfn.insertAfter(", ", h.E.span({attrName: "", "bs-for": spanFor}))
 
 
 def fillAttributeInfoSpans(doc: t.SpecT) -> None:
@@ -77,16 +77,16 @@ def fillAttributeInfoSpans(doc: t.SpecT) -> None:
         linkType = a.get("data-link-type")
         if linkType not in ("attribute", "dict-member"):
             continue
-        lt = a.get("bs-lt")
+        lt = a.bsLt
         if lt is None:
             continue
         byNoFor[(linkType, lt)].append(a)
-        linkFor = a.get("bs-link-for")
+        linkFor = a.bsLinkFor
         if linkFor is not None:
             byFull[(linkType, lt, linkFor)].append(a)
 
     for el in spans:
-        if not h.isEmpty(el):
+        if not el.isEmpty():
             # Manually filled, bail
             return
 
@@ -94,7 +94,7 @@ def fillAttributeInfoSpans(doc: t.SpecT) -> None:
         if info is None:
             continue
 
-        h.appendChild(el, *htmlFromInfo(info))
+        el.appendChild(*htmlFromInfo(info))
 
 
 @dataclasses.dataclass

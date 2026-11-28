@@ -154,7 +154,7 @@ def panelsFromData(doc: t.SpecT, data: MdnDataT) -> list[t.ElementT]:
             summary,
         )
         panels.append(anno)
-        h.appendChild(doc.body, anno)
+        doc.body.appendChild(anno)
 
     if missingIds:
         msg = "Skipped generating some MDN panels, because the following IDs weren't present in the document. Use `Ignore MDN Failure` if this is expected.\n"
@@ -226,8 +226,7 @@ def buildSummary(features: list[MdnFeatureT], numEngines: int) -> t.ElementT:
 
     summary = h.E.summary()
     if lessThanTwoEngines > 0:
-        h.appendChild(
-            summary,
+        summary.appendChild(
             h.E.b(
                 {
                     "class": "less-than-two-engines-flag",
@@ -237,8 +236,7 @@ def buildSummary(features: list[MdnFeatureT], numEngines: int) -> t.ElementT:
             ),
         )
     elif allEngines > 0 and lessThanTwoEngines == 0 and onlyTwoEngines == 0:
-        h.appendChild(
-            summary,
+        summary.appendChild(
             h.E.b(
                 {
                     "class": "all-engines-flag",
@@ -247,7 +245,7 @@ def buildSummary(features: list[MdnFeatureT], numEngines: int) -> t.ElementT:
                 "\u2714",
             ),
         )
-    h.appendChild(summary, h.E.span("MDN"))
+    summary.appendChild(h.E.span("MDN"))
     return summary
 
 

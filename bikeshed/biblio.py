@@ -163,9 +163,9 @@ class StringBiblioEntry(BiblioEntry):
         doc = h.E.div({}, *h.parseRawHTML(data, context=f"biblio entry '{linkText}'"))
         titleEl = h.findFirstByTag(doc, "cite")
         if titleEl is not None:
-            title = h.textContent(titleEl)
+            title = titleEl.textContent()
         else:
-            title = h.textContent(doc)
+            title = doc.textContent()
         super().__init__(
             linkText=linkText,
             title=title,
@@ -608,17 +608,17 @@ def processBiblioLinks(doc: t.SpecT) -> None:
     if len(biblioLinks) > 1 and doc.document.index is not None:
         biblioLinks = doc.document.index.sortInDocumentOrder(biblioLinks)
     for el in biblioLinks:
-        if el.get("bs-lt"):
-            linkText = el.get("bs-lt", "")
+        if el.bsLt:
+            linkText = el.bsLt
         else:
-            linkText = h.textContent(el)
+            linkText = el.textContent()
         linkText = h.foldWhitespace(linkText)
         if len(linkText) == 0:
             m.die(f"Autolink {h.outerHTML(el)} has no linktext.", el=el)
         if linkText[0] == "[" and linkText[-1] == "]":
             linkText = linkText[1:-1]
 
-        refStatus = h.treeAttr(el, "bs-biblio-status") or doc.md.defaultRefStatus
+        refStatus = el.treeAttr("bs-biblio-status") or doc.md.defaultRefStatus
 
         okayToFail = el.get("bs-okay-to-fail") is not None
 
@@ -641,7 +641,7 @@ def processBiblioLinks(doc: t.SpecT) -> None:
                     el=el,
                 )
             el.tag = "span"
-            h.removeAttr(el, "data-link-type")
+            el.removeAttr("data-link-type")
             continue
 
         # Need to register that I have a preferred way to refer to this biblio,
@@ -674,8 +674,8 @@ def processBiblioLinks(doc: t.SpecT) -> None:
             if (
                 len(el.children) == 1 and el.children[0] == f"[{linkText}]"
             ):  # False if it's already been replaced by an author supplied text using the [[FOOBAR inline|custom text]] syntax.
-                h.clearContents(el)
-                h.appendChild(el, h.E.cite(ref.title))
+                el.clearContents()
+                el.appendChild(h.E.cite(ref.title))
         else:
             if ref.title:
                 el.set("title", ref.title)

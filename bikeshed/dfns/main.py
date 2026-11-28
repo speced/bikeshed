@@ -10,7 +10,7 @@ def processDfns(doc: t.SpecT) -> None:
     dfns = h.findDfns(doc)
     classifyDfns(doc, dfns)
     h.fixupIDs(doc, dfns)
-    doc.refs.addLocalDfns(doc, (dfn for dfn in dfns if dfn.get("id") is not None))
+    doc.refs.addLocalDfns(dfn for dfn in dfns if dfn.get("id") is not None)
 
 
 def determineDfnType(doc: t.SpecT, dfn: t.ElementT, inferCSS: bool = False) -> str:  # pylint: disable=unused-argument
@@ -36,10 +36,10 @@ def determineDfnType(doc: t.SpecT, dfn: t.ElementT, inferCSS: bool = False) -> s
                     return "interface"
     # 4. Introspect on the text
     if inferCSS:
-        text = h.textContent(dfn)
+        text = dfn.textContent()
         if text[0:1] == "@":
             return "at-rule"
-        if (onlyChild := h.hasOnlyChild(dfn)) is not None and onlyChild.get("data-link-type") == "maybe":
+        if (onlyChild := dfn.hasOnlyChild()) is not None and onlyChild.get("data-link-type") == "maybe":
             return "value"
         if text[0:1] == "<" and text[-1:] == ">":
             if "[" in text and "]" in text:
@@ -84,7 +84,7 @@ def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
         if dfnType not in config.dfnTypes:
             m.die(f"Unknown dfn type '{dfnType}':\n{h.outerHTML(el)}", el=el)
             continue
-        dfnFor = h.treeAttr(el, "data-dfn-for")
+        dfnFor = el.treeAttr("data-dfn-for")
         primaryDfnText = h.firstLinkTextFromElement(el)
         if primaryDfnText is None:
             m.die(f"Dfn has no linking text:\n{h.outerHTML(el)}", el=el)
@@ -151,10 +151,9 @@ def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
             parentFor = parent.get("data-dfn-for")
             if parent.get("data-dfn-type") in config.functionishTypes and parentFor is not None:
                 dfnFor = ", ".join(
-                    parentFor + "/" + name
-                    for name in doc.widl.normalized_method_names(h.textContent(parent), parentFor)
+                    parentFor + "/" + name for name in doc.widl.normalized_method_names(parent.textContent(), parentFor)
                 )
-            elif h.treeAttr(el, "data-dfn-for") is None:
+            elif el.treeAttr("data-dfn-for") is None:
                 m.die(
                     f"'argument' dfns need to specify what they're for, or have it be inferrable from their parent. Got:\n{h.outerHTML(el)}",
                     el=el,
@@ -216,7 +215,7 @@ def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
             el.set("data-lt", primaryDfnText)
         # Push export/noexport down to the definition
         if el.get("data-export") is None and el.get("data-noexport") is None:
-            attr, _ = h.closestAttr(el, "data-export", "data-noexport")
+            attr, _ = el.closestAttr("data-export", "data-noexport")
             if attr is not None:
                 el.set(attr, "")
             else:
@@ -228,10 +227,10 @@ def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
         # and doesn't already have a sole <code> child,
         # wrap the contents in a <code>.
         if config.linkTypeIn(dfnType, "codelike"):
-            child = h.hasOnlyChild(el)
+            child = el.hasOnlyChild()
             if child is not None and child.tag == "code":
                 continue
             if el.tag in h.HEADING_ELEMENTS:
                 # Don't wrap headings, it looks bad.
                 continue
-            h.wrapContents(el, h.E.code({"bs-nohighlight": ""}))
+            el.wrapContents(h.E.code({"bs-nohighlight": ""}))

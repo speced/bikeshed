@@ -50,7 +50,7 @@ def cleanupHTML(doc: t.SpecT) -> None:
     # If we accidentally recognized an autolink shortcut in SVG, kill it.
     for el in h.findByTag(doc, "{http://www.w3.org/2000/svg}a", ordered=False):
         if el.hasAttr("data-link-type"):
-            h.removeAttr(el, "data-link-type")
+            el.removeAttr("data-link-type")
             el.tag = "{http://www.w3.org/2000/svg}tspan"
 
     # Add .algorithm to [data-algorithm] elements, for styling.
@@ -70,7 +70,7 @@ def cleanupHTML(doc: t.SpecT) -> None:
         if dfnType in idlTypes:
             el.addClass("idl-code")
         if dfnType in cssClassTypes:
-            if not h.hasAncestor(el, lambda x: x.tag == "pre"):
+            if not el.hasAncestor(lambda x: x.tag == "pre"):
                 el.addClass("css")
 
     nestedLinkWarnings: list[tuple[t.ElementT, t.ElementT]] = []
@@ -79,9 +79,9 @@ def cleanupHTML(doc: t.SpecT) -> None:
         if linkType in idlTypes:
             el.addClass("idl-code")
         if linkType in cssClassTypes:
-            if not h.hasAncestor(el, lambda x: x.tag == "pre"):
+            if not el.hasAncestor(lambda x: x.tag == "pre"):
                 el.addClass("css")
-        ancestor = h.closestAncestor(el, lambda x: x.tag == "a")
+        ancestor = el.closestAncestor(lambda x: x.tag == "a")
         if ancestor is not None:
             nestedLinkWarnings.append((el, ancestor))
     if nestedLinkWarnings:
@@ -98,8 +98,8 @@ def cleanupHTML(doc: t.SpecT) -> None:
     # Remove duplicate linking texts on dfn elements.
     dfnElements = config.dfnElements
     for el in h.findByAttr(doc, "data-lt", ordered=False):
-        if el.tag in dfnElements and el.get("data-lt") == h.textContent(el, exact=True):
-            h.removeAttr(el, "data-lt")
+        if el.tag in dfnElements and el.get("data-lt") == el.textContent(exact=True):
+            el.removeAttr("data-lt")
 
     # Transform the <css> fake tag into markup.
     for el in h.findByTag(doc, "css", ordered=False):
@@ -121,7 +121,7 @@ def cleanupHTML(doc: t.SpecT) -> None:
 
     # If the <h1> contains only capital letters, add a class=allcaps for styling hook.
     for el in h.findByTag(doc, "h1", ordered=False):
-        for letter in h.textContent(el):
+        for letter in el.textContent():
             if letter.isalpha() and letter.islower():
                 break
         else:
@@ -132,7 +132,7 @@ def cleanupHTML(doc: t.SpecT) -> None:
     flattenEls = []
     for el in h.findByAttr(doc, "data-md", ordered=False):
         if el.tag == "dt":
-            dtChild = h.hasOnlyChild(el)
+            dtChild = el.hasOnlyChild()
             if dtChild is not None and dtChild.tag == "p":
                 flattenEls.append((el, dtChild))
 
@@ -140,7 +140,7 @@ def cleanupHTML(doc: t.SpecT) -> None:
     for attrName in ("data-dfn-for", "data-dfn-type", "data-export", "data-noexport", "data-lt"):
         for el in h.findByAttr(doc, attrName, ordered=False):
             if el.tag not in dfnElements:
-                h.removeAttr(el, attrName)
+                el.removeAttr(attrName)
 
     # Remove the internal-use-only detail of whether export/noexport is manual or default.
     for el in h.findByAttr(doc, "data-export", ordered=False):
@@ -155,7 +155,7 @@ def cleanupHTML(doc: t.SpecT) -> None:
         for el in doc.document.iterElements():
             if el.attrs:
                 for attrName in [k for k in el.attrs if k.startswith("data-")]:
-                    h.removeAttr(el, attrName)
+                    el.removeAttr(attrName)
 
     for el in strayHeadEls:
         parent = el.parent
@@ -169,9 +169,9 @@ def cleanupHTML(doc: t.SpecT) -> None:
     for el in styleScoped:
         parent = el.parent
         if parent is not None:
-            h.prependChild(parent, el)
+            parent.prependChild(el)
     for el, dtChild in flattenEls:
-        h.moveContents(fromEl=dtChild, toEl=el)
+        el.replaceContents(dtChild)
 
 
 def forceCrossorigin(doc: t.SpecT) -> None:
@@ -180,7 +180,7 @@ def forceCrossorigin(doc: t.SpecT) -> None:
     for el in h.findByTag(doc, "link", "script", "audio", "video", "img", ordered=False):
         if el.tag == "script" and not el.hasAttr("src"):
             continue
-        if el.get("crossorigin") is not None or h.treeAttr(el, "bs-nocrossorigin") is not None:
+        if el.get("crossorigin") is not None or el.treeAttr("bs-nocrossorigin") is not None:
             continue
         el.set("crossorigin", "")
 

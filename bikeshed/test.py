@@ -183,6 +183,7 @@ def run(
                 doc = processTest(path, md)
                 testConsole = consoleFh.getvalue()
             testOutput = doc.serialize()
+            doc.close()
             times.append((time.perf_counter() - start, testName))
             if testOutput is None:
                 m.p(m.printColor("Serialization failed.", color="red"))
@@ -236,6 +237,7 @@ def rebase(
                 doc = processTest(path, md)
             with m.messagesSilent() as _:
                 doc.finish(newline="\n")
+            doc.close()
             times.append((time.perf_counter() - start, testName))
     except Exception as e:
         print(f"Python threw an error when running '{testName}':\n{e}")  # noqa: T201

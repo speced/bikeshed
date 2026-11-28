@@ -85,17 +85,17 @@ def transformDataBlocks(doc: t.SpecT, tree: t.SpecT | t.ElementT) -> None:
                 continue
             blockType = el.get("bs-datablock-type")
             if blockType is not None:
-                h.removeAttr(el, "bs-datablock-type")
+                el.removeAttr("bs-datablock-type")
                 if blockType not in blockTypes:
                     m.die(f"Unknown datablock type '{blockType}'.", el=el)
                     continue
                 blockData = el.children[0] if el.children and isinstance(el.children[0], str) else ""
                 newEl = blockTypes[blockType](blockData, el, doc)
                 if newEl is not None:
-                    h.replaceNode(el, newEl)
+                    el.replaceWith(newEl)
                     _transformDataBlocksInSubtree(doc, newEl, blockTypes, customOpaqueElements, atomicTags)
                 else:
-                    h.removeNode(el)
+                    el.remove()
             elif el.tag == "pre":
                 transformPre(el, atomicTags)
             elif el.tag in customOpaqueElements:
@@ -115,17 +115,17 @@ def _transformDataBlocksInSubtree(
     for el in parent.elementChildren():
         blockType = el.get("bs-datablock-type")
         if blockType is not None:
-            h.removeAttr(el, "bs-datablock-type")
+            el.removeAttr("bs-datablock-type")
             if blockType not in blockTypes:
                 m.die(f"Unknown datablock type '{blockType}'.", el=el)
                 continue
             blockData = el.children[0] if el.children and isinstance(el.children[0], str) else ""
             newEl = blockTypes[blockType](blockData, el, doc)
             if newEl is not None:
-                h.replaceNode(el, newEl)
+                el.replaceWith(newEl)
                 _transformDataBlocksInSubtree(doc, newEl, blockTypes, customOpaqueElements, atomicTags)
             else:
-                h.removeNode(el)
+                el.remove()
         else:
             if el.tag == "pre":
                 transformPre(el, atomicTags)
@@ -227,7 +227,7 @@ def dedentElement(
                 domLines[-1].hasOpenTag = True
             seenElement = True
             # Skip recursing into nested opaque/datablock elements; they are dedented on their own visit.
-            if child.tag not in atomicTags and not h.hasAttr(child, "bs-datablock-type"):
+            if child.tag not in atomicTags and not child.hasAttr("bs-datablock-type"):
                 walk(child)
                 domLines[-1].hasCloseTag = True
 
@@ -327,23 +327,23 @@ def _parseToNodes(
     frag = h.buildFragment(
         h.nodesFromHtml(text, parseConfig, startLine=startLine, closeElements=True, context=context),
     )
-    return h.childNodes(frag, clear=True)
+    return frag.childNodes(clear=True)
 
 
 def _nodesText(nodes: t.Sequence[t.NodeT]) -> str:
     """Return the concatenated text content of a sequence of DOM nodes."""
-    return "".join(n if isinstance(n, str) else h.textContent(n) for n in nodes)
+    return "".join(n if isinstance(n, str) else n.textContent() for n in nodes)
 
 
 def transformSimpleDef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | None:
     rows = parseDefBlock(data, "simpledef", el, doc, capitalizeKeys=False)
-    table = h.transferAttributes(el, h.E.table())
-    h.addClass(doc, table, "def")
-    tbody = h.appendChild(table, h.E.tbody())
+    table = el.transferAttributes(h.E.table())
+    table.addClass("def")
+    tbody = table.appendChild(h.E.tbody())
     for entry in rows.values():
         th = h.E.th({}, *entry.key, ":")
         td = h.E.td({}, *entry.val)
-        h.appendChild(tbody, h.E.tr({}, th, td))
+        tbody.appendChild(h.E.tr({}, th, td))
     return table
 
 
@@ -355,20 +355,20 @@ def transformPropdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | No
     # they're displayed afterward in the order they were specified.
     # attrs with a value of None are required to be present in parsedAttrs;
     # attrs with any other value are optional, and use the specified value if not present in parsedAttrs
-    table = h.transferAttributes(el, h.E.table())
-    h.addClass(doc, table, "def")
-    h.addClass(doc, table, "propdef")
-    tbody = h.appendChild(table, h.E.tbody())
+    table = el.transferAttributes(h.E.table())
+    table.addClass("def")
+    table.addClass("propdef")
+    tbody = table.appendChild(h.E.tbody())
 
     if "Name" in parsedAttrs:
         table.set(
             "bs-link-for-hint",
             h.escapeAttr(_nodesText(parsedAttrs["Name"].val).split(",", maxsplit=1)[0].strip()),
         )
-    if h.hasClass(doc, table, "partial") or "New values" in parsedAttrs:
+    if table.hasClass("partial") or "New values" in parsedAttrs:
         attrs["Name"] = None
         attrs["New values"] = None
-    elif h.hasClass(doc, table, "shorthand"):
+    elif table.hasClass("shorthand"):
         attrs["Name"] = None
         attrs["Value"] = None
         for defaultKey in [
@@ -397,32 +397,31 @@ def transformPropdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | No
 
     attrsToPrint = canonicalizeAttrs(parsedAttrs, attrs, "propdef", el)
     for key, entry in attrsToPrint:
-        tr = h.appendChild(tbody, h.E.tr())
+        tr = tbody.appendChild(h.E.tr())
         th = h.E.th({}, *entry.key, ":")
         td = h.E.td({}, *entry.val)
-        h.appendChild(tr, th, td)
+        tr.appendChild(th, td)
 
         if key in ("Value", "New values"):
-            h.addClass(doc, tr, "value")
-            h.wrapContents(th, h.E.a({"href": "https://www.w3.org/TR/css-values/#value-defs"}))
-            h.addClass(doc, td, "prod")
+            tr.addClass("value")
+            th.wrapContents(h.E.a({"href": "https://www.w3.org/TR/css-values/#value-defs"}))
+            td.addClass("prod")
         elif key == "Initial":
-            h.wrapContents(th, h.E.a({"href": "https://www.w3.org/TR/css-cascade/#initial-values"}))
+            th.wrapContents(h.E.a({"href": "https://www.w3.org/TR/css-cascade/#initial-values"}))
         elif key == "Inherited":
-            h.wrapContents(th, h.E.a({"href": "https://www.w3.org/TR/css-cascade/#inherited-property"}))
+            th.wrapContents(h.E.a({"href": "https://www.w3.org/TR/css-cascade/#inherited-property"}))
         elif key == "Percentages":
-            h.wrapContents(th, h.E.a({"href": "https://www.w3.org/TR/css-values/#percentages"}))
+            th.wrapContents(h.E.a({"href": "https://www.w3.org/TR/css-values/#percentages"}))
         elif key == "Computed value":
-            h.wrapContents(th, h.E.a({"href": "https://www.w3.org/TR/css-cascade/#computed"}))
+            th.wrapContents(h.E.a({"href": "https://www.w3.org/TR/css-cascade/#computed"}))
         elif key in ("Animatable", "Animation type"):
-            h.wrapContents(th, h.E.a({"href": "https://www.w3.org/TR/web-animations/#animation-type"}))
+            th.wrapContents(h.E.a({"href": "https://www.w3.org/TR/web-animations/#animation-type"}))
         elif key == "Canonical order":
-            h.wrapContents(th, h.E.a({"href": "https://www.w3.org/TR/cssom/#serializing-css-values"}))
+            th.wrapContents(h.E.a({"href": "https://www.w3.org/TR/cssom/#serializing-css-values"}))
         elif key == "Applies to":
-            h.wrapContents(th, h.E.a({"href": "https://www.w3.org/TR/css-cascade/#applies-to"}))
+            th.wrapContents(h.E.a({"href": "https://www.w3.org/TR/css-cascade/#applies-to"}))
             if len(td.children) == 1 and isinstance(td.children[0], str) and td.children[0].lower() == "all elements":
-                h.wrapContents(
-                    td,
+                td.wrapContents(
                     h.E.a(
                         {
                             "href": "https://www.w3.org/TR/css-pseudo/#generated-content",
@@ -431,8 +430,8 @@ def transformPropdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | No
                     ),
                 )
         elif key == "Logical property group":
-            h.wrapContents(th, h.E.a({"href": "https://drafts.csswg.org/css-logical-1/#logical-property-group"}))
-            h.wrapContents(td, h.E.a({"data-link-type": "property", "bs-okay-to-fail": ""}))
+            th.wrapContents(h.E.a({"href": "https://drafts.csswg.org/css-logical-1/#logical-property-group"}))
+            td.wrapContents(h.E.a({"data-link-type": "property", "bs-okay-to-fail": ""}))
 
     return table
 
@@ -442,31 +441,31 @@ def transformPropdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | No
 
 def transformDescdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | None:
     parsedAttrs = parseDefBlock(data, "descdef", el, doc)
-    table = h.transferAttributes(el, h.E.table())
-    h.addClass(doc, table, "def")
-    h.addClass(doc, table, "descdef")
-    tbody = h.appendChild(table, h.E.tbody())
+    table = el.transferAttributes(h.E.table())
+    table.addClass("def")
+    table.addClass("descdef")
+    tbody = table.appendChild(h.E.tbody())
 
     if "For" in parsedAttrs:
         table.set("data-dfn-for", h.escapeAttr(_nodesText(parsedAttrs["For"].val)))
-    if h.hasClass(doc, table, "partial") or "New values" in parsedAttrs:
+    if table.hasClass("partial") or "New values" in parsedAttrs:
         requiredKeys = ["Name", "For"]
-    elif h.hasClass(doc, table, "mq"):
+    elif table.hasClass("mq"):
         requiredKeys = ["Name", "For", "Value"]
     else:
         requiredKeys = ["Name", "For", "Value", "Initial"]
 
     for key in requiredKeys:
-        tr = h.appendChild(tbody, h.E.tr())
+        tr = tbody.appendChild(h.E.tr())
         entry = parsedAttrs.get(key)
         th = h.E.th({}, *(entry.key if entry is not None else [key]), ":")
         td = h.E.td({}, *(entry.val if entry is not None else [f"(no {key} specified)"]))
-        h.appendChild(tr, th, td)
+        tr.appendChild(th, td)
 
         if key == "For":
-            h.wrapContents(td, h.E.a({"data-link-type": "at-rule"}))
+            td.wrapContents(h.E.a({"data-link-type": "at-rule"}))
         elif key == "Value":
-            h.addClass(doc, td, "prod")
+            td.addClass("prod")
         elif entry is not None:
             pass
         else:
@@ -475,20 +474,20 @@ def transformDescdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | No
     for key, entry in parsedAttrs.items():
         if key in requiredKeys:
             continue
-        tr = h.appendChild(tbody, h.E.tr())
+        tr = tbody.appendChild(h.E.tr())
         th = h.E.th({}, *entry.key, ":")
         td = h.E.td({}, *entry.val)
-        h.appendChild(tr, th, td)
+        tr.appendChild(th, td)
 
     return table
 
 
 def transformElementdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | None:
     parsedAttrs = parseDefBlock(data, "elementdef", el, doc)
-    table = h.transferAttributes(el, h.E.table())
-    h.addClass(doc, table, "def")
-    h.addClass(doc, table, "elementdef")
-    tbody = h.appendChild(table, h.E.tbody())
+    table = el.transferAttributes(h.E.table())
+    table.addClass("def")
+    table.addClass("elementdef")
+    tbody = table.appendChild(h.E.tbody())
 
     attributeList = None
     if "Attribute groups" in parsedAttrs or "Attributes" in parsedAttrs:
@@ -496,8 +495,7 @@ def transformElementdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT |
         if "Attribute groups" in parsedAttrs:
             groups = [x.strip() for x in _nodesText(parsedAttrs["Attribute groups"].val).split(",")]
             for group in groups:
-                h.appendChild(
-                    attributeList,
+                attributeList.appendChild(
                     h.E.li(
                         {},
                         h.E.a({"data-link-type": "dfn", "bs-element-attr-group": ""}, group),
@@ -508,8 +506,7 @@ def transformElementdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT |
             atts = [x.strip() for x in _nodesText(parsedAttrs["Attributes"].val).split(",")]
             dataFor = _nodesText(parsedAttrs["Name"].val) if "Name" in parsedAttrs else ""
             for att in atts:
-                h.appendChild(
-                    attributeList,
+                attributeList.appendChild(
                     h.E.li(
                         {},
                         h.E.a({"data-link-type": "element-attr", "bs-link-for": dataFor}, att),
@@ -528,7 +525,7 @@ def transformElementdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT |
 
     attrsToPrint = canonicalizeAttrs(parsedAttrs, attrs, "elementdef", el)
     for key, entry in attrsToPrint:
-        tr = h.appendChild(tbody, h.E.tr())
+        tr = tbody.appendChild(h.E.tr())
         th = h.E.th({}, *entry.key, ":")
         if key == "Attributes":
             if attributeList is not None:
@@ -537,27 +534,27 @@ def transformElementdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT |
                 continue
         else:
             td = h.E.td({}, *entry.val)
-        h.appendChild(tr, th, td)
+        tr.appendChild(th, td)
 
         if key == "Name":
-            h.replaceContents(td, wrapCommaList(h.textContent(td), "dfn", "element"))
+            td.replaceContents(wrapCommaList(td.textContent(), "dfn", "element"))
         elif key == "Categories":
-            h.replaceContents(td, wrapCommaList(h.textContent(td), "a", "dfn"))
+            td.replaceContents(wrapCommaList(td.textContent(), "a", "dfn"))
         elif key == "Dom interfaces":
-            h.replaceContents(th, "DOM Interfaces:")
-            h.replaceContents(td, wrapCommaList(h.textContent(td), "a", "interface"))
+            th.replaceContents("DOM Interfaces:")
+            td.replaceContents(wrapCommaList(td.textContent(), "a", "interface"))
 
     return table
 
 
 def transformArgumentdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | None:
     parsedAttrs = parseDefBlock(data, "argumentdef", el, doc, capitalizeKeys=False)
-    table = h.transferAttributes(el, h.E.table())
-    h.addClass(doc, table, "data")
-    h.addClass(doc, table, "argumentdef")
-    if h.hasAttr(table, "for"):
-        h.renameAttr(table, "for", "data-dfn-for")
-    if h.hasAttr(table, "data-dfn-for"):
+    table = el.transferAttributes(h.E.table())
+    table.addClass("data")
+    table.addClass("argumentdef")
+    if table.hasAttr("for"):
+        table.renameAttr("for", "data-dfn-for")
+    if table.hasAttr("data-dfn-for"):
         forValue = table.get("data-dfn-for", "")
         interface, _, method = forValue.partition("/")
         interface = interface.strip()
@@ -569,8 +566,7 @@ def transformArgumentdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT 
         m.die("Argumentdef blocks need a for='interface/method()' attribute.", el=el)
         return None
 
-    h.appendChild(
-        table,
+    table.appendChild(
         h.E.caption(
             {},
             "Arguments for the ",
@@ -592,12 +588,11 @@ def transformArgumentdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT 
             ),
         ),
     )
-    tbody = h.appendChild(table, h.E.tbody())
+    tbody = table.appendChild(h.E.tbody())
 
     for entry in parsedAttrs.values():
-        tr = h.appendChild(tbody, h.E.tr())
-        h.appendChild(
-            tr,
+        tr = tbody.appendChild(h.E.tr())
+        tr.appendChild(
             h.E.td({}, h.E.dfn({"data-dfn-type": "argument"}, *entry.key)),
             h.E.td(),
             h.E.td({"style": "text-align:center"}),
@@ -682,7 +677,7 @@ def parseDefBlock(
                         f"'Name' key should contain just the property/descriptor name, or a comma-separated list. Found markup:\n  {val}",
                         lineNum=lineNum,
                     )
-            valNodes = h.childNodes(h.buildFragment(nameNodes), clear=True)
+            valNodes = h.buildFragment(nameNodes).childNodes(clear=True)
         else:
             isProdVal = (type == "propdef" and dictKey in ("Value", "New values")) or (
                 type == "descdef" and dictKey == "Value"
@@ -748,8 +743,8 @@ def canonicalizeAttrs(
 
 
 def transformRailroad(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | None:
-    ret = h.transferAttributes(el, h.E.div())
-    h.addClass(doc, ret, "railroad")
+    ret = el.transferAttributes(h.E.div())
+    ret.addClass("railroad")
     lines = data.split("\n")
     if lines[0].strip() == "":
         lines = lines[1:]
@@ -1033,8 +1028,8 @@ def transformInclude(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | No
         m.die("Include blocks must contain a 'path' info.", el=el)
         return None
 
-    ret = h.transferAttributes(el, h.E.pre())
-    h.addClass(doc, ret, "include")
+    ret = el.transferAttributes(h.E.pre())
+    ret.addClass("include")
     ret.set("bs-path", path)
     for i, (macroName, macroVal) in enumerate(macros.items()):
         ret.set(f"bs-macro-{i}", f"{macroName} {macroVal}")
@@ -1087,8 +1082,8 @@ def transformIncludeCode(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT 
         m.die("Include-code blocks must contain a 'path' info.", el=el)
         return None
 
-    ret = h.transferAttributes(el, h.E.pre())
-    h.addClass(doc, ret, "include-code")
+    ret = el.transferAttributes(h.E.pre())
+    ret.addClass("include-code")
     ret.set("bs-path", path)
     if highlight:
         ret.set("bs-highlight", highlight)
@@ -1117,8 +1112,8 @@ def transformIncludeRaw(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT |
         m.die("Include-raw blocks must contain a 'path' info.", el=el)
         return None
 
-    ret = h.transferAttributes(el, h.E.pre())
-    h.addClass(doc, ret, "include-raw")
+    ret = el.transferAttributes(h.E.pre())
+    ret.addClass("include-raw")
     ret.set("bs-path", path)
     return ret
 
@@ -1282,18 +1277,18 @@ def fixManualDefTables(doc: t.SpecT) -> None:
     for table in h.findByClass(doc, "propdef", "descdef", "elementdef"):
         if table.tag != "table":
             continue
-        if h.hasClass(doc, table, "partial"):
+        if table.hasClass("partial"):
             tag = "a"
             attr = "data-link-type"
         else:
             tag = "dfn"
             attr = "data-dfn-type"
-        tag = "a" if h.hasClass(doc, table, "partial") else "dfn"
-        if h.hasClass(doc, table, "propdef"):
+        tag = "a" if table.hasClass("partial") else "dfn"
+        if table.hasClass("propdef"):
             type = "property"
-        elif h.hasClass(doc, table, "descdef"):
+        elif table.hasClass("descdef"):
             type = "descriptor"
-        elif h.hasClass(doc, table, "elementdef"):
+        elif table.hasClass("elementdef"):
             type = "element"
         cell = None
         for tr in table.iterElements("tr"):
@@ -1303,9 +1298,9 @@ def fixManualDefTables(doc: t.SpecT) -> None:
                     cell = rowCells[1]
                     break
         if cell is not None:
-            names = [x.strip() for x in h.textContent(cell).split(",")]
+            names = [x.strip() for x in cell.textContent().split(",")]
             newContents = list(config.intersperse((h.createElement(tag, {attr: type}, name) for name in names), ", "))
-            h.replaceContents(cell, newContents)
+            cell.replaceContents(newContents)
 
 
 def formatElementdefTables(doc: t.SpecT) -> None:
@@ -1316,11 +1311,11 @@ def formatElementdefTables(doc: t.SpecT) -> None:
         for tr in table.iterElements("tr"):
             if tr.parent is not None and tr.parent.firstChildElement() is tr:
                 elements.extend(tr.iterElements("dfn"))
-        elementsFor = " ".join(h.textContent(x) for x in elements)
+        elementsFor = " ".join(x.textContent() for x in elements)
         for el in table.iterElements("a"):
-            if el.bs is None or "bs-element-attr-group" not in el.bs:
+            if el.rareBs is None or "bs-element-attr-group" not in el.rareBs:
                 continue
-            groupName = h.textContent(el).strip()
+            groupName = el.textContent().strip()
             groupAttrs = sorted(
                 doc.refs.queryAllRefs(linkType="element-attr", linkFor=groupName),
                 key=lambda x: x.text,
@@ -1332,13 +1327,12 @@ def formatElementdefTables(doc: t.SpecT) -> None:
                 )
                 continue
             el.tag = "details"
-            h.clearContents(el)
-            h.removeAttr(el, "data-link-type")
-            ul = h.appendChild(el, h.E.summary(h.E.a({"data-link-type": "dfn"}, groupName)), h.E.ul())
+            el.clearContents()
+            el.removeAttr("data-link-type")
+            ul = el.appendChild(h.E.summary(h.E.a({"data-link-type": "dfn"}, groupName)), h.E.ul())
             for ref in groupAttrs:
-                id = "element-attrdef-" + config.simplifyText(h.textContent(elements[0])) + "-" + ref.text
-                h.appendChild(
-                    ul,
+                id = "element-attrdef-" + config.simplifyText(elements[0].textContent()) + "-" + ref.text
+                ul.appendChild(
                     h.E.li(
                         h.E.dfn(
                             {
@@ -1386,19 +1380,19 @@ def formatArgumentdefTables(doc: t.SpecT) -> None:
                     el=table,
                 )
                 continue
-            argName = h.textContent(argCell).strip()
+            argName = argCell.textContent().strip()
             arg: widlparser.Argument = t.cast("widlparser.Argument", method.find_argument(argName))
             if arg:
-                h.appendChild(typeCell, idl.nodesFromType(arg.type))
+                typeCell.appendChild(idl.nodesFromType(arg.type))
                 # print(h.printNodeTree(idl.nodesFromType(arg.type)))
                 if str(arg.type).strip().endswith("?"):
-                    h.appendChild(nullCell, h.E.span({"class": "yes"}, "✔"))
+                    nullCell.appendChild(h.E.span({"class": "yes"}, "✔"))
                 else:
-                    h.appendChild(nullCell, h.E.span({"class": "no"}, "✘"))
+                    nullCell.appendChild(h.E.span({"class": "no"}, "✘"))
                 if arg.optional:
-                    h.appendChild(optCell, h.E.span({"class": "yes"}, "✔"))
+                    optCell.appendChild(h.E.span({"class": "yes"}, "✔"))
                 else:
-                    h.appendChild(optCell, h.E.span({"class": "no"}, "✘"))
+                    optCell.appendChild(h.E.span({"class": "no"}, "✘"))
             else:
                 m.die(
                     f"Can't find the '{argName}' argument of method '{method.full_name}' in the argumentdef block.",

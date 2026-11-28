@@ -41,7 +41,7 @@ def checkVarHygiene(doc: t.SpecT) -> None:
         # either an ancestor with [algorithm] or the nearest heading with same.
         if isAlgo(el):
             return el
-        ancestor = h.closestAncestor(el, isAlgo)
+        ancestor = el.closestAncestor(isAlgo)
         if ancestor is not None:
             return ancestor
         for heading in h.relevantHeadings(el):
@@ -63,9 +63,9 @@ def checkVarHygiene(doc: t.SpecT) -> None:
     varCounts: defaultdict[tuple[str, str | None], list[t.ElementT]] = defaultdict(list)
     atLeastOneAlgo = False
     for el in h.findByTag(doc, "var"):
-        if el.bs is not None and "bs-ignore" in el.bs:
+        if el.bsIgnore:
             continue
-        var = h.foldWhitespace(h.textContent(el)).strip()
+        var = h.foldWhitespace(el.textContent()).strip()
         algo = algoName(el)
         varCounts[(var, algo)].append(el)
         if algo:

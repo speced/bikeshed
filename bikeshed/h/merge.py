@@ -72,7 +72,7 @@ def digestTree(root: t.ElementT, nested: bool = False) -> TagStream:
     """
 
     length = textLength(root)
-    children = dom.childNodes(root, clear=True)
+    children = root.childNodes(clear=True)
     if nested:
         yield TagStart(item=root, length=length)
     for node in children:
@@ -86,7 +86,7 @@ def digestTree(root: t.ElementT, nested: bool = False) -> TagStream:
 
 def textLength(el: t.ElementT) -> int:
     length = 0
-    for node in dom.childNodes(el):
+    for node in el.childNodes():
         if isinstance(node, str):
             length += len(node)
         else:

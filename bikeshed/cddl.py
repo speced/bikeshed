@@ -47,7 +47,7 @@ class CDDLBuilder:
         self._textBuf: list[str] = []
 
     def buildInto(self, container: t.ElementT, ast: cddlparser.ast.CDDLTree) -> None:
-        h.clearContents(container)
+        container.clearContents()
         self._container = container
         self._textBuf.clear()
         self.currentRule = None
@@ -344,7 +344,7 @@ def markupCDDL(doc: t.SpecT) -> None:
     builder = CDDLBuilder()
     for el in cddlEls:
         if h.isNormative(doc, el):
-            text = h.textContent(el)
+            text = el.textContent()
             try:
                 ast = cddlparser.parse(text)
                 builder.buildInto(el, ast)
@@ -352,7 +352,7 @@ def markupCDDL(doc: t.SpecT) -> None:
                 m.die(
                     f"{err}\nInvalid CDDL block (first 100 characters):\n{text[0:100]}{'...' if len(text) > 100 else ''}",
                 )
-        h.addClass(doc, el, "highlight")
+        el.addClass("highlight")
     doc.pendingCddlEls = builder.cddlElements
     doc.extraJC.addCDDLHighlighting()
 
@@ -401,7 +401,7 @@ def resolveCDDLElements(
             el.set("data-dfn-type", cddlType)
             if elLt is not None:
                 el.set("data-lt", elLt)
-                h.removeAttr(el, "bs-lt")
+                el.removeAttr("bs-lt")
             if cddlFor:
                 el.set("data-dfn-for", cddlFor)
             newDfns.append(el)
@@ -423,7 +423,7 @@ def resolveCDDLElements(
                 el.set("bs-link-for", cddlFor)
             if el.get("id"):
                 # ID was defensively added by the Marker.
-                h.removeAttr(el, "id")
+                el.removeAttr("id")
     return newDfns, localDfns
 
 
@@ -452,4 +452,4 @@ def processCDDL(doc: t.SpecT) -> None:
     cddlDfns = h.sortElements(cddlDfns)
     dfns.classifyDfns(doc, cddlDfns)
     h.fixupIDs(doc, cddlDfns)
-    doc.refs.addLocalDfns(doc, (dfn for dfn in cddlDfns if dfn.get("id") is not None))
+    doc.refs.addLocalDfns(dfn for dfn in cddlDfns if dfn.get("id") is not None)

@@ -12,7 +12,6 @@ from . import elements, parser
 from .tree import INDEXED_ATTRS, INDEXED_BS_ATTRS, DocumentIndex, Element, _orderKey
 
 if t.TYPE_CHECKING:
-    type ElementPredT = t.Callable[[t.ElementT], bool]
     type FlattenListT = t.Iterable[t.NodeT | FlattenListT]
 
 
@@ -111,7 +110,7 @@ def findByBs(context: t.SpecT | Element, bsAttr: str, *, ordered: bool = True) -
         b = idx.byBs.get(bsAttr)
         return list(b) if b else []
     root = context if isinstance(context, Element) else context.document
-    return [el for el in root.iterElements() if el.bs is not None and bsAttr in el.bs]
+    return [el for el in root.iterElements() if el.hasAttr(bsAttr)]
 
 
 def findByLangClass(doc: t.SpecT) -> list[Element]:
@@ -149,10 +148,10 @@ def findDfns(context: t.SpecT | Element) -> list[Element]:
         if not headingDfns:
             if not dfnBucket:
                 return []
-            return [el for el in idx.byTagOrdered("dfn") if el.bs is None or "bs-ignore" not in el.bs]
+            return [el for el in idx.byTagOrdered("dfn") if not el.bsIgnore]
         res: list[Element] = []
         if dfnBucket:
-            res.extend(el for el in dfnBucket if el.bs is None or "bs-ignore" not in el.bs)
+            res.extend(el for el in dfnBucket if not el.bsIgnore)
         res.extend(headingDfns)
         return idx.sortInDocumentOrder(res)
     root = context if isinstance(context, Element) else context.document
@@ -160,7 +159,7 @@ def findDfns(context: t.SpecT | Element) -> list[Element]:
     for el in root.iterElements():
         tag = el._tag
         if tag == "dfn":
-            if el.bs is None or "bs-ignore" not in el.bs:
+            if not el.bsIgnore:
                 res.append(el)
         elif tag in _SECTION_HEADING_SET and el.attrs is not None and "data-dfn-type" in el.attrs:
             res.append(el)
@@ -173,7 +172,7 @@ def hasDfns(doc: t.SpecT) -> bool:
         dfnBucket = idx.byTag.get("dfn")
         if dfnBucket:
             for el in dfnBucket:
-                if el.bs is None or "bs-ignore" not in el.bs:
+                if not el.bsIgnore:
                     return True
         dfnTypeBucket = idx.byAttr.get("data-dfn-type")
         if dfnTypeBucket:
@@ -197,7 +196,7 @@ def hasByBsValue(doc: t.SpecT, bsAttr: str, value: str) -> bool:
         bucket = idx.byBs.get(bsAttr)
         if not bucket:
             return False
-        return any(el.bs is not None and el.bs.get(bsAttr) == value for el in bucket)
+        return any(el.rareBs is not None and el.rareBs.get(bsAttr) == value for el in bucket)
     return any(el.get(bsAttr) == value for el in doc.document.iterElements())
 
 
@@ -699,39 +698,6 @@ def validUrlUnit(char: str) -> bool:
         return True
 
 
-def textContent(el: t.ElementT, exact: bool = False) -> str:
-    # If exact is False, then any elements with bs-deco attribute
-    # get ignored in the textContent.
-    # This allows me to ignore things added by Bikeshed by default.
-    children = el.children
-    if not children:
-        return ""
-    if len(children) == 1 and isinstance(children[0], str):
-        return children[0]
-    if exact:
-        return el.textOnly()
-    return textContentIgnoringDecorative(el)
-
-
-def textContentIgnoringDecorative(el: t.ElementT) -> str:
-    children = el.children
-    if not children:
-        return ""
-    if len(children) == 1 and isinstance(children[0], str):
-        return children[0]
-    parts: list[str] = []
-    stack: list[Element | str] = list(reversed(children))
-    while stack:
-        item = stack.pop()
-        if isinstance(item, Element):
-            if item.bs is None or "bs-deco" not in item.bs:
-                if item.children:
-                    stack.extend(reversed(item.children))
-        else:
-            parts.append(item)
-    return "".join(parts)
-
-
 def _formatOuterAttr(k: str, v: str) -> str:
     if "&" in v:
         v = v.replace("&", "&amp;")
@@ -749,22 +715,15 @@ def _serializeOuterHTML(el: Element) -> str:
     def _emit(node: Element) -> None:
         tag = node._tag
         out.append("<" + tag)
-        if node.lineNumber is not None:
-            out.append(_formatOuterAttr("bs-line-number", node.lineNumber))
-        if node.parseContext is not None:
-            out.append(_formatOuterAttr("bs-parse-context", node.parseContext))
-        if node.attrs or node.bs:
+        if node.attrs or node.classes is not None:
             combined: list[tuple[str, str]] = []
             if node.attrs:
                 combined.extend(node.attrs.items())
-            if node.bs:
-                combined.extend(node.bs.items())
+            if node.classes is not None:
+                combined.append(("class", " ".join(sorted(node.classes))))
             combined.sort()
             for k, v in combined:
                 out.append(_formatOuterAttr(k, v))
-        if node.classes is not None:
-            clsVal = " ".join(sorted(node.classes))
-            out.append(_formatOuterAttr("class", clsVal))
         out.append(">")
         if tag in voidEls:
             return
@@ -807,8 +766,8 @@ def outerHTML(
         return ""
     if isinstance(el, str):
         return el
-    if not literal and el.bs is not None and "bs-autolink-syntax" in el.bs:
-        return el.bs["bs-autolink-syntax"]
+    if not literal and el.bsAutolinkSyntax is not None:
+        return el.bsAutolinkSyntax
     return _serializeOuterHTML(el)
 
 
@@ -823,8 +782,22 @@ def _allAttrItems(node: Element, *, includeBs: bool = True) -> list[tuple[str, s
             items.append(("bs-line-number", node.lineNumber))
         if node.parseContext is not None:
             items.append(("bs-parse-context", node.parseContext))
-        if node.bs:
-            items.extend(node.bs.items())
+        if node.bsLt is not None:
+            items.append(("bs-lt", node.bsLt))
+        if node.bsAutolinkSyntax is not None:
+            items.append(("bs-autolink-syntax", node.bsAutolinkSyntax))
+        if node.bsLinkFor is not None:
+            items.append(("bs-link-for", node.bsLinkFor))
+        if node.bsSilentlyDedup:
+            items.append(("bs-silently-dedup", ""))
+        if node.bsNohighlight:
+            items.append(("bs-nohighlight", ""))
+        if node.bsDeco:
+            items.append(("bs-deco", ""))
+        if node.bsIgnore:
+            items.append(("bs-ignore", ""))
+        if node.rareBs:
+            items.extend(node.rareBs.items())
     items.sort()
     return items
 
@@ -884,12 +857,12 @@ def linkTextsFromElement(el: t.ElementT) -> list[str]:
     else:
         tag = el._tag
         if tag in ("dfn", "a"):
-            texts = [textContent(el).strip()]
+            texts = [el.textContent().strip()]
         elif tag in _SECTION_HEADING_SET:
             textEl = findFirstByClass(el, "content")
             if textEl is None:
                 textEl = el
-            texts = [textContent(textEl).strip()]
+            texts = [textEl.textContent().strip()]
     localLt = el.attrs.get("data-local-lt") if el.attrs is not None else None
     if localLt:
         localTexts = [x.strip() for x in localLt.split("|")]
@@ -952,7 +925,7 @@ def foldWhitespace(text: str) -> str:
 
 
 def sortElements(el: t.Iterable[t.ElementT]) -> list[t.ElementT]:
-    return sorted(el, key=lambda x: (x.lineNumber or "", textContent(x)))
+    return sorted(el, key=lambda x: (x.lineNumber or "", x.textContent()))
 
 
 def parseRawHTML(text: str, *, context: str, startLine: int = 1) -> list[t.NodeT]:
@@ -979,8 +952,8 @@ def parseInto(
     startLine: int = 1,
     allowEmpty: bool = False,
 ) -> t.ElementT:
-    clearContents(container)
-    appendChild(container, *parseRawHTML(text, context=context, startLine=startLine), allowEmpty=allowEmpty)
+    container.clearChildren()
+    container.appendChild(*parseRawHTML(text, context=context, startLine=startLine), allowEmpty=allowEmpty)
     return container
 
 
@@ -992,215 +965,12 @@ def escapeAttr(text: str) -> str:
     return text.replace("&", "&amp;").replace("'", "&apos;").replace('"', "&quot;")
 
 
-def clearContents(el: t.ElementT) -> t.ElementT:
-    el.clearChildren()
-    return el
-
-
 def parentElement(el: t.ElementT | None, depth: int = 1) -> t.ElementT | None:
     for _ in range(depth):
         if el is None:
             return None
         el = el.parent
     return el
-
-
-def nextSiblingNode(el: t.ElementT) -> t.ElementT | None:
-    return el.nextSiblingElement()
-
-
-def nextSiblingElement(el: t.ElementT) -> t.ElementT | None:
-    return el.nextSiblingElement()
-
-
-@t.overload
-def appendChild(parent: t.ElementT, *els: t.NodeT | None, allowEmpty: t.Literal[False] = False) -> t.ElementT: ...
-
-
-@t.overload
-def appendChild(parent: t.ElementT, *els: t.NodeT | None, allowEmpty: bool) -> t.ElementT | None: ...
-
-
-def appendChild(parent: t.ElementT, *children: t.NodeT | None, allowEmpty: bool = False) -> t.ElementT | None:
-    # Appends either text or an element.
-    if len(children) == 0:
-        if not allowEmpty:
-            msg = "Empty child list appended without allowEmpty=True"
-            raise Exception(msg)
-        return None
-    pChildren = parent.children
-    idx = parent.index
-    ret: t.ElementT | None = None
-    for child in children:
-        if child is None:
-            continue
-        if isinstance(child, Element):
-            if child.parent is not None:
-                child.detach()
-            pChildren.append(child)
-            child.parent = parent
-            parent._linkAppendEl(child)
-            if idx is not None:
-                idx.attachSubtree(child)
-            ret = child
-        else:
-            if child:
-                if pChildren and isinstance(pChildren[-1], str):
-                    pChildren[-1] += child
-                else:
-                    pChildren.append(child)
-            ret = None
-    return ret
-
-
-def _normalizeInsertNodes(nodes: t.Sequence[t.NodeT]) -> list[t.NodeT]:
-    """Detach any attached Elements in `nodes`, skip empty strings, and coalesce adjacent strings."""
-    res: list[t.NodeT] = []
-    for n in nodes:
-        if isinstance(n, Element):
-            if n.parent is not None:
-                n.detach()
-            res.append(n)
-        elif n:
-            if res and isinstance(res[-1], str):
-                res[-1] += n
-            else:
-                res.append(n)
-    return res
-
-
-def _spliceChildren(parent: Element, pos: int, nodes: list[t.NodeT], nextEl: Element | None) -> None:
-    """Splice normalized `nodes` into `parent.children` at `pos`, updating sibling links, boundary strings, and index."""
-    if not nodes:
-        return
-    pChildren = parent.children
-    idx = parent.index
-
-    # Coalesce right boundary with pChildren[pos] if both are strings.
-    if pos < len(pChildren) and isinstance(nodes[-1], str) and isinstance(pChildren[pos], str):
-        pChildren[pos] = nodes.pop() + pChildren[pos]  # type: ignore[operator]
-        if not nodes:
-            return
-
-    # Coalesce left boundary with pChildren[pos - 1] if both are strings.
-    if pos > 0 and isinstance(nodes[0], str) and isinstance(pChildren[pos - 1], str):
-        pChildren[pos - 1] += nodes[0]  # type: ignore[operator]
-        nodes = nodes[1:]
-        if not nodes:
-            return
-
-    pChildren[pos:pos] = nodes
-    newEls = [n for n in nodes if isinstance(n, Element)]
-    if newEls:
-        for el in newEls:
-            el.parent = parent
-        parent._linkInsertElsBefore(newEls, nextEl)
-        if idx is not None:
-            for el in newEls:
-                idx.attachSubtree(el)
-
-
-def prependChild(parent: t.ElementT, *children: t.NodeT) -> None:
-    if not children:
-        return
-    nodes = _normalizeInsertNodes(children)
-    _spliceChildren(parent, 0, nodes, parent._firstChildEl)
-
-
-def insertBefore(target: t.ElementT, *els: t.NodeT) -> t.ElementT:
-    parent = target.parent
-    assert parent is not None
-    if not els:
-        return target
-    nodes = _normalizeInsertNodes(els)
-    pos = parent.children.index(target)
-    _spliceChildren(parent, pos, nodes, target)
-    return target
-
-
-def insertAfter(target: t.ElementT, *els: t.NodeT) -> t.ElementT:
-    parent = target.parent
-    assert parent is not None
-    if not els:
-        return target
-    nodes = _normalizeInsertNodes(els)
-    pos = parent.children.index(target) + 1
-    if pos < len(parent.children) and isinstance(parent.children[pos], str):
-        pos += 1
-    _spliceChildren(parent, pos, nodes, target._nextEl)
-    for n in reversed(nodes):
-        if isinstance(n, Element):
-            return n
-    return target
-
-
-def copyNode(node: t.ElementT) -> t.ElementT:
-    return node.clone(deep=True, stripLineNumbers=True)
-
-
-def removeNode(node: t.ElementT) -> t.ElementT:
-    node.detach()
-    return node
-
-
-def replaceNode(node: t.ElementT, *replacements: t.NodeT) -> t.NodeT | None:
-    if len(replacements) == 1 and node is replacements[0]:
-        # Sometimes we replace a node.... with itself
-        return node
-    insertBefore(node, *replacements)
-    removeNode(node)
-    if replacements:
-        return replacements[0]
-    return None
-
-
-def transferAttributes(source: t.ElementT, target: t.ElementT, *, mergeClass: bool = False) -> t.ElementT:
-    if source.attrs:
-        for k, v in source.attrs.items():
-            target.set(k, v)
-    if source.bs:
-        for k, v in source.bs.items():
-            target.set(k, v)
-    if source.lineNumber is not None:
-        target.lineNumber = source.lineNumber
-    if source.parseContext is not None:
-        target.parseContext = source.parseContext
-    if source.classes is not None:
-        if mergeClass and target.classes is not None:
-            for c in source.classes:
-                target.addClass(c)
-        else:
-            target.set("class", " ".join(source.classes))
-    return target
-
-
-def appendContents(el: t.ElementT, container: t.ElementT | t.NodeListT) -> t.ElementT:
-    # Accepts either an iterable *or* a container element
-    if isinstance(container, Element):
-        nodes: t.NodeListT = container.clearChildren()
-    else:
-        nodes = container
-    appendChild(el, *nodes, allowEmpty=True)
-    return el
-
-
-def replaceContents(el: t.ElementT, newElements: t.ElementT | t.NodeListT) -> t.ElementT:
-    clearContents(el)
-    return appendContents(el, newElements)
-
-
-def replaceWithContents(el: t.ElementT) -> t.NodeT | None:
-    return replaceNode(el, *el.clearChildren())
-
-
-def moveContents(toEl: t.ElementT, fromEl: t.ElementT) -> None:
-    replaceContents(toEl, fromEl)
-
-
-def wrapContents(parentEl: t.ElementT, wrapperEl: t.ElementT) -> t.ElementT:
-    appendContents(wrapperEl, parentEl)
-    appendChild(parentEl, wrapperEl, allowEmpty=True)
-    return parentEl
 
 
 def headingLevelOfElement(el: t.ElementT) -> str | None:
@@ -1224,7 +994,7 @@ def relevantHeadings(startEl: t.ElementT, levels: list[int] | None = None) -> t.
             return
 
 
-def sectionName(doc: t.SpecT, el: t.ElementT) -> str | None:
+def sectionName(doc: t.SpecT, el: t.ElementT) -> str | None:  # pylint: disable=unused-argument
     """
     Return the name of the nearest section to el,
     or None if that section isn't meant to be referenced.
@@ -1233,9 +1003,9 @@ def sectionName(doc: t.SpecT, el: t.ElementT) -> str | None:
         h = next(relevantHeadings(el))
     except StopIteration:
         return "Unnamed section"
-    if hasClass(doc, h, "no-ref"):
+    if h.hasClass("no-ref"):
         return None
-    return textContent(h)
+    return h.textContent()
 
 
 def collectLinksWithSectionNames(
@@ -1262,7 +1032,7 @@ def collectLinksWithSectionNames(
             if child.classes is not None and "no-ref" in child.classes:
                 name = None
             else:
-                name = _WS_RE.sub(" ", textContent(child).strip())
+                name = _WS_RE.sub(" ", child.textContent().strip())
         if child.children:
             collectLinksWithSectionNames(doc, child, links, name)
     return links
@@ -1285,157 +1055,6 @@ def scopingElements(startEl: t.ElementT, tags: list[str]) -> t.Generator[t.Eleme
             if sib._tag in tagFilter:
                 yield sib
         cur = cur.parent
-
-
-def treeElements(
-    el: t.ElementT,
-    *tags: str,
-    oddNodes: bool = False,  # pylint: disable=unused-argument
-) -> t.Iterator[t.ElementT]:
-    return el.iterElements(*tags)
-
-
-def childElements(
-    parentEl: t.ElementT,
-    oddNodes: bool = False,  # pylint: disable=unused-argument
-) -> t.Iterator[t.ElementT]:
-    cur = parentEl._firstChildEl
-    while cur is not None:
-        yield cur
-        cur = cur._nextEl
-
-
-def siblingElements(el: t.ElementT, preceding: bool = False) -> t.Iterable[t.ElementT]:
-    return el.iterSiblings(preceding=preceding)
-
-
-def ancestorElements(el: t.ElementT, self: bool = False) -> t.Iterator[t.ElementT]:
-    return el.iterAncestors(includeSelf=self)
-
-
-def childNodes(
-    parentEl: t.ElementT,
-    clear: bool = False,
-    skipOddNodes: bool = True,  # pylint: disable=unused-argument
-    mergeText: bool = False,  # pylint: disable=unused-argument
-) -> list[t.NodeT]:
-    """
-    Returns all child nodes (`Element | str`) of `parentEl` in DOM order.
-    If `clear=True`, detaches all children from `parentEl` and returns them.
-    """
-    if clear:
-        return parentEl.clearChildren()
-    return list(parentEl.children)
-
-
-def nodeIter(
-    el: t.ElementT,
-    clear: bool = False,
-    skipOddNodes: bool = True,  # pylint: disable=unused-argument
-) -> t.Generator[t.NodeT, None, None]:
-    if isinstance(el, str):
-        yield el
-        return
-    yield el
-    children = el.clearChildren() if clear else list(el.children)
-    for c in children:
-        if isinstance(c, Element):
-            yield from nodeIter(c, clear=clear)
-        else:
-            yield c
-
-
-def treeAttr(el: t.ElementT, attrName: str) -> str | None:
-    cur: Element | None = el
-    if attrName.startswith("bs-") and attrName not in ("bs-line-number", "bs-parse-context"):
-        while cur is not None:
-            if cur.bs is not None and attrName in cur.bs:
-                return cur.bs[attrName]
-            cur = cur.parent
-        return None
-    while cur is not None:
-        val = cur.get(attrName)
-        if val is not None:
-            return val
-        cur = cur.parent
-    return None
-
-
-def closestAttr(el: t.ElementT, *attrs: str) -> tuple[str, str] | tuple[None, None]:
-    cur: Element | None = el
-    while cur is not None:
-        for attrName in attrs:
-            val = cur.get(attrName)
-            if val is not None:
-                return attrName, val
-        cur = cur.parent
-    return None, None
-
-
-def closestAncestor(el: t.ElementT, pred: ElementPredT) -> t.ElementT | None:
-    cur = el.parent
-    while cur is not None:
-        if pred(cur):
-            return cur
-        cur = cur.parent
-    return None
-
-
-def filterAncestors(el: t.ElementT, pred: ElementPredT) -> t.Generator[t.ElementT, None, None]:
-    cur = el.parent
-    while cur is not None:
-        if pred(cur):
-            yield cur
-        cur = cur.parent
-
-
-def hasAncestor(el: t.ElementT, pred: ElementPredT) -> bool:
-    cur = el.parent
-    while cur is not None:
-        if pred(cur):
-            return True
-        cur = cur.parent
-    return False
-
-
-def removeAttr(el: t.ElementT, *attrNames: str) -> t.ElementT:
-    for attrName in attrNames:
-        el.deleteAttr(attrName)
-    return el
-
-
-def renameAttr(el: t.ElementT, oldAttr: str, newAttr: str) -> t.ElementT:
-    val = el.get(oldAttr)
-    if val is not None:
-        el.set(newAttr, val)
-        el.deleteAttr(oldAttr)
-    return el
-
-
-def hasAnyAttr(el: t.ElementT, *attrNames: str) -> bool:
-    return any(el.hasAttr(attrName) for attrName in attrNames)
-
-
-def hasAttr(el: t.ElementT, attrName: str) -> bool:
-    return el.hasAttr(attrName)
-
-
-def hasAttrs(el: t.ElementT) -> bool:
-    return el.hasAnyAttrs()
-
-
-def addClass(doc: t.SpecT, el: t.ElementT, cls: str) -> t.ElementT:  # pylint: disable=unused-argument
-    el.addClass(cls)
-    return el
-
-
-def hasClass(doc: t.SpecT, el: t.ElementT, cls: str) -> bool:  # pylint: disable=unused-argument
-    return el.classes is not None and cls in el.classes
-
-
-def removeClass(el: t.ElementT, cls: str) -> t.ElementT:
-    el.removeClass(cls)
-    return el
 
 
 def isElement(node: t.Any) -> t.TypeIs[t.ElementT]:
@@ -1473,57 +1092,6 @@ def isNormative(doc: t.SpecT, el: t.ElementT) -> bool:
     return norm
 
 
-def isEmpty(el: t.ElementT) -> bool:
-    # Returns whether the element is empty - no non-whitespace text or child elements.
-    children = el.children
-    if not children:
-        return True
-    return len(children) == 1 and isinstance(children[0], str) and children[0].isspace()
-
-
-def hasChildElements(el: t.ElementT) -> bool:
-    return el._firstChildEl is not None
-
-
-# If the element has one child element (and no significant surrounding text), returns it.
-# Otherwise, returns None
-def hasOnlyChild(el: t.ElementT, wsAllowed: bool = True) -> t.ElementT | None:
-    children = el.children
-    n = len(children)
-    if n == 0 or n > 3:
-        return None
-    single: Element | None = None
-    for c in children:
-        if isinstance(c, Element):
-            if single is not None:
-                return None
-            single = c
-        else:
-            if not wsAllowed or not c.isspace():
-                return None
-    return single
-
-
-def isOnlyChild(el: t.ElementT, wsAllowed: bool = True) -> bool:
-    parent = el.parent
-    if parent is None:
-        return True
-    return hasOnlyChild(parent, wsAllowed) is not None
-
-
-def fixSurroundingTypography(el: t.ElementT) -> t.ElementT:
-    parent = el.parent
-    if parent is None:
-        return el
-    children = parent.children
-    idx = children.index(el)
-    if idx + 1 < len(children):
-        nxt = children[idx + 1]
-        if isinstance(nxt, str) and nxt.startswith("'"):
-            children[idx + 1] = "’" + nxt[1:]
-    return el
-
-
 def unfixTypography(text: str) -> str:
     if "’" in text:
         text = text.replace("’", "'")
@@ -1544,7 +1112,7 @@ def hashContents(el: t.ElementT) -> str:
     # Hash the contents of an element into an 8-character alphanum string.
     # Generally used for generating probably-unique IDs.
     # Normalize whitespace away to avoid git-related newline normalization issues.
-    text = _WS_RE.sub(" ", textContent(el).strip()).encode("ascii", "xmlcharrefreplace")
+    text = _WS_RE.sub(" ", el.textContent().strip()).encode("ascii", "xmlcharrefreplace")
     return hashlib.md5(text).hexdigest()[0:8]
 
 
@@ -1592,13 +1160,13 @@ def uniqueID(*s: str) -> str:
 
 def addOldIDs(els: t.Iterable[t.ElementT]) -> None:
     for el in els:
-        if el.bs is None or not (oldIdAttr := el.bs.get("bs-oldids")):
+        if el.rareBs is None or not (oldIdAttr := el.rareBs.get("bs-oldids")):
             continue
         oldIDs = [id.strip() for id in oldIdAttr.strip().split(",")]
         for oldID in oldIDs:
-            prependChild(el, E.span({"id": oldID, "class": "bs-old-id"}))
+            el.prependChild(E.span({"id": oldID, "class": "bs-old-id"}))
         # Remove so repeated addOldIDs()/fixupIDs() passes don't duplicate spans.
-        el.deleteAttr("bs-oldids")
+        el.removeAttr("bs-oldids")
 
 
 _ISSUE_ID_RE = re.compile(r"issue-[0-9a-fA-F]{8}$")
@@ -1624,12 +1192,12 @@ def dedupIDs(doc: t.SpecT) -> None:
             complaintEls: list[Element] = []
             if warnAboutDupes:
                 for el in els:
-                    if el.bs is not None and "bs-silently-dedup" in el.bs:
+                    if el.bsSilentlyDedup:
                         continue
                     complaintEls.append(el)
             dedupIndex = 1
             for el in els[1:]:
-                altId = el.bs.get("bs-alternate-id") if el.bs is not None else None
+                altId = el.rareBs.get("bs-alternate-id") if el.rareBs is not None else None
                 if altId and altId not in seenIds:
                     newId = safeID(doc, altId)
                     el.set("id", newId)
@@ -1686,12 +1254,12 @@ def dedupIDs(doc: t.SpecT) -> None:
         complaintEls = []
         if warnAboutDupes:
             for el in els:
-                if el.bs is not None and "bs-silently-dedup" in el.bs:
+                if el.bsSilentlyDedup:
                     continue
                 complaintEls.append(el)
         dedupIndex = 1
         for el in els[1:]:
-            altId = el.bs.get("bs-alternate-id") if el.bs is not None else None
+            altId = el.rareBs.get("bs-alternate-id") if el.rareBs is not None else None
             if altId and altId not in firstSeen:
                 el.set("id", safeID(doc, altId))
                 firstSeen[altId] = el
@@ -1801,7 +1369,7 @@ def collectAutolinks(el: t.ElementT, links: list[t.ElementT] | None = None) -> l
     if links is None:
         links = []
     idx = el.index
-    if idx is not None and (el is idx.root or el._tag == "body"):
+    if idx is not None and idx.root is not None and (el is idx.root or el._tag == "body"):
         head = idx.root.firstChildElement()
         found: list[Element] = []
         if bsLinks := idx.byTag.get("bs-link"):
@@ -1832,7 +1400,7 @@ def collectSyntaxHighlightables(el: t.ElementT, els: list[t.ElementT] | None = N
     if els is None:
         els = []
     idx = el.index
-    if idx is not None and (el is idx.root or el._tag == "body"):
+    if idx is not None and idx.root is not None and (el is idx.root or el._tag == "body"):
         head = idx.root.firstChildElement()
         for child in idx.byTagsOrdered("xmp", "pre", "code"):
             if el._tag == "body" and child.parent is head:
@@ -1850,7 +1418,7 @@ def createElement(
 ) -> t.ElementT:
     el = Element(tag, attrs)
     if children:
-        appendChild(el, *children, allowEmpty=True)
+        el.appendChild(*children, allowEmpty=True)
     return el
 
 

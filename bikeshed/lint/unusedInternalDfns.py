@@ -12,12 +12,12 @@ def unusedInternalDfns(doc: t.SpecT) -> None:
     """
     noexportDfns = [el for el in h.findDfns(doc) if warnAboutUnused(el)]
 
-    localHrefs = {el.get("href", "")[1:] for el in h.findByTag(doc, "a", ordered=False) if local(doc, el)}
+    localHrefs = {el.get("href", "")[1:] for el in h.findByTag(doc, "a", ordered=False) if local(el)}
 
     for el in noexportDfns:
         if el.get("id") not in localHrefs:
             m.lint(
-                f"Unexported dfn for '{h.textContent(el)}' that's not referenced locally - did you mean to export it?",
+                f"Unexported dfn for '{el.textContent()}' that's not referenced locally - did you mean to export it?",
                 el=el,
             )
 
@@ -26,10 +26,10 @@ def warnAboutUnused(el: t.ElementT) -> bool:
     return el.get("data-noexport") == "by-default" and el.get("data-dfn-type") not in config.unexportedIgnorableTypes
 
 
-def local(doc: t.SpecT, el: t.ElementT) -> bool:
+def local(el: t.ElementT) -> bool:
     return (
         el.get("href") is not None
         and el.get("href", "").startswith("#")
-        and not h.hasClass(doc, el, "self-link")
-        and h.closestAncestor(el, lambda x: h.hasClass(doc, x, "index")) is None
+        and not el.hasClass("self-link")
+        and el.closestAncestor(lambda x: x.hasClass("index")) is None
     )

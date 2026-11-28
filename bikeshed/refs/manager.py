@@ -288,9 +288,9 @@ class ReferenceManager:
                     ref.export = False
         self.cachedRefs.clear()
 
-    def addLocalDfns(self, doc: t.SpecT, dfns: t.Iterable[t.ElementT]) -> None:
+    def addLocalDfns(self, dfns: t.Iterable[t.ElementT]) -> None:
         for el in dfns:
-            if h.hasClass(doc, el, "no-ref"):
+            if el.hasClass("no-ref"):
                 continue
             elId = el.get("id")
             assert elId is not None
@@ -304,13 +304,13 @@ class ReferenceManager:
                 linkTexts = e.allTexts
             for linkText in linkTexts:
                 linkText = h.unfixTypography(linkText)
-                linkType = h.treeAttr(el, "data-dfn-type")
+                linkType = el.treeAttr("data-dfn-type")
                 if linkType not in config.dfnTypes:
                     m.die(f"Unknown local dfn type '{linkType}':\n  {h.outerHTML(el)}", el=el)
                     continue
                 if linkType in config.lowercaseTypes:
                     linkText = linkText.lower()
-                dfnForAttr = h.treeAttr(el, "data-dfn-for")
+                dfnForAttr = el.treeAttr("data-dfn-for")
                 if dfnForAttr is None:
                     dfnFor: set[str] = set()
                     existingRefs, _, _ = self.localRefs.queryRefs(

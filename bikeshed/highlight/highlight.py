@@ -35,7 +35,7 @@ def addSyntaxHighlighting(doc: t.SpecT) -> None:
             if doc.highlightGrammars.hasGrammar(lang):
                 usedGrammarLangs.add(lang)
                 el.set("data-language", lang)
-                h.addClass(doc, el, "highlight")
+                el.addClass("highlight")
             else:
                 if lang not in doc.md.legacyHighlights and lang not in warnedLegacyLangs:
                     warnedLegacyLangs.add(lang)
@@ -43,7 +43,7 @@ def addSyntaxHighlighting(doc: t.SpecT) -> None:
                         f"Highlighting '{lang}' uses the legacy slow highlighter. Recommend finding a TextMate grammar and using it with 'Highlight Grammar', or filing an issue on Bikeshed; see https://speced.github.io/bikeshed/#missing-languages.",
                         el=el,
                     )
-                legacy.highlightEl(doc, el, lang)
+                legacy.highlightEl(el, lang)
                 doc.extraJC.addLegacySyntaxHighlighting()
 
         # Find whether to add line numbers
@@ -66,16 +66,26 @@ def determineHighlightLang(doc: t.SpecT, el: t.ElementT) -> str | t.Literal[Fals
     # "none" indicating highlighting was explicitly suppressed,
     # False indicating the element was already highlighted,
     # or None indicating the element shouldn't be highlighted.
-    attr, lang = h.closestAttr(el, "bs-nohighlight", "bs-highlight")
+    attr: str | None = None
+    lang: str | None = None
+    cur: t.ElementT | None = el
+    while cur is not None:
+        if cur.bsNohighlight:
+            attr, lang = "bs-nohighlight", ""
+            break
+        if cur.rareBs is not None and "bs-highlight" in cur.rareBs:
+            attr, lang = "bs-highlight", cur.rareBs["bs-highlight"]
+            break
+        cur = cur.parent
     lang = normalizeLanguageName(lang)
     if el.tag == "code":
         # If an ancestor <pre> triggers highlighting, don't *also* trigger it
         # on a <code> descendant.
-        pre = h.closestAncestor(el, lambda x: h.tagName(x) in ("pre", "xmp"))
+        pre = el.closestAncestor(lambda x: h.tagName(x) in ("pre", "xmp"))
         if pre is not None:
             preLang = determineHighlightLang(doc, pre)
             if preLang and preLang != "none":
-                if h.hasOnlyChild(pre) is el and h.hasAttr(el, "bs-nohighlight"):
+                if pre.hasOnlyChild() is el and el.bsNohighlight:
                     return "none"
                 return None
     if attr == "bs-nohighlight":
@@ -86,17 +96,17 @@ def determineHighlightLang(doc: t.SpecT, el: t.ElementT) -> str | t.Literal[Fals
         return lang
     # Highlight-by-default, if applicable.
     if el.tag in ["pre", "xmp"]:
-        if h.hasClass(doc, el, "idl"):
+        if el.hasClass("idl"):
             return "webidl"
-        if h.hasClass(doc, el, "cddl"):
+        if el.hasClass("cddl"):
             return "cddl"
     return normalizeLanguageName(doc.md.defaultHighlight)
 
 
 def wouldOtherwiseHighlight(doc: t.SpecT, el: t.ElementT) -> bool:
-    if h.treeAttr(el, "bs-highlight"):
+    if el.treeAttr("bs-highlight"):
         return True
-    if el.tag in ("pre", "xmp") and (h.hasClass(doc, el, "idl") or h.hasClass(doc, el, "cddl")):
+    if el.tag in ("pre", "xmp") and (el.hasClass("idl") or el.hasClass("cddl")):
         return True
     if doc.md.defaultHighlight:
         return True
@@ -115,13 +125,16 @@ class LineNumberOptions:
 
 
 def determineLineNumbers(doc: t.SpecT, el: t.ElementT) -> LineNumberOptions:
-    lAttr, _ = h.closestAttr(el, "bs-no-line-numbers", "bs-line-numbers")
-    if lAttr == "bs-no-line-numbers" or el.tag == "code":
+    if el.tag == "code":
         addLineNumbers = False
-    elif lAttr == "bs-line-numbers":
-        addLineNumbers = True
     else:
-        addLineNumbers = doc.md.lineNumbers
+        lAttr, _ = el.closestAttr("bs-no-line-numbers", "bs-line-numbers")
+        if lAttr == "bs-no-line-numbers":
+            addLineNumbers = False
+        elif lAttr == "bs-line-numbers":
+            addLineNumbers = True
+        else:
+            addLineNumbers = doc.md.lineNumbers
 
     if (ls := el.get("bs-line-start")) is None:
         lineStart = 1
@@ -170,7 +183,7 @@ def normalizeLanguageName(lang: str | None) -> str | None:
 def normalizeHighlightMarkers(doc: t.SpecT) -> None:
     # Translate Prism-style highlighting into Pygment-style
     for el in h.findByLangClass(doc):
-        if h.hasAttr(el, "bs-highlight"):
+        if el.hasAttr("bs-highlight"):
             continue
         match = re.search(r"(?:lang|language)-(\w+)", el.get("class") or "")
         if match:
@@ -180,32 +193,28 @@ def normalizeHighlightMarkers(doc: t.SpecT) -> None:
 def addLineWrappers(doc: t.SpecT, el: t.ElementT, options: LineNumberOptions) -> t.ElementT:
     # Wrap everything between each top-level newline with a line tag.
     # Add an attr for the line number, and if needed, the end line.
-    for nodes in splitNodesByLinebreaks(h.childNodes(el, clear=True)):
-        h.appendChild(
-            el,
-            h.E.span({"class": "line-no"}),
-            h.E.span({"class": "line"}, *nodes),
-        )
+    for nodes in splitNodesByLinebreaks(el.childNodes(clear=True)):
+        el.appendChild(h.E.span({"class": "line-no"}), h.E.span({"class": "line"}, *nodes))
     # Number the lines
     lineNumber = options.startingLine
-    for lineNo, node in t.cast("t.Iterable[tuple[t.ElementT, t.ElementT]]", grouper(h.childNodes(el), 2)):
+    for lineNo, node in t.cast("t.Iterable[tuple[t.ElementT, t.ElementT]]", grouper(el.childNodes(), 2)):
         if options.addNumbers or lineNumber in options.highlights:
             lineNo.set("data-line", str(lineNumber))
         if lineNumber in options.highlights:
-            h.addClass(doc, node, "highlight-line")
-            h.addClass(doc, lineNo, "highlight-line")
+            node.addClass("highlight-line")
+            lineNo.addClass("highlight-line")
         internalNewlines = countInternalNewlines(node)
         if internalNewlines:
             for i in range(1, internalNewlines + 1):
                 if (lineNumber + i) in options.highlights:
-                    h.addClass(doc, lineNo, "highlight-line")
-                    h.addClass(doc, node, "highlight-line")
+                    lineNo.addClass("highlight-line")
+                    node.addClass("highlight-line")
                     lineNo.set("data-line", str(lineNumber))
             lineNumber += internalNewlines
             if options.addNumbers:
                 lineNo.set("data-line-end", str(lineNumber))
         lineNumber += 1
-    h.addClass(doc, el, "line-numbered")
+    el.addClass("line-numbered")
     return el
 
 
@@ -236,7 +245,7 @@ def splitNodesByLinebreaks(nodes: t.NodeListT) -> t.Iterator[list[t.NodeT]]:
 
 def countInternalNewlines(el: t.ElementT) -> int:
     count = 0
-    for node in h.childNodes(el):
+    for node in el.childNodes():
         if h.isElement(node):
             count += countInternalNewlines(node)
         else:

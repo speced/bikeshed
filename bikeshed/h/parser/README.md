@@ -1,6 +1,6 @@
 # Bikeshed HTML / Markdown / Shorthand Parser (`bikeshed/h/parser`)
 
-This package implements Bikeshed's unified single-pass parser, turning raw spec source text (block-level Markdown, inline Markdown, HTML, Bikeshed autolinks/shorthands, and text macros) into `ParserNode`s and then into an LXML DOM tree.
+This package implements Bikeshed's unified single-pass parser, turning raw spec source text (block-level Markdown, inline Markdown, HTML, Bikeshed autolinks/shorthands, and text macros) into `ParserNode`s and then directly into Bikeshed's Python `Element` DOM tree.
 
 ## Module Overview
 
@@ -17,7 +17,7 @@ This package implements Bikeshed's unified single-pass parser, turning raw spec 
 - [`macros.py`](macros.py) — `[MACRO]` / `[MACRO?]` and `<bs-macro>` lookup and expansion in node, block, attribute-list, and plain-text contexts.
 - [`nodes.py`](nodes.py) — `ParserNode` AST types (`RawText`, `EmphDelim`, `SafeText`, `StartTag`, `EndTag`, `SelfClosedTag`, `Comment`, `Doctype`, `RawElement`, `SafeElement`), HTML/attribute escaping, and `TagStack`.
 - [`stream.py`](stream.py) — `ParseConfig` and `Stream` (character buffer, O(log N) line/column mapping, `subStream`, and open-element delegation).
-- [`treebuilder.py`](treebuilder.py) — LXML SAX `TreeBuilder` (`buildDocument`, `buildFragment`, `consumeNodes`).
+- [`treebuilder.py`](treebuilder.py) — Direct Python DOM `TreeBuilder` (`buildDocument`, `buildFragment`, `consumeNodes`).
 - [`preds.py`](preds.py) — Character classification predicates, SVG/MathML tag table, and HTML named character reference table.
 - [`result.py`](result.py) — Lightweight `(value, next_index, is_error)` result tuple helpers (`Ok`, `Err`, `isOk`, `isErr`).
 
@@ -113,4 +113,4 @@ Four constructs can contain arbitrary nested inline markup:
 
 1. At the end of `initialDocumentParse()`, **`closeOpenElements()`** pops any tags still on `s.openEls` (silently closing a trailing `<p>`, logging errors for anything else) and appends synthetic `EndTag` nodes.
 2. Back in `Spec.assembleDocument()`, `boilerplate.addHeaderFooter()` prepends and appends parsed header/footer `ParserNode`s to `self.nodes`.
-3. **`buildDocument(self.nodes)`** (or **`buildFragment()`** for subtrees) creates a **`TreeBuilder`**, runs **`consumeNodes()`** to stream each `ParserNode` into `lxml.sax.ElementTreeContentHandler` (via `prepareAttrs()`, `unescapeHtml()`, and `startTag()`/`endTag()`/`characters()` with HTML `<head>`/`<body>` placement and auto-closing), and **`TreeBuilder.finish()`** merges deferred `<html>`/`<head>`/`<body>` attributes and returns `(document, head, body)`.
+3. **`buildDocument(self.nodes)`** (or **`buildFragment()`** for subtrees) creates a **`TreeBuilder`**, runs **`consumeNodes()`** to construct `Element` nodes directly (partitioning HTML attributes, CSS classes, promoted `bs-*` slots, and `rareBs`, unescaping entities, and handling HTML `<head>`/`<body>` placement and auto-closing) while registering elements in pre-order into the document's live `DocumentIndex`, and **`TreeBuilder.finish()`** merges deferred `<html>`/`<head>`/`<body>` attributes and returns `(document, head, body)`.

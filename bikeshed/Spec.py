@@ -419,6 +419,18 @@ class Spec:
 
         return self
 
+    def close(self) -> None:
+        """Release DOM tree and index references to avoid cyclic GC overhead in multi-spec runs."""
+        doc = getattr(self, "document", None)
+        if doc is not None:
+            doc.dispose()
+        self.nodes.clear()
+        self.pendingIdlBlocks.clear()
+        self.pendingCddlEls.clear()
+        self.cachedLinksFromHref.clear()
+        if hasattr(self, "fillContainers"):
+            self.fillContainers.clear()
+
     def serialize(self) -> str | None:
         with self.timer.phase("serialize (HTML)"):
             try:
@@ -522,6 +534,7 @@ class Spec:
                     if any(input.mtime() != lastModified for input, lastModified in lastInputModified.items()):
                         m.state = m.state.replace()
                         m.say("Source file modified. Rebuilding...")
+                        self.close()
                         self.initializeState()
                         self.mdCommandLine = mdCommandLine
                         self.preprocess()
@@ -654,11 +667,11 @@ def prepTR(doc: t.SpecT) -> None:
     # Don't try and override the W3C's icon.
     for el in h.findByAttr(doc, "rel"):
         if "icon" in (el.get("rel") or "").split():
-            h.removeNode(el)
+            el.remove()
     # Make sure the W3C stylesheet is after all other styles.
     for el in h.findByTag(doc, "link"):
         if el.get("href", "").startswith("https://www.w3.org/StyleSheets/TR"):
-            h.appendChild(doc.head, el)
+            doc.head.appendChild(el)
     # Ensure that all W3C links are https.
     for el in h.findByTag(doc, "a"):
         upgradeToHttpsDomain(el)

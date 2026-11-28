@@ -18,14 +18,14 @@ class ColoredText:
     color: str | None
 
 
-def highlightEl(doc: t.SpecT, el: t.ElementT, lang: str) -> None:
-    text = h.textContent(el)
+def highlightEl(el: t.ElementT, lang: str) -> None:
+    text = el.textContent()
     coloredText = highlightWithPygments(text, lang, el=el)
     if coloredText is not None:
         coloredText = mergeColors(coloredText)
         readdWhitespacePrefix(text, coloredText)
         mergeHighlighting(el, coloredText)
-        h.addClass(doc, el, "highlight")
+        el.addClass("highlight")
 
 
 def mergeColors(coloredText: t.Deque[ColoredText]) -> t.Deque[ColoredText]:
@@ -94,14 +94,14 @@ def mergeHighlighting(el: t.ElementT, coloredText: t.Sequence[ColoredText]) -> N
 
     def colorizeEl(el: t.ElementT, coloredText: t.Deque[ColoredText]) -> t.ElementT:
         newChildren: list[t.NodeT] = []
-        for node in h.childNodes(el, clear=True):
+        for node in el.childNodes(clear=True):
             if h.isElement(node):
                 newChildren.append(colorizeEl(node, coloredText))
             else:
                 assert isinstance(node, str)
                 newChildren.extend(colorizeText(node, coloredText))
         if newChildren:
-            h.appendChild(el, *newChildren)
+            el.appendChild(*newChildren)
         return el
 
     def colorizeText(text: str, coloredText: t.Deque[ColoredText]) -> list[t.NodeT]:

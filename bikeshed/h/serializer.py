@@ -220,7 +220,7 @@ class Serializer:
                 write(f"{indent_str}{start}</script>")
                 return
             if tag == "title":
-                titleContents = el.bs.get("bs-title-contents", "") if el.bs is not None else ""
+                titleContents = el.rareBs.get("bs-title-contents", "") if el.rareBs is not None else ""
                 write(f"{indent_str}{start}{titleContents}</title>")
                 return
             write(start)
@@ -317,7 +317,7 @@ class Serializer:
                         except KeyError:
                             cinfo = _getTagInfo(ctag)
                         _writeInline(child, indent_str, cinfo)
-            elif kind == 4 or (kind == 5 and el.bs is not None and el.bs.get("bs-title-contents")):
+            elif kind == 4 or (kind == 5 and el.rareBs is not None and el.rareBs.get("bs-title-contents")):
                 _writeRaw(tag, openTag, el, indent_str)
             else:
                 attrs = el.attrs
@@ -353,7 +353,7 @@ class Serializer:
             if kind == 3:
                 _writeInline(el, indent_str, info)
                 return ""
-            if kind == 4 or (kind == 5 and el.bs is not None and el.bs.get("bs-title-contents")):
+            if kind == 4 or (kind == 5 and el.rareBs is not None and el.rareBs.get("bs-title-contents")):
                 _writeRaw(tag, openTag, el, indent_str)
                 return ""
 

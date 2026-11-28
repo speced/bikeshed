@@ -22,7 +22,7 @@ def addDfnPanels(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
     panelsJSON = doc.extraJC.addDfnPanels()
     for dfn in dfns:
         id = dfn.get("id")
-        dfnText = h.textContent(dfn)
+        dfnText = dfn.textContent()
         if not id:
             # Something went wrong, bail.
             continue
@@ -31,7 +31,7 @@ def addDfnPanels(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
             sectionName = sectionNameFromLink.get(link)
             if sectionName is not None:
                 refsFromSection.setdefault(sectionName, []).append(link)
-        h.addClass(doc, dfn, "dfn-paneled")
+        dfn.addClass("dfn-paneled")
         sectionsJson = []
         for text, els in refsFromSection.items():
             refsJson = []
@@ -81,12 +81,12 @@ def addExternalDfnPanel(termEl: t.ElementT, ref: t.Ref, doc: t.SpecT) -> None:
         section = h.sectionName(doc, link) or _t("Unnumbered Section")
         refsFromSection.setdefault(section, []).append(link)
 
-    h.addClass(doc, termEl, "dfn-paneled")
+    termEl.addClass("dfn-paneled")
     termID = termEl.get("id")
     if termID is None:
         m.warn("An external reference index entry ended up without an ID:\n{ref}")
         return
-    termText = h.textContent(termEl)
+    termText = termEl.textContent()
     sectionsJson = []
     counter = 0
     for text, els in refsFromSection.items():

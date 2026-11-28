@@ -35,7 +35,7 @@ def printOutline(doc: t.Spec) -> str:
 def generateOutline(doc: t.Spec) -> list[OutlineEntry]:
     entries = []
     for el in collectHeadings(doc):
-        text = h.textContent(el).strip().replace("\n", "")
+        text = el.textContent().strip().replace("\n", "")
         id = el.get("id", None)
         level = int((h.tagName(el) or "h0")[1])
         try:
@@ -60,7 +60,7 @@ def collectHeadings(
         headings = []
     if root is None:
         root = doc.body
-    for child in h.childElements(root):
+    for child in root.childElements():
         if h.tagName(child) in h.HEADING_ELEMENTS:
             headings.append(child)
         collectHeadings(doc, child, headings)

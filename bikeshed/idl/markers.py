@@ -121,7 +121,7 @@ class IDLTreeBuilder:
         symbolTable: dict[str, widlparser.Construct] | None = None,
         ui: IDLUI | None = None,
     ) -> None:
-        h.clearContents(container)
+        container.clearContents()
         generator = _MarkupGenerator(None)
         for construct in constructs:
             construct.define_markup(generator)

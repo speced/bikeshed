@@ -89,7 +89,7 @@ def processWptElements(doc: t.SpecT) -> None:
                 if not atLeastOneVisibleTest and not isHidden:
                     atLeastOneVisibleTest = True
         if isHidden or doc.md.wptDisplay == "none":
-            h.removeNode(el)
+            el.remove()
         else:
             title = WptTitle.fromEl(el)
             if prevEl is not None and _adjacentOnlyWhitespace(prevEl, el):
@@ -100,7 +100,7 @@ def processWptElements(doc: t.SpecT) -> None:
                     testData=testData,
                     title=title,
                 )
-                h.removeNode(el)
+                el.remove()
             else:
                 createHTML(
                     doc,
@@ -180,17 +180,17 @@ def createHTML(
     title: WptTitle | None = None,
 ) -> None:
     if doc.md.wptDisplay == "none":
-        h.removeNode(blockEl)
+        blockEl.remove()
     elif doc.md.wptDisplay in ("inline", "open", "closed"):
         blockEl.tag = "details"
-        h.addClass(doc, blockEl, "wpt-tests-block")
-        h.removeAttr(blockEl, "title")
+        blockEl.addClass("wpt-tests-block")
+        blockEl.removeAttr("title")
         blockEl.set("lang", "en")
         blockEl.set("dir", "ltr")
         if doc.md.wptDisplay in ("open", "inline"):
             blockEl.set("open", "")
-        h.clearContents(blockEl)
-        h.appendChild(blockEl, h.E.summary(_t("Tests")))
+        blockEl.clearContents()
+        blockEl.appendChild(h.E.summary(_t("Tests")))
         appendTestList(
             doc,
             blockEl,
@@ -211,9 +211,9 @@ def appendTestList(
     title: WptTitle | None = None,
 ) -> None:
     if title is not None:
-        h.appendChild(blockEl, title.toElement(doc))
+        blockEl.appendChild(title.toElement(doc))
     testListEl = h.E.ul({"class": "wpt-tests-list"})
-    h.appendChild(blockEl, testListEl)
+    blockEl.appendChild(testListEl)
     if testNames:
         liveTestLabel = _t("(live test)")
         sourceLabel = _t("(source)")
@@ -235,7 +235,7 @@ def appendTestList(
                             testName,
                         ),
                     )
-                    h.appendChild(testListEl, singleTestEl)
+                    testListEl.appendChild(singleTestEl)
                     continue
                 else:
                     m.warn(f"Cannot find '{testName}' in the test data.")
@@ -312,13 +312,13 @@ def appendTestList(
                     f"Programming error, the test {testName} is of type {testType}, which I don't know how to render. Please report this!",
                 )
                 continue
-            h.appendChild(testListEl, singleTestEl)
+            testListEl.appendChild(singleTestEl)
     if title:
-        h.appendChild(blockEl, h.E.hr())
+        blockEl.appendChild(h.E.hr())
 
 
 def testNamesFromEl(el: t.ElementT, pathPrefix: str | None = None) -> list[str]:
-    text = h.textContent(el)
+    text = el.textContent()
     if not text:
         return []
     testNames = []

@@ -39,14 +39,14 @@ def addCanIUsePanels(doc: t.SpecT) -> list[t.ElementT]:
             m.die(f"Unrecognized Can I Use feature ID: {featId}", el=dfn)
             continue
 
-        h.addClass(doc, dfn, "caniuse-paneled")
+        dfn.addClass("caniuse-paneled")
         panel = canIUsePanelFor(
             id=featId,
             feature=feature,
             update=lastUpdated,
         )
         panel.set("data-anno-for", dfnId)
-        h.appendChild(doc.body, panel)
+        doc.body.appendChild(panel)
         panels.append(panel)
 
     if panels:
@@ -61,16 +61,12 @@ def canIUsePanelFor(id: str, feature: CIUFeature, update: str) -> t.ElementT:
         h.E.summary({}, "CanIUse"),
     )
     mainPara = h.E.p({"class": "support"}, h.E.b({}, _t("Support:")))
-    h.appendChild(panel, mainPara)
+    panel.appendChild(mainPara)
     for support in feature.support:
         if support.status == "unsupported":
             continue
-        h.appendChild(
-            mainPara,
-            browserCompatSpan(support),
-        )
-    h.appendChild(
-        panel,
+        mainPara.appendChild(browserCompatSpan(support))
+    panel.appendChild(
         h.E.p(
             {"class": "caniuse"},
             _t("Source: "),
@@ -86,10 +82,10 @@ def browserCompatSpan(support: CIUSupport) -> t.ElementT:
     # browserFullName: e.g. "Chrome for Android"
     outer = h.E.span({"class": support.browserClass + " " + support.status})
     if support.status == "partial":
-        h.appendChild(outer, h.E.span({}, h.E.span({}, support.browserName, _t(" (limited)"))))
+        outer.appendChild(h.E.span({}, h.E.span({}, support.browserName, _t(" (limited)"))))
     else:
-        h.appendChild(outer, h.E.span({}, support.browserName))
-    h.appendChild(outer, h.E.span({}, support.minVersion))
+        outer.appendChild(h.E.span({}, support.browserName))
+    outer.appendChild(h.E.span({}, support.minVersion))
     return outer
 
 

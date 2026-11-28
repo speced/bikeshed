@@ -677,17 +677,17 @@ def parseDoc(doc: t.SpecT) -> None:
     # Look through the doc for any additional metadata information that might be needed.
 
     for el in h.findByClass(doc, "replace-with-note-class"):
-        h.removeClass(el, "replace-with-note-class")
-        h.addClass(doc, el, doc.md.noteClass)
+        el.removeClass("replace-with-note-class")
+        el.addClass(doc.md.noteClass)
     for el in h.findByClass(doc, "replace-with-issue-class"):
-        h.removeClass(el, "replace-with-issue-class")
-        h.addClass(doc, el, doc.md.issueClass)
+        el.removeClass("replace-with-issue-class")
+        el.addClass(doc.md.issueClass)
     for el in h.findByClass(doc, "replace-with-assertion-class"):
-        h.removeClass(el, "replace-with-assertion-class")
-        h.addClass(doc, el, doc.md.assertionClass)
+        el.removeClass("replace-with-assertion-class")
+        el.addClass(doc.md.assertionClass)
     for el in h.findByClass(doc, "replace-with-advisement-class"):
-        h.removeClass(el, "replace-with-advisement-class")
-        h.addClass(doc, el, doc.md.advisementClass)
+        el.removeClass("replace-with-advisement-class")
+        el.addClass(doc.md.advisementClass)
 
     if (
         "feedback-header" in doc.md.boilerplate

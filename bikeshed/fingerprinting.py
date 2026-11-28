@@ -16,8 +16,7 @@ def addTrackingVector(doc: t.SpecT) -> None:
 
     if doc.md.trackingVectorImage is None:
         # Generate an SVG and <use> it in all the individual spots
-        h.appendChild(
-            doc.body,
+        doc.body.appendChild(
             h.E.svg(
                 {"viewBox": "0 0 46 64", "style": "display:none"},
                 h.E.defs(
@@ -38,9 +37,8 @@ def addTrackingVector(doc: t.SpecT) -> None:
         )
 
     for el in els:
-        h.prependChild(el, " ")  # The space is to separate from the following text.
-        h.prependChild(
-            el,
+        el.prependChild(" ")  # The space is to separate from the following text.
+        el.prependChild(
             h.E.a(
                 {
                     "class": doc.md.trackingVectorClass,

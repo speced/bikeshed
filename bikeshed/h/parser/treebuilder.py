@@ -6,7 +6,7 @@ import re
 from ... import messages as m
 from ... import t
 from .. import elements
-from ..tree import DocumentIndex, Element
+from ..tree import PROMOTED_BS_ATTRS, DocumentIndex, Element
 from .nodes import (
     Comment,
     Doctype,
@@ -37,13 +37,13 @@ def buildFragment(nodes: t.Iterable[ParserNode]) -> Element:
     """Build a detached container element (`<bs-fragment-container>`) holding parsed `nodes` in body context."""
     builder = TreeBuilder(indexed=False)
     # Wrapping in a non-head tag immediately transitions into <body> so fragment nodes stay together.
-    builder.startTag("bs-fragment-container")
+    builder.startTag(Element.newEmpty("bs-fragment-container"))
     consumeNodes(nodes, builder)
     builder.endTag("bs-fragment-container")
     _, _, body = builder.finish()
     container = body.firstChildElement()
     assert container is not None
-    container.detach()
+    container.remove()
     return container
 
 
@@ -76,66 +76,72 @@ def unescapeHtml(text: str) -> str:
     return _ESCAPE_RE.sub(_replaceEscape, text)
 
 
-type _DeferredAttrsT = tuple[
-    dict[str, str] | None,
-    dict[str, str] | None,
-    set[str] | None,
-    str | None,
-    str | None,
-]
-
-
-def _extractNodeAttrs(node: StartTag | SelfClosedTag) -> _DeferredAttrsT:
+def _elementFromNode(node: StartTag | SelfClosedTag) -> Element:
     """
-    Partition a tag node's attributes directly into `(attrs, bs, classes, lineNumber, parseContext)`,
-    unescaping HTML character references and stripping XML namespace prefixes without sorting or
-    re-stringifying classes.
+    Construct an `Element` directly from a parsed tag node, partitioning HTML attributes,
+    CSS classes, promoted `bs-*` slots, and `rareBs` in a single pass with entity unescaping
+    and XML namespace prefix stripping.
     """
+    el = Element.newEmpty(node.tag)
     addLineInfo = node.s is None or not node.s.config.rawHtml
     rawAttrs = node.attrs
     nodeClasses = node.classes
-
-    attrs: dict[str, str] | None = None
-    bs: dict[str, str] | None = None
-    classes: set[str] | None = nodeClasses.copy() if nodeClasses else None
-    lineNumber: str | None = None
-    parseContext: str | None = None
+    if nodeClasses:
+        el.classes = nodeClasses.copy()
 
     if rawAttrs:
+        attrs: dict[str, str] | None = None
+        rareBs: dict[str, str] | None = None
+        promotedBs = PROMOTED_BS_ATTRS
         for k, v in rawAttrs.items():
             if ":" in k:
                 _, _, k = k.partition(":")
-            if "&" in v:
-                val = unescapeHtml(v)
-            else:
-                val = v
-            if k == "class":
-                if classes is None:
-                    classes = set(val.split()) if val else set()
-            elif k == "bs-line-number":
-                lineNumber = val
-            elif k == "bs-parse-context":
-                parseContext = val
-            elif k.startswith("bs-"):
-                if bs is None:
-                    bs = {k: val}
+            val = unescapeHtml(v) if "&" in v else v
+            c0 = k[0] if k else ""
+            if c0 == "c" and k == "class":
+                if el.classes is None:
+                    el.classes = set(val.split()) if val else set()
+            elif c0 == "b" and k.startswith("bs-"):
+                if k in promotedBs:
+                    if k == "bs-lt":
+                        el.bsLt = val
+                    elif k == "bs-autolink-syntax":
+                        el.bsAutolinkSyntax = val
+                    elif k == "bs-link-for":
+                        el.bsLinkFor = val
+                    elif k == "bs-nohighlight":
+                        el.bsNohighlight = True
+                    elif k == "bs-silently-dedup":
+                        el.bsSilentlyDedup = True
+                    elif k == "bs-deco":
+                        el.bsDeco = True
+                    elif k == "bs-ignore":
+                        el.bsIgnore = True
+                    elif k == "bs-line-number":
+                        el.lineNumber = val
+                    else:
+                        el.parseContext = val
+                elif rareBs is None:
+                    rareBs = {k: val}
                 else:
-                    bs[k] = val
+                    rareBs[k] = val
             else:
                 if attrs is None:
                     attrs = {k: val}
                 else:
                     attrs[k] = val
+        el.attrs = attrs
+        el.rareBs = rareBs
 
     if addLineInfo:
-        if lineNumber is None:
+        if el.lineNumber is None:
             loc = node.loc
             if loc:
-                lineNumber = loc
-        if parseContext is None:
-            parseContext = node.context
+                el.lineNumber = loc
+        if el.parseContext is None:
+            el.parseContext = node.context
 
-    return attrs, bs, classes, lineNumber, parseContext
+    return el
 
 
 def consumeNodes(nodes: t.Iterable[ParserNode], builder: TreeBuilder) -> None:
@@ -152,22 +158,21 @@ def consumeNodes(nodes: t.Iterable[ParserNode], builder: TreeBuilder) -> None:
             if text:
                 builder.characters(text)
         elif isinstance(node, StartTag):
-            parsed = _extractNodeAttrs(node)
-            tag = node.tag
-            if tag in voidEls:
-                builder.selfClosedTag(tag, parsed)
+            el = _elementFromNode(node)
+            if node.tag in voidEls:
+                builder.selfClosedTag(el)
             else:
-                builder.startTag(tag, parsed)
+                builder.startTag(el)
         elif isinstance(node, EndTag):
             builder.endTag(node.tag)
         elif isinstance(node, SelfClosedTag):
-            builder.selfClosedTag(node.tag, _extractNodeAttrs(node))
+            builder.selfClosedTag(_elementFromNode(node))
         elif isinstance(node, (RawElement, SafeElement)):
-            tag = node.tag
-            builder.startTag(tag, _extractNodeAttrs(node.startTag))
+            el = _elementFromNode(node.startTag)
+            builder.startTag(el)
             if node.data:
                 builder.characters(node.data)
-            builder.endTag(tag)
+            builder.endTag(node.tag)
         elif isinstance(node, (Comment, Doctype)):
             pass
         else:
@@ -203,15 +208,15 @@ class TreeBuilder:
     _elStack: list[Element]
     _tagStack: list[str]
     _inHead: bool
-    _htmlAttrs: list[_DeferredAttrsT]
-    _headAttrs: list[_DeferredAttrsT]
-    _bodyAttrs: list[_DeferredAttrsT]
+    _htmlAttrs: list[Element]
+    _headAttrs: list[Element]
+    _bodyAttrs: list[Element]
 
     def __init__(self, *, indexed: bool = True) -> None:
         """Initialize the builder with an open `<html><head>` skeleton."""
-        self._html = Element.fromParsed("html")
+        self._html = Element.newEmpty("html")
         self._index = DocumentIndex(self._html, building=True) if indexed else None
-        self._head = Element.fromParsed("head")
+        self._head = Element.newEmpty("head")
         self._html.children.append(self._head)
         self._head.parent = self._html
         self._html._linkAppendEl(self._head)
@@ -245,30 +250,26 @@ class TreeBuilder:
             _applyDeferredAttrs(self._body, self._bodyAttrs)
         return self._html, self._head, self._body
 
-    def startTag(
-        self,
-        tagName: str,
-        parsed: _DeferredAttrsT | None = None,
-    ) -> None:
-        """Emit an opening tag, handling root-element deferral, head-to-body transitions, and HTML auto-closing."""
+    def startTag(self, el: Element) -> None:
+        """Emit an opening element, handling root-element deferral, head-to-body transitions, and HTML auto-closing."""
+        tagName = el._tag
         if tagName == "html":
-            if parsed is not None and any(x is not None for x in parsed):
-                self._htmlAttrs.append(parsed)
+            if el.hasAttrs():
+                self._htmlAttrs.append(el)
             return
         if tagName == "head":
-            if parsed is not None and any(x is not None for x in parsed):
-                self._headAttrs.append(parsed)
+            if el.hasAttrs():
+                self._headAttrs.append(el)
             return
         if self._inHead and tagName not in elements.HEAD_ELEMENTS:
             self.startBody()
         if tagName == "body":
-            if parsed is not None and any(x is not None for x in parsed):
-                self._bodyAttrs.append(parsed)
+            if el.hasAttrs():
+                self._bodyAttrs.append(el)
             return
         self.autoCloseStart(tagName)
         if tagName == "tr" and self._tagStack and self._tagStack[-1] == "table":
-            self.startTag("tbody")
-        el = Element.fromParsed(tagName, parsed)
+            self.startTag(Element.newEmpty("tbody"))
         parent = self._curEl
         parent.children.append(el)
         el.parent = parent
@@ -318,33 +319,29 @@ class TreeBuilder:
             self._elStack.pop()
             self._curEl = self._elStack[-1] if self._elStack else self._rootContainer
 
-    def selfClosedTag(
-        self,
-        tagName: str,
-        parsed: _DeferredAttrsT | None = None,
-    ) -> None:
+    def selfClosedTag(self, el: Element) -> None:
         """Emit a void/self-closed element without pushing onto the open-element stack."""
+        tagName = el._tag
         if tagName == "html":
-            if parsed is not None and any(x is not None for x in parsed):
-                self._htmlAttrs.append(parsed)
+            if el.hasAttrs():
+                self._htmlAttrs.append(el)
             self.autoCloseAll()
             return
         if tagName == "head":
-            if parsed is not None and any(x is not None for x in parsed):
-                self._headAttrs.append(parsed)
+            if el.hasAttrs():
+                self._headAttrs.append(el)
             self.autoCloseAll()
             return
         if self._inHead and tagName not in elements.HEAD_ELEMENTS:
             self.startBody()
         if tagName == "body":
-            if parsed is not None and any(x is not None for x in parsed):
-                self._bodyAttrs.append(parsed)
+            if el.hasAttrs():
+                self._bodyAttrs.append(el)
             self.autoCloseAll()
             return
         self.autoCloseStart(tagName)
         if tagName == "tr" and self._tagStack and self._tagStack[-1] == "table":
-            self.startTag("tbody")
-        el = Element.fromParsed(tagName, parsed)
+            self.startTag(Element.newEmpty("tbody"))
         parent = self._curEl
         parent.children.append(el)
         el.parent = parent
@@ -369,7 +366,7 @@ class TreeBuilder:
         if self._inHead:
             self._inHead = False
             self.autoCloseAll()
-            body = Element.fromParsed("body")
+            body = Element.newEmpty("body")
             self._html.children.append(body)
             body.parent = self._html
             self._html._linkAppendEl(body)
@@ -421,23 +418,37 @@ class TreeBuilder:
             i -= 1
 
 
-def _applyDeferredAttrs(el: Element, attrList: list[_DeferredAttrsT]) -> Element:
-    """Merge deferred root attributes onto `el`, concatenating `class` values."""
-    for attrs, bs, classes, lineNumber, parseContext in attrList:
-        if attrs:
-            for k, v in attrs.items():
-                el.set(k, v)
-        if bs:
-            for k, v in bs.items():
-                el.set(k, v)
-        if classes is not None:
-            if classes:
-                for c in classes:
-                    el.addClass(c)
-            elif el.classes is None:
-                el.set("class", "")
-        if lineNumber is not None:
-            el.lineNumber = lineNumber
-        if parseContext is not None:
-            el.parseContext = parseContext
-    return el
+def _applyDeferredAttrs(target: Element, sources: list[Element]) -> Element:
+    """Merge deferred root attributes from `sources` onto `target`, concatenating `class` values."""
+    for src in sources:
+        if src.attrs:
+            for k, v in src.attrs.items():
+                target.set(k, v)
+        if src.rareBs:
+            for k, v in src.rareBs.items():
+                target.set(k, v)
+        if src.classes is not None:
+            if src.classes:
+                for c in src.classes:
+                    target.addClass(c)
+            elif target.classes is None:
+                target.set("class", "")
+        if src.lineNumber is not None:
+            target.lineNumber = src.lineNumber
+        if src.parseContext is not None:
+            target.parseContext = src.parseContext
+        if src.bsLt is not None:
+            target.bsLt = src.bsLt
+        if src.bsAutolinkSyntax is not None:
+            target.bsAutolinkSyntax = src.bsAutolinkSyntax
+        if src.bsLinkFor is not None:
+            target.bsLinkFor = src.bsLinkFor
+        if src.bsSilentlyDedup:
+            target.bsSilentlyDedup = True
+        if src.bsNohighlight:
+            target.bsNohighlight = True
+        if src.bsDeco:
+            target.bsDeco = True
+        if src.bsIgnore:
+            target.bsIgnore = True
+    return target
