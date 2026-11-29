@@ -1301,7 +1301,7 @@ def profileSpec(
     startWall = time.perf_counter()
 
     pr.enable()
-    doc = Spec(
+    with Spec(
         inputFilename=infile if inputSource is None else None,
         inputSource=inputSource,
         debug=getattr(options, "debug", False),
@@ -1309,36 +1309,35 @@ def profileSpec(
         token=getattr(options, "ghToken", None),
         lineNumbers=getattr(options, "lineNumbers", False),
         timer=timer,
-    )
-    if not doc.valid:
+    ) as doc:
+        if not doc.valid:
+            pr.disable()
+            m.die("Spec is in an invalid state; exitting.")
+            sys.exit(1)
+
+        doc.mdCommandLine = metadata.fromCommandLine(extras)
+        errorLevel = getattr(options, "errorLevel", None) or "nothing"
+        doc.mdCommandLine.addData("Die On", errorLevel)
+        if getattr(options, "errorTiming", None):
+            doc.mdCommandLine.addData("Die When", options.errorTiming)
+        if getattr(options, "byos", False):
+            doc.mdCommandLine.addData("Group", "byos")
+
+        doc.preprocess()
+
+        # Finish & serialize
+        outfile = getattr(options, "outfile", None)
+        shouldSaveOutput = saveOutput or getattr(options, "saveOutput", False) or bool(outfile)
+
+        if shouldSaveOutput:
+            doc.finish(outputFilename=outfile or defaultOutfile)
+        else:
+            # Dry run finish: serialize without writing file
+            doc.serialize()
+
         pr.disable()
-        m.die("Spec is in an invalid state; exitting.")
-        sys.exit(1)
-
-    doc.mdCommandLine = metadata.fromCommandLine(extras)
-    errorLevel = getattr(options, "errorLevel", None) or "nothing"
-    doc.mdCommandLine.addData("Die On", errorLevel)
-    if getattr(options, "errorTiming", None):
-        doc.mdCommandLine.addData("Die When", options.errorTiming)
-    if getattr(options, "byos", False):
-        doc.mdCommandLine.addData("Group", "byos")
-
-    doc.preprocess()
-
-    # Finish & serialize
-    outfile = getattr(options, "outfile", None)
-    shouldSaveOutput = saveOutput or getattr(options, "saveOutput", False) or bool(outfile)
-
-    if shouldSaveOutput:
-        doc.finish(outputFilename=outfile or defaultOutfile)
-    else:
-        # Dry run finish: serialize without writing file
-        doc.serialize()
-
-    pr.disable()
-    elapsedWall = time.perf_counter() - startWall
-
-    resolvedTarget = targetName or infile or (doc.inputSource.sourceName if doc.inputSource else "index.bs")
+        elapsedWall = time.perf_counter() - startWall
+        resolvedTarget = targetName or infile or (doc.inputSource.sourceName if doc.inputSource else "index.bs")
 
     analysis = analyzeProfile(
         pr=pr,

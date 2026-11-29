@@ -182,8 +182,8 @@ def run(
             with m.newMessageState(fh=consoleFh, printMode="plain") as _:
                 doc = processTest(path, md)
                 testConsole = consoleFh.getvalue()
-            testOutput = doc.serialize()
-            doc.close()
+            with doc:
+                testOutput = doc.serialize()
             times.append((time.perf_counter() - start, testName))
             if testOutput is None:
                 m.p(m.printColor("Serialization failed.", color="red"))
@@ -235,9 +235,8 @@ def rebase(
             start = time.perf_counter()
             with m.newMessageState(fh=replaceExtension(path, ".console.txt"), printMode="plain") as _:
                 doc = processTest(path, md)
-            with m.messagesSilent() as _:
+            with doc, m.messagesSilent() as _:
                 doc.finish(newline="\n")
-            doc.close()
             times.append((time.perf_counter() - start, testName))
     except Exception as e:
         print(f"Python threw an error when running '{testName}':\n{e}")  # noqa: T201
@@ -265,6 +264,8 @@ def processTest(
         addTestMetadata(doc)
         doc.preprocess()
     except Exception as e:
+        if doc is not None:
+            doc.close()
         print(f"Error running test {path}:\n  {e}")  # noqa: T201
         raise e
     assert doc is not None

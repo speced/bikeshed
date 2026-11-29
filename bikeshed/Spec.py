@@ -47,6 +47,8 @@ from . import (
 from . import messages as m
 
 if t.TYPE_CHECKING:
+    import types
+
     import widlparser
 
 
@@ -420,18 +422,33 @@ class Spec:
 
         return self
 
+    def __enter__(self) -> t.Self:
+        return self
+
+    def __exit__(
+        self,
+        excType: type[BaseException] | None,
+        excVal: BaseException | None,
+        excTb: types.TracebackType | None,
+    ) -> None:
+        self.close()
+
     def close(self) -> None:
         """Release DOM tree and index references to avoid cyclic GC overhead in multi-spec runs."""
         doc = getattr(self, "document", None)
         if doc is not None:
             doc.dispose()
-        self.nodes.clear()
-        self.pendingIdlBlocks.clear()
-        self.pendingCddlEls.clear()
-        self.cachedLinksFromHref.clear()
-        self.cachedLinkSectionNames.clear()
-        if hasattr(self, "fillContainers"):
-            self.fillContainers.clear()
+        for attr in (
+            "nodes",
+            "pendingIdlBlocks",
+            "pendingCddlEls",
+            "cachedLinksFromHref",
+            "cachedLinkSectionNames",
+            "fillContainers",
+        ):
+            container = getattr(self, attr, None)
+            if container is not None:
+                container.clear()
 
     def serialize(self) -> str | None:
         with self.timer.phase("serialize (HTML)"):

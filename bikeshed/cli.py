@@ -691,83 +691,83 @@ def handleSpec(options: argparse.Namespace, extras: list[str]) -> None:
     from . import metadata
     from .Spec import Spec
 
-    doc = Spec(
+    with Spec(
         inputFilename=options.infile,
         debug=options.debug,
         debugPrint=options.debugPrint,
         token=options.ghToken,
         lineNumbers=options.lineNumbers,
-    )
-    if not doc.valid:
-        m.die("Spec is in an invalid state; exitting.")
-        return
-    doc.mdCommandLine = metadata.fromCommandLine(extras)
-    if options.errorLevel:
-        doc.mdCommandLine.addData("Die On", options.errorLevel)
-    if options.errorTiming:
-        doc.mdCommandLine.addData("Die When", options.errorTiming)
-    if options.byos:
-        doc.mdCommandLine.addData("Group", "byos")
-    doc.preprocess()
-    doc.finish(outputFilename=options.outfile)
+    ) as doc:
+        if not doc.valid:
+            m.die("Spec is in an invalid state; exitting.")
+            return
+        doc.mdCommandLine = metadata.fromCommandLine(extras)
+        if options.errorLevel:
+            doc.mdCommandLine.addData("Die On", options.errorLevel)
+        if options.errorTiming:
+            doc.mdCommandLine.addData("Die When", options.errorTiming)
+        if options.byos:
+            doc.mdCommandLine.addData("Group", "byos")
+        doc.preprocess()
+        doc.finish(outputFilename=options.outfile)
 
 
 def handleEchidna(options: argparse.Namespace, extras: list[str]) -> None:
     from . import metadata, publish
     from .Spec import Spec
 
-    doc = Spec(inputFilename=options.infile, token=options.ghToken)
-    if not doc.valid:
-        m.die("Spec is in an invalid state; exitting.")
-        return
-    doc.mdCommandLine = metadata.fromCommandLine(extras)
-    doc.mdCommandLine.addData("Prepare For TR", "yes")
-    doc.preprocess()
-    addDirs = [] if options.selfContained else options.additionalDirectories
-    if options.justTar:
-        tarBytes = publish.prepareTar(doc, additionalDirectories=addDirs)
-        sys.stdout.buffer.write(tarBytes)
-    else:
-        publish.publishEchidna(
-            doc,
-            username=options.un,
-            password=options.pw,
-            decision=options.decision,
-            additionalDirectories=addDirs,
-            cc=options.cc,
-            editorial=options.editorial,
-            timeout=options.timeout,
-        )
+    with Spec(inputFilename=options.infile, token=options.ghToken) as doc:
+        if not doc.valid:
+            m.die("Spec is in an invalid state; exitting.")
+            return
+        doc.mdCommandLine = metadata.fromCommandLine(extras)
+        doc.mdCommandLine.addData("Prepare For TR", "yes")
+        doc.preprocess()
+        addDirs = [] if options.selfContained else options.additionalDirectories
+        if options.justTar:
+            tarBytes = publish.prepareTar(doc, additionalDirectories=addDirs)
+            sys.stdout.buffer.write(tarBytes)
+        else:
+            publish.publishEchidna(
+                doc,
+                username=options.un,
+                password=options.pw,
+                decision=options.decision,
+                additionalDirectories=addDirs,
+                cc=options.cc,
+                editorial=options.editorial,
+                timeout=options.timeout,
+            )
 
 
 def handleWatch(options: argparse.Namespace, extras: list[str]) -> None:
     from . import metadata
     from .Spec import Spec
 
-    doc = Spec(inputFilename=options.infile, token=options.ghToken)
-    if not doc.valid:
-        m.die("Spec is in an invalid state; exitting.")
-        return
-    doc.mdCommandLine = metadata.fromCommandLine(extras)
-    if options.byos:
-        doc.mdCommandLine.addData("Group", "byos")
-    doc.watch(outputFilename=options.outfile)
+    with Spec(inputFilename=options.infile, token=options.ghToken) as doc:
+        if not doc.valid:
+            m.die("Spec is in an invalid state; exitting.")
+            return
+        doc.mdCommandLine = metadata.fromCommandLine(extras)
+        if options.byos:
+            doc.mdCommandLine.addData("Group", "byos")
+        doc.watch(outputFilename=options.outfile)
 
 
 def handleServe(options: argparse.Namespace, extras: list[str]) -> None:
     from . import metadata
     from .Spec import Spec
 
-    doc = Spec(inputFilename=options.infile, token=options.ghToken)
-    if not doc.valid:
-        m.die("Spec is in an invalid state; exitting.")
-        return
-    doc.mdCommandLine = metadata.fromCommandLine(extras)
-    # Can't have an error killing the watcher
-    doc.mdCommandLine.addData("Die On", "nothing")
-    if options.byos:
-        doc.mdCommandLine.addData("Group", "byos")
-    doc.watch(outputFilename=options.outfile, port=int(options.port))
+    with Spec(inputFilename=options.infile, token=options.ghToken) as doc:
+        if not doc.valid:
+            m.die("Spec is in an invalid state; exitting.")
+            return
+        doc.mdCommandLine = metadata.fromCommandLine(extras)
+        # Can't have an error killing the watcher
+        doc.mdCommandLine.addData("Die On", "nothing")
+        if options.byos:
+            doc.mdCommandLine.addData("Group", "byos")
+        doc.watch(outputFilename=options.outfile, port=int(options.port))
 
 
 def handleDebug(options: argparse.Namespace, extras: list[str]) -> None:
@@ -777,35 +777,35 @@ def handleDebug(options: argparse.Namespace, extras: list[str]) -> None:
     m.state.dieOn = "nothing"
     m.state.printOn = "fatal"
     if options.printExports:
-        doc = Spec(inputFilename=options.infile)
-        doc.mdCommandLine = metadata.fromCommandLine(extras)
-        doc.preprocess()
-        doc.printTargets()
+        with Spec(inputFilename=options.infile) as doc:
+            doc.mdCommandLine = metadata.fromCommandLine(extras)
+            doc.preprocess()
+            doc.printTargets()
     elif options.jsonCode:
-        doc = Spec(inputFilename=options.infile)
-        doc.mdCommandLine = metadata.fromCommandLine(extras)
-        doc.preprocess()
-        exec(f"print(config.printjson({options.jsonCode}))")
+        with Spec(inputFilename=options.infile) as doc:
+            doc.mdCommandLine = metadata.fromCommandLine(extras)
+            doc.preprocess()
+            exec(f"print(config.printjson({options.jsonCode}))")
     elif options.code:
-        doc = Spec(inputFilename=options.infile)
-        doc.mdCommandLine = metadata.fromCommandLine(extras)
-        doc.preprocess()
-        exec(f"print({options.code})")
+        with Spec(inputFilename=options.infile) as doc:
+            doc.mdCommandLine = metadata.fromCommandLine(extras)
+            doc.preprocess()
+            exec(f"print({options.code})")
     elif options.refreshData:
         m.state.printOn = "everything"
         update.updateReadonlyDataFiles()
         m.warn("Don't forget to bump the version number!")
     elif options.printMetadata:
-        doc = Spec(inputFilename=options.infile)
-        doc.mdCommandLine = metadata.fromCommandLine(extras)
-        doc.preprocess()
-        md = {
-            "defaults.include": doc.mdDefaults.allData if doc.mdDefaults else [],
-            "computed-metadata.include": doc.mdOverridingDefaults.allData if doc.mdOverridingDefaults else [],
-            "document": doc.mdDocument.allData if doc.mdDocument else [],
-            "command-line": doc.mdCommandLine.allData,
-        }
-        print(json.dumps(md, indent=2, default=printjson.getjson))  # noqa: T201
+        with Spec(inputFilename=options.infile) as doc:
+            doc.mdCommandLine = metadata.fromCommandLine(extras)
+            doc.preprocess()
+            md = {
+                "defaults.include": doc.mdDefaults.allData if doc.mdDefaults else [],
+                "computed-metadata.include": doc.mdOverridingDefaults.allData if doc.mdOverridingDefaults else [],
+                "document": doc.mdDocument.allData if doc.mdDocument else [],
+                "command-line": doc.mdCommandLine.allData,
+            }
+            print(json.dumps(md, indent=2, default=printjson.getjson))  # noqa: T201
 
 
 def handleRefs(options: argparse.Namespace, extras: list[str]) -> None:
@@ -815,33 +815,33 @@ def handleRefs(options: argparse.Namespace, extras: list[str]) -> None:
 
     m.state.dieOn = "nothing"
     m.state.printOn = "nothing"
-    doc = Spec(inputFilename=options.infile)
-    if doc.valid:
-        doc.mdCommandLine = metadata.fromCommandLine(extras)
-        doc.preprocess()
-        rm = doc.refs
-    else:
-        rm = ReferenceManager()
-        rm.initializeRefs(datablocks=datablocks)
-    if options.text:
-        options.text = options.text
-    refs = rm.queryAllRefs(
-        text=options.text,
-        linkFor=options.linkFor,
-        linkType=options.linkType,
-        status=options.status,
-        spec=options.spec,
-        latestOnly=options.latestOnly,
-        exact=options.exact,
-    )
-    if m.state.printMode == "json":
-        dumped = json.dumps(refs, indent=2, default=printjson.getjson)
-        dumped = dumped[1:]  # Remove the opening [ since that's printed by printOpener()
-        m.p(dumped)  # Go straight to m.p() so no formatting happens.
-        sys.exit(0)  # Exit early so printCloser() doesn't run
-    else:
-        m.state.printOn = "everything"
-        m.say(printjson.printjson(refs))
+    with Spec(inputFilename=options.infile) as doc:
+        if doc.valid:
+            doc.mdCommandLine = metadata.fromCommandLine(extras)
+            doc.preprocess()
+            rm = doc.refs
+        else:
+            rm = ReferenceManager()
+            rm.initializeRefs(datablocks=datablocks)
+        if options.text:
+            options.text = options.text
+        refs = rm.queryAllRefs(
+            text=options.text,
+            linkFor=options.linkFor,
+            linkType=options.linkType,
+            status=options.status,
+            spec=options.spec,
+            latestOnly=options.latestOnly,
+            exact=options.exact,
+        )
+        if m.state.printMode == "json":
+            dumped = json.dumps(refs, indent=2, default=printjson.getjson)
+            dumped = dumped[1:]  # Remove the opening [ since that's printed by printOpener()
+            m.p(dumped)  # Go straight to m.p() so no formatting happens.
+            sys.exit(0)  # Exit early so printCloser() doesn't run
+        else:
+            m.state.printOn = "everything"
+            m.say(printjson.printjson(refs))
 
 
 def handleIssuesList(options: argparse.Namespace) -> None:
@@ -871,12 +871,12 @@ def handleOutline(options: argparse.Namespace) -> None:
     from . import outline
     from .Spec import Spec
 
-    doc = Spec(inputFilename=options.infile)
-    if not doc.valid:
-        return
-    with m.messagesSilent() as _:
-        doc.preprocess()
-    m.say(outline.printOutline(doc))
+    with Spec(inputFilename=options.infile) as doc:
+        if not doc.valid:
+            return
+        with m.messagesSilent() as _:
+            doc.preprocess()
+        m.say(outline.printOutline(doc))
 
 
 def handleTest(options: argparse.Namespace, extras: list[str]) -> None:
