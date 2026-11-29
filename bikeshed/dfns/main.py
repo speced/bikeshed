@@ -32,8 +32,8 @@ def determineDfnType(doc: t.SpecT, dfn: t.ElementT, inferCSS: bool = False) -> s
             for cls, type in config.dfnClassToType.items():
                 if cls in ancClasses:
                     return type
-                if "idl" in ancClasses and "extract" not in ancClasses:
-                    return "interface"
+            if "idl" in ancClasses and "extract" not in ancClasses:
+                return "interface"
     # 4. Introspect on the text
     if inferCSS:
         text = dfn.textContent()

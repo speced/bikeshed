@@ -11,8 +11,9 @@ import unittest
 
 import widlparser
 
-from bikeshed import InputSource, Spec, config, h, railroadparser, retrieve, test
+from bikeshed import InputSource, Spec, config, dfns, h, railroadparser, retrieve, test
 from bikeshed import messages as m
+from bikeshed.h.dom import E
 from bikeshed.h.tree import DocumentIndex, Element
 from bikeshed.idl.methods import find_webidl_methods
 from bikeshed.lint.accidental2119 import accidental2119
@@ -323,6 +324,45 @@ class TestWebIdlMethods(unittest.TestCase):
         # Unknown interface / method returns empty
         self.assertEqual(find_webidl_methods(parser, "Missing/bar()"), [])
         self.assertEqual(find_webidl_methods(parser, "doesNotExist()"), [])
+
+
+class TestDetermineDfnType(unittest.TestCase):
+    def test_explicit_id_ancestor_and_idl_precedence(self) -> None:
+        dummyDoc: object = None
+        # 1. Explicit data-dfn-type wins
+        self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn({"data-dfn-type": "value"}, "x")), "value")  # type: ignore[arg-type]
+
+        # 2. ID prefix
+        self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn({"id": "propdef-color"}, "color")), "property")  # type: ignore[arg-type]
+
+        # 3. Ancestor class from dfnClassToType must beat `idl` fallback regardless of dict key order
+        dfnMethod = E.dfn("foo()")
+        E.div({"class": "idl methoddef"}, dfnMethod)
+        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnMethod), "method")  # type: ignore[arg-type]
+
+        dfnDict = E.dfn("MyDict")
+        E.div({"class": "idl dictdef"}, dfnDict)
+        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnDict), "dictionary")  # type: ignore[arg-type]
+
+        # Pure `idl` ancestor falls back to "interface"; `idl extract` does not
+        dfnIface = E.dfn("MyIface")
+        E.pre({"class": "idl"}, dfnIface)
+        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnIface), "interface")  # type: ignore[arg-type]
+
+        dfnExtract = E.dfn("Extracted")
+        E.pre({"class": "idl extract"}, dfnExtract)
+        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnExtract), "dfn")  # type: ignore[arg-type]
+
+        # 4. CSS text introspection
+        self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn("@media"), inferCSS=True), "at-rule")  # type: ignore[arg-type]
+        self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn("<length>"), inferCSS=True), "type")  # type: ignore[arg-type]
+        self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn("<integer [0, 10]>"), inferCSS=True), "value")  # type: ignore[arg-type]
+        self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn(":hover"), inferCSS=True), "selector")  # type: ignore[arg-type]
+        self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn("calc()"), inferCSS=True), "function")  # type: ignore[arg-type]
+        self.assertEqual(
+            dfns.determineDfnType(dummyDoc, E.dfn({"id": "dom-foo"}, "foo()"), inferCSS=True),  # type: ignore[arg-type]
+            "dfn",
+        )
 
 
 if __name__ == "__main__":
