@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from ... import messages as m
 from ... import t
@@ -42,6 +43,17 @@ fencedStartRe = re.compile(r"`{3,}|~{3,}")
 _MARKDOWN_ESCAPE_CHARS = frozenset(r"""\!"#$%&'()*+,-./:;<=>?@[]^_`{|}~""")
 _BLANK_LINE_RE = re.compile(r"\n[ \t]*\n")
 _INLINE_EMPH_EXTRA_TAGS = frozenset({"ins", "del"})
+_AUTO_CLOSE_START_TAGS = (
+    elements.AUTO_CLOSE_P_START_ELEMENTS
+    | frozenset(elements.AUTO_CLOSE_P_SCOPED_START_ELEMENTS)
+    | frozenset(elements.AUTO_CLOSE_START_RULES)
+)
+_AUTO_CLOSE_END_TAGS = elements.AUTO_CLOSE_P_END_ELEMENTS | frozenset(elements.AUTO_CLOSE_END_RULES)
+_AUTO_CLOSABLE_TAGS: frozenset[str] = frozenset(
+    {"p"}
+    | {tag for rules in elements.AUTO_CLOSE_START_RULES.values() for closeTags, _ in rules for tag in closeTags}
+    | {tag for rules in elements.AUTO_CLOSE_END_RULES.values() for closeTags, _ in rules for tag in closeTags},
+)
 
 
 def parseEmphasisRun(s: Stream, start: int) -> ResultT[RawText]:
@@ -84,14 +96,6 @@ class _DelimEntry:
     rightPos: int
     prev: _DelimEntry | None = None
     next: _DelimEntry | None = None
-
-
-@dataclass(slots=True)
-class _EmphFrame:
-    """One open HTML element scope accumulating candidate `*` delimiters."""
-
-    tag: str | None
-    delims: list[_DelimEntry] = field(default_factory=list)
 
 
 def _isInlineEmphTag(node: TagNodeT, blockElements: t.Collection[str]) -> bool:
@@ -189,147 +193,261 @@ def _resolveDelimFrame(
         remaining[entry.nodeIdx] = (entry.leftPos, entry.rightPos)
 
 
-def _autoCloseFrameTop(
-    frames: list[_EmphFrame],
+def _autoCloseTagTop(
+    frameTags: list[str | None],
+    delimsByDepth: dict[int, list[_DelimEntry]],
     closeTags: tuple[str, ...],
-    flushFrame: t.Callable[[_EmphFrame], None],
+    *,
+    openTagsAfter: dict[int, list[StartTag]],
+    closeTagsBefore: dict[int, list[EndTag]],
+    remaining: dict[int, tuple[int, int]],
     stopTags: tuple[str, ...] | None = None,
 ) -> None:
     """Flush and pop the top frame if its tag matches `closeTags` (without crossing `stopTags`)."""
-    if len(frames) <= 1:
+    if len(frameTags) <= 1:
         return
-    topTag = frames[-1].tag
+    topTag = frameTags[-1]
     if stopTags and topTag in stopTags:
         return
     if topTag in closeTags:
-        flushFrame(frames.pop())
+        if delims := delimsByDepth.pop(len(frameTags) - 1, None):
+            _resolveDelimFrame(delims, openTagsAfter, closeTagsBefore, remaining)
+        frameTags.pop()
 
 
 def _autoCloseEmphFramesForStart(
     tag: str,
-    frames: list[_EmphFrame],
-    flushFrame: t.Callable[[_EmphFrame], None],
+    frameTags: list[str | None],
+    delimsByDepth: dict[int, list[_DelimEntry]],
+    *,
+    openTagsAfter: dict[int, list[StartTag]],
+    closeTagsBefore: dict[int, list[EndTag]],
+    remaining: dict[int, tuple[int, int]],
 ) -> None:
     """Apply HTML optional-end-tag auto-closing rules for opening `tag` on the emphasis frame stack."""
-    if len(frames) <= 1:
+    if len(frameTags) <= 1:
         return
     if tag in elements.AUTO_CLOSE_P_START_ELEMENTS:
-        _autoCloseFrameTop(frames, ("p",), flushFrame)
+        _autoCloseTagTop(
+            frameTags,
+            delimsByDepth,
+            ("p",),
+            openTagsAfter=openTagsAfter,
+            closeTagsBefore=closeTagsBefore,
+            remaining=remaining,
+        )
     if pScopes := elements.AUTO_CLOSE_P_SCOPED_START_ELEMENTS.get(tag):
-        _autoCloseFrameTop(frames, ("p",), flushFrame, pScopes)
+        _autoCloseTagTop(
+            frameTags,
+            delimsByDepth,
+            ("p",),
+            openTagsAfter=openTagsAfter,
+            closeTagsBefore=closeTagsBefore,
+            remaining=remaining,
+            stopTags=pScopes,
+        )
     if rules := elements.AUTO_CLOSE_START_RULES.get(tag):
         for closeTags, stopTags in rules:
-            _autoCloseFrameTop(frames, closeTags, flushFrame, stopTags)
+            _autoCloseTagTop(
+                frameTags,
+                delimsByDepth,
+                closeTags,
+                openTagsAfter=openTagsAfter,
+                closeTagsBefore=closeTagsBefore,
+                remaining=remaining,
+                stopTags=stopTags,
+            )
 
 
 def _autoCloseEmphFramesForEnd(
     tag: str,
-    frames: list[_EmphFrame],
-    flushFrame: t.Callable[[_EmphFrame], None],
+    frameTags: list[str | None],
+    delimsByDepth: dict[int, list[_DelimEntry]],
+    *,
+    openTagsAfter: dict[int, list[StartTag]],
+    closeTagsBefore: dict[int, list[EndTag]],
+    remaining: dict[int, tuple[int, int]],
 ) -> None:
     """Apply HTML optional-end-tag auto-closing rules for closing `tag` on the emphasis frame stack."""
-    if len(frames) <= 1:
+    if len(frameTags) <= 1:
         return
     if tag in elements.AUTO_CLOSE_P_END_ELEMENTS:
-        _autoCloseFrameTop(frames, ("p",), flushFrame)
+        _autoCloseTagTop(
+            frameTags,
+            delimsByDepth,
+            ("p",),
+            openTagsAfter=openTagsAfter,
+            closeTagsBefore=closeTagsBefore,
+            remaining=remaining,
+        )
     if rules := elements.AUTO_CLOSE_END_RULES.get(tag):
         for closeTags, stopTags in rules:
-            _autoCloseFrameTop(frames, closeTags, flushFrame, stopTags)
+            _autoCloseTagTop(
+                frameTags,
+                delimsByDepth,
+                closeTags,
+                openTagsAfter=openTagsAfter,
+                closeTagsBefore=closeTagsBefore,
+                remaining=remaining,
+                stopTags=stopTags,
+            )
 
 
 def resolveEmphasis(nodes: list[ParserNode], blockElements: t.Collection[str] = ()) -> list[ParserNode]:
     """Resolve `EmphDelim` nodes in `nodes` into balanced `<em>`/`<strong>` tags using CommonMark rules scoped per HTML element."""
-    if not any(isinstance(node, EmphDelim) for node in nodes):
+    # pylint: disable=unidiomatic-typecheck  # Exact concrete-node checks avoid isinstance() overhead on the hot path.
+    delimIndices = [idx for idx, node in enumerate(nodes) if type(node) is EmphDelim]
+    if not delimIndices:
         return nodes
 
     openTagsAfter: dict[int, list[StartTag]] = {}
     closeTagsBefore: dict[int, list[EndTag]] = {}
     remaining: dict[int, tuple[int, int]] = {}
 
-    def flushFrame(frame: _EmphFrame) -> None:
-        """Resolve all accumulated delimiters in `frame` and clear its delimiter list."""
-        if frame.delims:
-            _resolveDelimFrame(frame.delims, openTagsAfter, closeTagsBefore, remaining)
-            frame.delims.clear()
-
-    frames: list[_EmphFrame] = [_EmphFrame(tag=None)]
+    frameTags: list[str | None] = [None]
+    depth = 0
+    delimsByDepth: dict[int, list[_DelimEntry]] = {}
     trailingNewline = False
+    autoCloseStartTags = _AUTO_CLOSE_START_TAGS
+    autoCloseEndTags = _AUTO_CLOSE_END_TAGS
+    autoClosableTags = _AUTO_CLOSABLE_TAGS
+    lastDelimIdx = delimIndices[-1]
 
-    for idx, node in enumerate(nodes):
-        if isinstance(node, EmphDelim):
-            count = len(node.text)
-            frames[-1].delims.append(
-                _DelimEntry(
-                    pos=0,
-                    nodeIdx=idx,
-                    delim=node,
-                    count=count,
-                    origCount=count,
-                    canOpen=node.canOpen,
-                    canClose=node.canClose,
-                    leftPos=node.start,
-                    rightPos=node.end,
-                ),
-            )
-            trailingNewline = False
-        elif isinstance(node, (RawText, SafeText)):
+    for idx, node in enumerate(itertools.islice(nodes, lastDelimIdx + 1)):
+        if type(node) is RawText:
+            if not delimsByDepth or depth not in delimsByDepth:
+                continue
             text = node.text
             if "\n" in text:
                 if _BLANK_LINE_RE.search(text) or (trailingNewline and text.split("\n", 1)[0].strip(" \t") == ""):
-                    flushFrame(frames[-1])
+                    _resolveDelimFrame(delimsByDepth.pop(depth), openTagsAfter, closeTagsBefore, remaining)
                 trailingNewline = text.rsplit("\n", 1)[1].strip(" \t") == ""
             elif text.strip(" \t") != "":
                 trailingNewline = False
-        elif isinstance(node, StartTag):
-            _autoCloseEmphFramesForStart(node.tag, frames, flushFrame)
-            if not _isInlineEmphTag(node, blockElements):
-                flushFrame(frames[-1])
-            frames.append(_EmphFrame(tag=node.tag))
+        elif type(node) is StartTag:
+            tag = node.tag
+            if depth > 0 and frameTags[-1] in autoClosableTags and tag in autoCloseStartTags:
+                _autoCloseEmphFramesForStart(
+                    tag,
+                    frameTags,
+                    delimsByDepth,
+                    openTagsAfter=openTagsAfter,
+                    closeTagsBefore=closeTagsBefore,
+                    remaining=remaining,
+                )
+                depth = len(frameTags) - 1
+            if delimsByDepth and depth in delimsByDepth and not _isInlineEmphTag(node, blockElements):
+                _resolveDelimFrame(delimsByDepth.pop(depth), openTagsAfter, closeTagsBefore, remaining)
+            frameTags.append(tag)
+            depth += 1
             trailingNewline = False
-        elif isinstance(node, EndTag):
-            _autoCloseEmphFramesForEnd(node.tag, frames, flushFrame)
-            for matchIdx in range(len(frames) - 1, 0, -1):
-                if frames[matchIdx].tag == node.tag:
-                    while len(frames) > matchIdx:
-                        flushFrame(frames.pop())
-                    break
-            if not _isInlineEmphTag(node, blockElements):
-                flushFrame(frames[-1])
+        elif type(node) is EndTag:
+            tag = node.tag
+            if depth > 0 and frameTags[-1] in autoClosableTags and tag in autoCloseEndTags:
+                _autoCloseEmphFramesForEnd(
+                    tag,
+                    frameTags,
+                    delimsByDepth,
+                    openTagsAfter=openTagsAfter,
+                    closeTagsBefore=closeTagsBefore,
+                    remaining=remaining,
+                )
+                depth = len(frameTags) - 1
+            if depth > 0:
+                if frameTags[-1] == tag:
+                    if delimsByDepth and (delims := delimsByDepth.pop(depth, None)):
+                        _resolveDelimFrame(delims, openTagsAfter, closeTagsBefore, remaining)
+                    frameTags.pop()
+                    depth -= 1
+                else:
+                    for matchIdx in range(depth - 1, 0, -1):
+                        if frameTags[matchIdx] == tag:
+                            while depth >= matchIdx:
+                                if delimsByDepth and (delims := delimsByDepth.pop(depth, None)):
+                                    _resolveDelimFrame(delims, openTagsAfter, closeTagsBefore, remaining)
+                                frameTags.pop()
+                                depth -= 1
+                            break
+            if delimsByDepth and depth in delimsByDepth and not _isInlineEmphTag(node, blockElements):
+                _resolveDelimFrame(delimsByDepth.pop(depth), openTagsAfter, closeTagsBefore, remaining)
             trailingNewline = False
-        elif isinstance(node, (SelfClosedTag, RawElement, SafeElement)):
-            _autoCloseEmphFramesForStart(node.tag, frames, flushFrame)
-            if not _isInlineEmphTag(node, blockElements):
-                flushFrame(frames[-1])
+        elif type(node) is EmphDelim:
+            count = len(node.text)
+            entry = _DelimEntry(
+                pos=0,
+                nodeIdx=idx,
+                delim=node,
+                count=count,
+                origCount=count,
+                canOpen=node.canOpen,
+                canClose=node.canClose,
+                leftPos=node.start,
+                rightPos=node.end,
+            )
+            frameDelims = delimsByDepth.get(depth)
+            if frameDelims is None:
+                delimsByDepth[depth] = [entry]
+            else:
+                frameDelims.append(entry)
+            trailingNewline = False
+        elif type(node) is SafeText:
+            if not delimsByDepth or depth not in delimsByDepth:
+                continue
+            text = node.text
+            if "\n" in text:
+                if _BLANK_LINE_RE.search(text) or (trailingNewline and text.split("\n", 1)[0].strip(" \t") == ""):
+                    _resolveDelimFrame(delimsByDepth.pop(depth), openTagsAfter, closeTagsBefore, remaining)
+                trailingNewline = text.rsplit("\n", 1)[1].strip(" \t") == ""
+            elif text.strip(" \t") != "":
+                trailingNewline = False
+        elif type(node) is SelfClosedTag or type(node) is RawElement or type(node) is SafeElement:
+            tag = node.tag
+            if depth > 0 and frameTags[-1] in autoClosableTags and tag in autoCloseStartTags:
+                _autoCloseEmphFramesForStart(
+                    tag,
+                    frameTags,
+                    delimsByDepth,
+                    openTagsAfter=openTagsAfter,
+                    closeTagsBefore=closeTagsBefore,
+                    remaining=remaining,
+                )
+                depth = len(frameTags) - 1
+            if delimsByDepth and depth in delimsByDepth and not _isInlineEmphTag(node, blockElements):
+                _resolveDelimFrame(delimsByDepth.pop(depth), openTagsAfter, closeTagsBefore, remaining)
             trailingNewline = False
 
-    while frames:
-        flushFrame(frames.pop())
+    if delimsByDepth:
+        for depth in sorted(delimsByDepth, reverse=True):
+            _resolveDelimFrame(delimsByDepth[depth], openTagsAfter, closeTagsBefore, remaining)
 
     out: list[ParserNode] = []
-    justClosedEmph: EndTag | None = None
-    for idx, node in enumerate(nodes):
-        if isinstance(node, EmphDelim):
-            closes = closeTagsBefore.get(idx)
-            if closes:
-                out.extend(closes)
-            leftPos, rightPos = remaining[idx]
-            opens = openTagsAfter.get(idx)
-            if rightPos > leftPos:
-                assert node.s is not None
-                out.append(RawText.fromStream(node.s, leftPos, rightPos))
-                justClosedEmph = None
-            elif closes and not opens:
-                justClosedEmph = closes[-1]
-            else:
-                justClosedEmph = None
-            if opens:
-                out.extend(reversed(opens))
-                justClosedEmph = None
-        else:
-            if justClosedEmph is not None and isinstance(node, RawText) and node.text.startswith("'"):
-                node.curlifyApostrophes(justClosedEmph)
-            justClosedEmph = None
-            out.append(node)
+    prevIdx = 0
+    nNodes = len(nodes)
+    for idx in delimIndices:
+        if idx > prevIdx:
+            out.extend(nodes[prevIdx:idx])
+        delimNode = nodes[idx]
+        assert isinstance(delimNode, EmphDelim)
+        closes = closeTagsBefore.get(idx)
+        if closes:
+            out.extend(closes)
+        leftPos, rightPos = remaining[idx]
+        opens = openTagsAfter.get(idx)
+        justClosedEmph: EndTag | None = None
+        if rightPos > leftPos:
+            assert delimNode.s is not None
+            out.append(RawText.fromStream(delimNode.s, leftPos, rightPos))
+        elif closes and not opens:
+            justClosedEmph = closes[-1]
+        if opens:
+            out.extend(reversed(opens))
+        prevIdx = idx + 1
+        if justClosedEmph is not None and prevIdx < nNodes:
+            nextNode = nodes[prevIdx]
+            if type(nextNode) is RawText and nextNode.text.startswith("'"):
+                nextNode.curlifyApostrophes(justClosedEmph)
+    if prevIdx < nNodes:
+        out.extend(nodes[prevIdx:])
     return out
 
 
