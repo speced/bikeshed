@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
 from dataclasses import InitVar, dataclass, field
 
 from ... import messages as m
@@ -62,7 +61,7 @@ def startTagStrFromNode(node: StartTag | SelfClosedTag) -> str:
     return s
 
 
-@dataclass
+@dataclass(slots=True)
 class ParserNode:
     """Base class for all nodes emitted by the HTML/Markdown parser, carrying optional source span info."""
 
@@ -102,7 +101,7 @@ class ParserNode:
         raise NotImplementedError
 
 
-@dataclass
+@dataclass(slots=True)
 class Text(ParserNode):
     """Base class for text nodes (`RawText` and `SafeText`)."""
 
@@ -113,7 +112,7 @@ class Text(ParserNode):
         raise NotImplementedError
 
 
-@dataclass
+@dataclass(slots=True)
 class RawText(Text):
     """Raw source text that may already contain HTML entities and is serialized verbatim."""
 
@@ -166,7 +165,7 @@ class RawText(Text):
         return self
 
 
-@dataclass
+@dataclass(slots=True)
 class EmphDelim(RawText):
     """A candidate `*` Markdown emphasis delimiter run emitted during inline scanning and resolved later."""
 
@@ -186,7 +185,7 @@ class EmphDelim(RawText):
         )
 
 
-@dataclass
+@dataclass(slots=True)
 class SafeText(Text):
     """Plain text whose `<` and `&` characters are HTML-escaped when serialized."""
 
@@ -205,7 +204,7 @@ class SafeText(Text):
         )
 
 
-@dataclass
+@dataclass(slots=True)
 class Doctype(ParserNode):
     """An HTML `<!doctype ...>` declaration node."""
 
@@ -226,7 +225,7 @@ class Doctype(ParserNode):
         )
 
 
-@dataclass
+@dataclass(slots=True)
 class StartTag(ParserNode):
     """An HTML opening tag node with attributes, parsed class set, and optional paired `EndTag`."""
 
@@ -276,7 +275,7 @@ def makeStartTag(tagName: str, lineNumber: int, attrs: dict[str, str] | None = N
     return StartTag(tag=tagName, attrs=safeAttrs)
 
 
-@dataclass
+@dataclass(slots=True)
 class SelfClosedTag(ParserNode):
     """An HTML void element or self-closed SVG/MathML tag node."""
 
@@ -319,7 +318,7 @@ class SelfClosedTag(ParserNode):
         return self
 
 
-@dataclass
+@dataclass(slots=True)
 class EndTag(ParserNode):
     """An HTML closing tag node, optionally linked back to its opening `StartTag`."""
 
@@ -345,7 +344,7 @@ class EndTag(ParserNode):
         return f"</{self.tag}>"
 
 
-@dataclass
+@dataclass(slots=True)
 class Comment(ParserNode):
     """An HTML `<!-- ... -->` comment node."""
 
@@ -366,7 +365,7 @@ class Comment(ParserNode):
         return f"<!--{escapeHTML(self.data)}-->"
 
 
-@dataclass
+@dataclass(slots=True)
 class RawElement(ParserNode):
     """An HTML raw-text element (e.g. `<script>`, `<style>`) whose body is serialized without HTML-escaping."""
 
@@ -391,7 +390,7 @@ class RawElement(ParserNode):
         return f"{self.startTag}{self.data}</{self.tag}>"
 
 
-@dataclass
+@dataclass(slots=True)
 class SafeElement(ParserNode):
     """An element (e.g. `<pre>` from `<xmp>`, fenced code, or datablocks) whose literal body is HTML-escaped on output."""
 
@@ -484,19 +483,34 @@ _TAG_CONTEXT_REQS: dict[str, tuple[str, ...]] = {
 }
 
 
-@dataclass
+_AUTO_CLOSE_START_TAGS = (
+    elements.AUTO_CLOSE_P_START_ELEMENTS
+    | frozenset(elements.AUTO_CLOSE_P_SCOPED_START_ELEMENTS)
+    | frozenset(elements.AUTO_CLOSE_START_RULES)
+)
+_AUTO_CLOSE_END_TAGS = elements.AUTO_CLOSE_P_END_ELEMENTS | frozenset(elements.AUTO_CLOSE_END_RULES)
+_DIRECT_PARENT_CONTAINERS = frozenset({"ol", "ul", "dl", "div"})
+
+
+@dataclass(slots=True)
 class TagStack:
     """Tracks currently open HTML elements and shorthands for opacity checks, auto-closing, and nesting errors."""
 
     tags: list[TagStackEntry] = field(default_factory=list)
-    opaqueTags: set[str] = field(default_factory=lambda: set(elements.DEFAULT_OPAQUE_ELEMENTS))
+    opaqueTags: t.AbstractSet[str] = field(default_factory=lambda: elements.DEFAULT_OPAQUE_ELEMENTS)
     # O(1) counters kept in sync by pushEntry/popEntry to avoid linear scans on hot parser paths.
     _opaqueCount: int = 0
     _prodCount: int = 0
-    _tagCounts: Counter[str] = field(default_factory=Counter)
+    _tagCounts: dict[str, int] = field(default_factory=dict)
     # Tracks enclosing Markdown-synthesized block elements as `(len(tags), tagName)` without
     # polluting `self.tags` for HTML end-tag matching or error messages.
     _blockParents: list[tuple[int, str]] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if not self.opaqueTags:
+            self.opaqueTags = elements.DEFAULT_OPAQUE_ELEMENTS
+        elif self.opaqueTags is not elements.DEFAULT_OPAQUE_ELEMENTS:
+            self.opaqueTags = elements.DEFAULT_OPAQUE_ELEMENTS | self.opaqueTags
 
     def printOpenTags(self) -> list[str]:
         """Format all currently open tags with their source locations for error messages."""
@@ -512,7 +526,7 @@ class TagStack:
 
     def inTagContext(self, tagName: str, stopTags: t.Collection[str] | None = None) -> bool:
         """Return True if `<tagName>` is open (and appears above any `stopTags` scoping barrier)."""
-        if self._tagCounts[tagName] == 0:
+        if not self._tagCounts.get(tagName, 0):
             return False
         if not stopTags:
             return True
@@ -539,7 +553,8 @@ class TagStack:
             self._opaqueCount += 1
         if entry.isProd:
             self._prodCount += 1
-        self._tagCounts[entry.startTag.tag] += 1
+        tag = entry.startTag.tag
+        self._tagCounts[tag] = self._tagCounts.get(tag, 0) + 1
 
     def popEntry(self, index: int = -1) -> TagStackEntry:
         """Pop the entry at `index` (default top) from the stack and update opacity, prod, and per-tag counters."""
@@ -548,7 +563,8 @@ class TagStack:
             self._opaqueCount -= 1
         if entry.isProd:
             self._prodCount -= 1
-        self._tagCounts[entry.startTag.tag] -= 1
+        tag = entry.startTag.tag
+        self._tagCounts[tag] -= 1
         return entry
 
     def pushSynthetic(self, startTag: StartTag) -> TagStackSyntheticEntry:
@@ -588,33 +604,49 @@ class TagStack:
 
     def update(self, node: ParserNode) -> None:
         """Update the open-element stack for `node`, applying HTML auto-closing and logging nesting errors."""
-        node = t.cast(ParserNodeT, node)
-        if isinstance(node, StartTag):
-            self.autoCloseStart(node.tag, node)
-            self.verifyDirectParent(node.tag, node.loc)
-            self.pushEntry(TagStackEntry(node, self.opaqueTags))
-            self.verifyTagContext(node)
+        # pylint: disable=unidiomatic-typecheck  # Exact concrete-node checks avoid isinstance() overhead on the hot path.
+        if type(node) is StartTag:
+            tag = node.tag
+            tags = self.tags
+            if tags and tag in _AUTO_CLOSE_START_TAGS:
+                self.autoCloseStart(tag, node)
+            if self._blockParents or (tags and tags[-1].startTag.tag in _DIRECT_PARENT_CONTAINERS):
+                self.verifyDirectParent(tag, node)
+            entry = TagStackEntry(node, self.opaqueTags)
+            tags.append(entry)
+            if entry.isOpaque:
+                self._opaqueCount += 1
+            if entry.isProd:
+                self._prodCount += 1
+            tagCounts = self._tagCounts
+            tagCounts[tag] = tagCounts.get(tag, 0) + 1
+            if tag in _TAG_CONTEXT_REQS:
+                self.verifyTagContext(node)
             return
-        elif isinstance(node, EndTag):
-            self.autoCloseEnd(node.tag, node)
-            if (
-                self.tags
-                and self.tags[-1].startTag.tag == node.tag
-                and not isinstance(self.tags[-1], (TagStackShorthandEntry, TagStackSyntheticEntry))
-            ):
-                self.popEntry()
+        if type(node) is EndTag:
+            tag = node.tag
+            tags = self.tags
+            if tags and tag in _AUTO_CLOSE_END_TAGS:
+                self.autoCloseEnd(tag, node)
+            if tags and tags[-1].startTag.tag == tag and type(tags[-1]) is TagStackEntry:
+                entry = tags.pop()
+                if entry.isOpaque:
+                    self._opaqueCount -= 1
+                if entry.isProd:
+                    self._prodCount -= 1
+                self._tagCounts[tag] -= 1
             else:
-                if node.tag in ("html", "head", "body", "main"):
+                if tag in ("html", "head", "body", "main"):
                     # If your boilerplate closes these for safety,
                     # but they're not actually open,
                     # that's fine
                     return
-                if node.tag in elements.HEADING_ELEMENTS:
+                if tag in elements.HEADING_ELEMENTS:
                     # People put the wrong closing tag on headings all the time.
                     # Auto-close the nearest heading, whatever it is,
                     # and report it as an error.
                     headingStart = self.nearestHeading()
-                    if headingStart and headingStart.startTag.tag != node.tag:
+                    if headingStart and headingStart.startTag.tag != tag:
                         self.virtualCloseUntil(elements.HEADING_ELEMENTS, node)
                         m.die(
                             f"Saw a heading end tag {node}, but the current open heading is <{headingStart.startTag.tag}> (at {headingStart.startTag.loc}).",
@@ -624,12 +656,12 @@ class TagStack:
                 for entry in reversed(self.tags):
                     # If the corresponding start tag exists on the stack, just further
                     # away, close everything between you and the start tag.
-                    if entry.startTag.tag == node.tag and not isinstance(entry, TagStackSyntheticEntry):
+                    if entry.startTag.tag == tag and type(entry) is not TagStackSyntheticEntry:
                         m.die(
                             f"Saw an end tag {node}, but there were unclosed elements remaining before the nearest matching start tag (at {entry.startTag.loc}).\nOpen tags: {', '.join(self.printOpenTags())}",
                             lineNum=node.loc,
                         )
-                        self.virtualCloseUntil([node.tag], node)
+                        self.virtualCloseUntil([tag], node)
                         break
                 else:
                     # Didn't encounter the corresponding start tag, so this is just
@@ -640,14 +672,33 @@ class TagStack:
                         f"Saw an end tag {node}, but there's no open element corresponding to it.{openTagsMsg}",
                         lineNum=node.loc,
                     )
-        elif isinstance(node, (SelfClosedTag, RawElement, SafeElement)):
-            self.autoCloseStart(node.tag, node)
-            if isinstance(node, SelfClosedTag) or node.startTag.attrs.get("bs-datablock-type") != "include":
-                self.verifyDirectParent(node.tag, node.loc)
-        elif isinstance(node, (Text, Comment, Doctype)):
-            pass
-        else:
-            t.assert_never(node)
+            return
+        if (
+            type(node) is RawText
+            or type(node) is SafeText
+            or type(node) is EmphDelim
+            or type(node) is Comment
+            or type(node) is Doctype
+        ):
+            return
+        if type(node) is SelfClosedTag:
+            tag = node.tag
+            if self.tags and tag in _AUTO_CLOSE_START_TAGS:
+                self.autoCloseStart(tag, node)
+            if self.tags or self._blockParents:
+                self.verifyDirectParent(tag, node)
+            return
+        if type(node) is RawElement or type(node) is SafeElement:
+            tag = node.tag
+            if self.tags and tag in _AUTO_CLOSE_START_TAGS:
+                self.autoCloseStart(tag, node)
+            if (self.tags or self._blockParents) and node.startTag.attrs.get("bs-datablock-type") != "include":
+                self.verifyDirectParent(tag, node)
+            return
+        if isinstance(node, (Text, Comment, Doctype)):
+            return
+        msg = f"Unexpected ParserNode subtype: {type(node).__name__}"
+        raise TypeError(msg)
 
     def updateShorthandOpen(self, startTag: StartTag, sigils: tuple[str, str]) -> None:
         """Push a shorthand-backed `StartTag` onto the stack as a scoping barrier."""
@@ -774,17 +825,44 @@ class TagStack:
     def verifyDirectParent(
         self,
         tag: str,
-        loc: str | int,
+        loc: str | int | ParserNode,
         parentContext: tuple[str | None, str | None] | None = None,
     ) -> None:
         """Log a fatal error if `tag` is an invalid direct child of an open `<ul>`, `<ol>`, `<dl>`, or `<dl> > <div>`."""
-        parentTag, grandparentTag = self.directParentContext() if parentContext is None else parentContext
-        if parentTag in ("ol", "ul") and tag not in ("li", "script", "template"):
-            m.die(f"Saw a <{tag}> that's a direct child of a <{parentTag}>", lineNum=loc)
-        elif parentTag == "dl" and tag not in ("dt", "dd", "div", "script", "template"):
-            m.die(f"Saw a <{tag}> that's a direct child of a <dl>", lineNum=loc)
+        if parentContext is None:
+            n = len(self.tags)
+            if self._blockParents and self._blockParents[-1][0] >= n:
+                parentTag: str | None = self._blockParents[-1][1]
+                grandparentTag: str | None = None
+            elif n == 0:
+                return
+            else:
+                parentTag = self.tags[n - 1].startTag.tag
+                if parentTag not in ("ol", "ul", "dl", "div"):
+                    return
+                if parentTag == "div" and n >= 2 and not (self._blockParents and self._blockParents[-1][0] >= n - 1):
+                    grandparentTag = self.tags[n - 2].startTag.tag
+                else:
+                    grandparentTag = None
+        else:
+            parentTag, grandparentTag = parentContext
+        if parentTag in ("ol", "ul"):
+            if tag not in ("li", "script", "template"):
+                m.die(
+                    f"Saw a <{tag}> that's a direct child of a <{parentTag}>",
+                    lineNum=loc.loc if isinstance(loc, ParserNode) else loc,
+                )
+        elif parentTag == "dl":
+            if tag not in ("dt", "dd", "div", "script", "template"):
+                m.die(
+                    f"Saw a <{tag}> that's a direct child of a <dl>",
+                    lineNum=loc.loc if isinstance(loc, ParserNode) else loc,
+                )
         elif parentTag == "div" and grandparentTag == "dl" and tag not in ("dt", "dd", "script", "template"):
-            m.die(f"Saw a <{tag}> that's a direct child of a <dl>'s <div>", lineNum=loc)
+            m.die(
+                f"Saw a <{tag}> that's a direct child of a <dl>'s <div>",
+                lineNum=loc.loc if isinstance(loc, ParserNode) else loc,
+            )
 
     def verifyTagContext(self, node: StartTag) -> None:
         """Log an error if `node` requires an enclosing ancestor element (e.g. `<td>` in `<tr>`/`<table>`) that is missing."""
@@ -794,26 +872,20 @@ class TagStack:
                     m.die(f"Saw a <{node.tag}> that wasn't in a <{parentTag}>", lineNum=node.loc)
 
 
-@dataclass
+@dataclass(slots=True)
 class TagStackEntry:
     """An open element frame on `TagStack` with its cached opacity and CSS-production flags."""
 
     startTag: StartTag
-    opaqueTags: InitVar[set[str]]
+    opaqueTags: InitVar[t.AbstractSet[str]]
     isOpaque: bool = field(init=False)
     isProd: bool = field(init=False)
 
-    def __post_init__(self, opaqueTags: set[str]) -> None:
+    def __post_init__(self, opaqueTags: t.AbstractSet[str]) -> None:
         """Compute `isOpaque` and `isProd` from the element's tag name, classes, and attributes."""
-        if (
-            self.startTag.tag in opaqueTags
-            or self.startTag.tag in elements.DEFAULT_OPAQUE_ELEMENTS
-            or "bs-opaque" in self.startTag.attrs
-        ):
-            self.isOpaque = True
-        else:
-            self.isOpaque = False
-        self.isProd = self.startTag.tag == "pre" and (
+        tag = self.startTag.tag
+        self.isOpaque = tag in opaqueTags or "bs-opaque" in self.startTag.attrs
+        self.isProd = tag == "pre" and (
             "prod" in self.startTag.classes
             or ("class" in self.startTag.attrs and "prod" in unescapeAttr(self.startTag.attrs["class"]).split())
         )
@@ -824,7 +896,7 @@ class TagStackEntry:
         return "<" + self.startTag.tag + ">"
 
 
-@dataclass
+@dataclass(slots=True)
 class TagStackShorthandEntry(TagStackEntry):
     """A `TagStackEntry` representing an inline shorthand (e.g. `[=...=]`) that scopes inner HTML tags."""
 
@@ -836,7 +908,7 @@ class TagStackShorthandEntry(TagStackEntry):
         return self.sigils[0] + "..." + self.sigils[1]
 
 
-@dataclass
+@dataclass(slots=True)
 class TagStackSyntheticEntry(TagStackEntry):
     """A `TagStackEntry` representing a synthetic block container (e.g. Markdown `<ul>`/`<ol>`/`<dl>`).
 
