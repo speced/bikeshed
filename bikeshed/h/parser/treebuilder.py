@@ -85,38 +85,50 @@ def _elementFromNode(node: StartTag | SelfClosedTag) -> Element:
         rareBs: dict[str, str] | None = None
         promotedBs = PROMOTED_BS_ATTRS
         for k, v in rawAttrs.items():
-            if ":" in k:
-                _, _, k = k.partition(":")
             val = unescapeHtml(v) if "&" in v else v
-            c0 = k[0] if k else ""
-            if c0 == "c" and k == "class":
+            if k in promotedBs:
+                if k == "bs-lt":
+                    el.bsLt = val
+                elif k == "bs-autolink-syntax":
+                    el.bsAutolinkSyntax = val
+                elif k == "bs-link-for":
+                    el.bsLinkFor = val
+                elif k == "bs-line-number":
+                    el.lineNumber = val
+                elif k == "bs-nohighlight":
+                    el.bsNohighlight = True
+                elif k == "bs-silently-dedup":
+                    el.bsSilentlyDedup = True
+                elif k == "bs-deco":
+                    el.bsDeco = True
+                elif k == "bs-ignore":
+                    el.bsIgnore = True
+                else:
+                    el.parseContext = val
+            elif k == "class":
                 if el.classes is None:
                     el.classes = set(val.split()) if val else set()
-            elif c0 == "b" and k.startswith("bs-"):
-                if k in promotedBs:
-                    if k == "bs-lt":
-                        el.bsLt = val
-                    elif k == "bs-autolink-syntax":
-                        el.bsAutolinkSyntax = val
-                    elif k == "bs-link-for":
-                        el.bsLinkFor = val
-                    elif k == "bs-nohighlight":
-                        el.bsNohighlight = True
-                    elif k == "bs-silently-dedup":
-                        el.bsSilentlyDedup = True
-                    elif k == "bs-deco":
-                        el.bsDeco = True
-                    elif k == "bs-ignore":
-                        el.bsIgnore = True
-                    elif k == "bs-line-number":
-                        el.lineNumber = val
-                    else:
-                        el.parseContext = val
-                elif rareBs is None:
+            elif k and k[0] == "b" and k.startswith("bs-"):
+                if rareBs is None:
                     rareBs = {k: val}
                 else:
                     rareBs[k] = val
             else:
+                if ":" in k:
+                    _, _, k = k.partition(":")
+                    if k == "class":
+                        if el.classes is None:
+                            el.classes = set(val.split()) if val else set()
+                        continue
+                    if k in promotedBs:
+                        el.set(k, val)
+                        continue
+                    if k and k[0] == "b" and k.startswith("bs-"):
+                        if rareBs is None:
+                            rareBs = {k: val}
+                        else:
+                            rareBs[k] = val
+                        continue
                 if attrs is None:
                     attrs = {k: val}
                 else:
