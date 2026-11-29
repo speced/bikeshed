@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import difflib
 import enum
@@ -11,7 +12,7 @@ import time
 import unittest
 
 import kdl
-from alive_progress import alive_it
+from alive_progress import alive_bar, alive_it
 
 from . import config, metadata, retrieve, t
 from . import messages as m
@@ -182,26 +183,58 @@ def _iterUnitTests(suite: unittest.TestSuite | unittest.TestCase) -> t.Iterator[
         yield suite
 
 
-class _TimingTestResult(unittest.TextTestResult):
+class TimingTestResult(unittest.TextTestResult):
     def __init__(
         self,
         stream: t.Any,
         descriptions: bool,
         verbosity: int,
+        *,
+        onStart: t.Callable[[unittest.TestCase], None] | None = None,
+        onStop: t.Callable[[unittest.TestCase], None] | None = None,
     ) -> None:
         super().__init__(stream, descriptions, verbosity)
         self.times: list[tuple[float, str]] = []
         self._startTimes: dict[str, float] = {}
+        self._onStart = onStart
+        self._onStop = onStop
 
     def startTest(self, test: unittest.TestCase) -> None:
         super().startTest(test)
         self._startTimes[test.id()] = time.perf_counter()
+        if self._onStart is not None:
+            self._onStart(test)
 
     def stopTest(self, test: unittest.TestCase) -> None:
         start = self._startTimes.pop(test.id(), None)
         if start is not None:
             self.times.append((time.perf_counter() - start, test.id()))
+        if self._onStop is not None:
+            self._onStop(test)
         super().stopTest(test)
+
+
+class ProgressTestRunner(unittest.TextTestRunner):
+    def __init__(
+        self,
+        *,
+        stream: t.Any,
+        verbosity: int = 1,
+        onStart: t.Callable[[unittest.TestCase], None] | None = None,
+        onStop: t.Callable[[unittest.TestCase], None] | None = None,
+    ) -> None:
+        super().__init__(stream=stream, verbosity=verbosity)
+        self._onStart = onStart
+        self._onStop = onStop
+
+    def _makeResult(self) -> TimingTestResult:
+        return TimingTestResult(
+            self.stream,
+            self.descriptions,
+            self.verbosity,
+            onStart=self._onStart,
+            onStop=self._onStop,
+        )
 
 
 def _unitTestSearchTarget(testCase: unittest.TestCase) -> str:
@@ -239,19 +272,29 @@ def runUnitTests(filters: TestFilter, profile: bool = False) -> tuple[bool, int]
 
     suite = unittest.TestSuite(tests)
     buf = io.StringIO()
-    runner = unittest.TextTestRunner(stream=buf, verbosity=1, resultclass=_TimingTestResult)
     start = time.perf_counter()
-    with m.newMessageState(
-        fh=io.StringIO(),
-        printMode="plain",
-        dieOn="nothing",
-        silent=False,
-        printOn="everything",
-    ) as _:
-        result = runner.run(suite)
+    with alive_bar(len(tests), dual_line=True, length=20) as progress:
+
+        def onStart(test: unittest.TestCase) -> None:
+            with contextlib.suppress(UnicodeEncodeError):
+                progress.text(test.id())
+
+        def onStop(_test: unittest.TestCase) -> None:
+            with contextlib.suppress(UnicodeEncodeError):
+                progress()  # pylint: disable=not-callable
+
+        runner = ProgressTestRunner(stream=buf, verbosity=1, onStart=onStart, onStop=onStop)
+        with m.newMessageState(
+            fh=io.StringIO(),
+            printMode="plain",
+            dieOn="nothing",
+            silent=False,
+            printOn="everything",
+        ) as _:
+            result = runner.run(suite)
     elapsed = time.perf_counter() - start
 
-    if profile and isinstance(result, _TimingTestResult):
+    if profile and isinstance(result, TimingTestResult):
         printProfile(result.times)
 
     if result.wasSuccessful():

@@ -1,0 +1,678 @@
+from __future__ import annotations
+
+import datetime
+import io
+import unittest
+from unittest import mock
+
+from bikeshed import InputSource, Spec, boilerplate, fingerprinting, h, metadata, retrieve, t
+from bikeshed import messages as m
+from bikeshed.h.dom import E
+from bikeshed.h.tree import DocumentIndex, Element
+from bikeshed.metadata import parsers
+
+
+def _preprocessSpec(bsText: str) -> tuple[Spec, str]:
+    """Preprocess an in-memory Bikeshed spec and return `(doc, consoleOutput)`. Caller must close `doc`."""
+    buf = io.StringIO()
+    with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+        doc = Spec(
+            inputSource=InputSource.StringInputSource(bsText, sourceName="<unit-test>"),
+            fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+            testing=True,
+        )
+        assert doc.mdBaseline is not None
+        doc.mdBaseline.addData("Boilerplate", "omit feedback-header, omit generator, omit document-revision")
+        doc.mdBaseline.addData("Repository", "test/test")
+        doc.mdBaseline.addData("Date", "1970-01-01")
+        doc.preprocess()
+    return doc, buf.getvalue()
+
+
+class TestParseEditor(unittest.TestCase):
+    """Covers editor metadata parsing permutations (formerly manual tests metadata001-011, metadata013)."""
+
+    def test_editor_permutations(self) -> None:
+        cases: list[tuple[str, dict[str, str | None]]] = [
+            (
+                "Example Editor",
+                {"name": "Example Editor", "w3cid": None, "org": None, "orglink": None, "link": None, "email": None},
+            ),
+            (
+                "Example Editor, Company",
+                {
+                    "name": "Example Editor",
+                    "w3cid": None,
+                    "org": "Company",
+                    "orglink": None,
+                    "link": None,
+                    "email": None,
+                },
+            ),
+            (
+                "Example Editor, http://example.com",
+                {
+                    "name": "Example Editor",
+                    "w3cid": None,
+                    "org": None,
+                    "orglink": None,
+                    "link": "http://example.com",
+                    "email": None,
+                },
+            ),
+            (
+                "Example Editor, foo@example.com",
+                {
+                    "name": "Example Editor",
+                    "w3cid": None,
+                    "org": None,
+                    "orglink": None,
+                    "link": None,
+                    "email": "foo@example.com",
+                },
+            ),
+            (
+                "Example Editor, http://example.com, foo@example.com",
+                {
+                    "name": "Example Editor",
+                    "w3cid": None,
+                    "org": None,
+                    "orglink": None,
+                    "link": "http://example.com",
+                    "email": "foo@example.com",
+                },
+            ),
+            (
+                "Example Editor, foo@example.com, http://example.com",
+                {
+                    "name": "Example Editor",
+                    "w3cid": None,
+                    "org": None,
+                    "orglink": None,
+                    "link": "http://example.com",
+                    "email": "foo@example.com",
+                },
+            ),
+            (
+                "Example Editor, Company, http://example.com",
+                {
+                    "name": "Example Editor",
+                    "w3cid": None,
+                    "org": "Company",
+                    "orglink": None,
+                    "link": "http://example.com",
+                    "email": None,
+                },
+            ),
+            (
+                "Example Editor, Company, foo@example.com",
+                {
+                    "name": "Example Editor",
+                    "w3cid": None,
+                    "org": "Company",
+                    "orglink": None,
+                    "link": None,
+                    "email": "foo@example.com",
+                },
+            ),
+            (
+                "Example Editor, Company, http://example.com, foo@example.com",
+                {
+                    "name": "Example Editor",
+                    "w3cid": None,
+                    "org": "Company",
+                    "orglink": None,
+                    "link": "http://example.com",
+                    "email": "foo@example.com",
+                },
+            ),
+            (
+                "Example Editor, Company, foo@example.com, http://example.com",
+                {
+                    "name": "Example Editor",
+                    "w3cid": None,
+                    "org": "Company",
+                    "orglink": None,
+                    "link": "http://example.com",
+                    "email": "foo@example.com",
+                },
+            ),
+            (
+                "Example Editor, Company http://example.com/company",
+                {
+                    "name": "Example Editor",
+                    "w3cid": None,
+                    "org": "Company",
+                    "orglink": "http://example.com/company",
+                    "link": None,
+                    "email": None,
+                },
+            ),
+            (
+                'Example Editor, <a href="http://example.com/company">Company</a>',
+                {
+                    "name": "Example Editor",
+                    "w3cid": None,
+                    "org": '<a href="http://example.com/company">Company</a>',
+                    "orglink": None,
+                    "link": None,
+                    "email": None,
+                },
+            ),
+            (
+                "Example Editor 12345, Megacorp, test@example.test",
+                {
+                    "name": "Example Editor",
+                    "w3cid": "12345",
+                    "org": "Megacorp",
+                    "orglink": None,
+                    "link": None,
+                    "email": "test@example.test",
+                },
+            ),
+            (
+                "Example Editor, Megacorp, w3cid 67890",
+                {
+                    "name": "Example Editor",
+                    "w3cid": "67890",
+                    "org": "Megacorp",
+                    "orglink": None,
+                    "link": None,
+                    "email": None,
+                },
+            ),
+        ]
+        for raw, expected in cases:
+            with self.subTest(editor=raw):
+                self.assertEqual(parsers.parseEditor("Editor", raw, 1), [expected])
+
+    def test_invalid_editor_logs_error(self) -> None:
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            res = parsers.parseEditor("Editor", "Name, Org1, Org2, Org3", 1)
+        self.assertEqual(res, [])
+        self.assertIn("'Editor' format is", buf.getvalue())
+
+    def test_editor_rendering_in_metadata_section(self) -> None:
+        bs = """<h1>Foo</h1>
+<pre class=metadata>
+Group: test
+Shortname: foo
+Level: 1
+Status: LS
+ED: http://example.com/foo
+Abstract: Test
+Editor: Editor One 12345, Megacorp http://example.com/co, http://example.com/ed, ed@example.com
+Editor: Editor Two, <a href="http://example.com/company">Company</a>
+</pre>
+"""
+        doc, console = _preprocessSpec(bs)
+        with doc:
+            self.assertEqual(console, "")
+            dds = h.findAll("div[data-fill-with=spec-metadata] dd.editor", doc)
+            self.assertEqual(len(dds), 2)
+            self.assertEqual(dds[0].get("data-editor-id"), "12345")
+            html0 = h.innerHTML(dds[0])
+            self.assertIn('href="http://example.com/ed"', html0)
+            self.assertIn('href="http://example.com/co"', html0)
+            self.assertIn('href="mailto:ed@example.com"', html0)
+            # HTML in org is escaped rather than injected as raw HTML
+            html1 = h.innerHTML(dds[1])
+            self.assertIn('&lt;a href="http://example.com/company"&gt;Company&lt;/a&gt;', html1)
+
+
+class TestMetadataParsingAndRendering(unittest.TestCase):
+    """Covers metadata012, 014-020, metadata-order001, merge-metadata001."""
+
+    def test_multiline_metadata_paragraphs(self) -> None:
+        text = """<pre class=metadata>
+Title: Foo
+Shortname: foo
+Group: test
+Status: LS
+ED: http://example.com/foo
+Editor: Example Editor
+Abstract: Test multi-line metadatas.
+ Second line of the paragraph.
+
+ Second paragraph in the abstract.
+ And second line in the second paragraph.
+</pre>
+"""
+        md = metadata.parse(text)
+        self.assertEqual(
+            md.abstract,
+            [
+                "Test multi-line metadatas.",
+                "Second line of the paragraph.",
+                "",
+                "Second paragraph in the abstract.",
+                "And second line in the second paragraph.",
+            ],
+        )
+        doc, console = _preprocessSpec(text)
+        with doc:
+            self.assertEqual(console, "")
+            absPs = h.findAll("div[data-fill-with=abstract] p", doc)
+            self.assertEqual(len(absPs), 2)
+            self.assertIn("Second line of the paragraph.", absPs[0].textContent())
+            self.assertIn("And second line in the second paragraph.", absPs[1].textContent())
+
+    def test_custom_metadata_order_and_merging_and_level_macros(self) -> None:
+        bs = """<h1>Foo</h1>
+<pre class=metadata>
+Group: test
+Shortname: foo
+Level: 2.1
+Status: LS
+ED: http://example.com/foo
+Abstract: Test
+Editor: Example Editor
+!This version: extra-version
+!Foo: Foo
+!Bar: Bar
+!Baz: Baz
+!Aaa: Aaa
+!Aaa: Bbb
+!Zzz: Zzz
+</pre>
+
+<p id=macros>[VSHORTNAME] / [LEVEL]</p>
+"""
+        doc, console = _preprocessSpec(bs)
+        with doc:
+            self.assertEqual(console, "")
+            p = h.find("#macros", doc)
+            assert p is not None
+            self.assertEqual(p.textContent(), "foo-2.1 / 2.1")
+
+            metaDl = h.find("div[data-fill-with=spec-metadata] dl", doc)
+            assert metaDl is not None
+            dtTexts = [dt.textContent().rstrip(":") for dt in h.findByTag(metaDl, "dt")]
+            self.assertEqual(dtTexts, ["This version", "Editor", "Foo", "Bar", "Baz", "Aaa", "Zzz"])
+            # !This version merged as a second <dd> under "This version"
+            children = metaDl.elementChildren()
+            self.assertEqual(children[0].tag, "dt")
+            self.assertEqual(children[1].tag, "dd")
+            self.assertEqual(children[2].tag, "dd")
+            self.assertEqual(children[2].textContent(), "extra-version")
+            # Repeated !Aaa produces two <dd> entries
+            aaaIdx = [el.textContent() for el in children].index("Aaa:")
+            self.assertEqual(children[aaaIdx + 1].textContent(), "Aaa")
+            self.assertEqual(children[aaaIdx + 2].textContent(), "Bbb")
+
+    def test_metadata_order_and_include_and_inline_html(self) -> None:
+        bs = """<pre class='metadata'>
+Title: Test
+Shortname: your-spec
+Level: 1
+Status: LS
+Group: test
+URL: http://example.com/url-this-spec-will-live-at
+Editor: Your Name
+Abstract: Test
+Version History: http://example.com/foo
+!Foo: some foo
+!Bar: link to [[#intro]] <b>bold</b> bar <b>more bold</b> more bar
+!Bar2: link to [[#intro]] <b>bold</b> bar <b>more bold</b> more bar
+!Baz: some baz
+!Version History: foo <b>bold</b> bar <b>more bold</b> baz
+Metadata Include: Foo no, Editor no, Baz yes
+Metadata Order: Version History, Bar, *, !*
+</pre>
+
+Introduction {#intro}
+=====================
+"""
+        doc, console = _preprocessSpec(bs)
+        with doc:
+            self.assertEqual(console, "")
+            metaDl = h.find("div[data-fill-with=spec-metadata] dl", doc)
+            assert metaDl is not None
+            dtTexts = [dt.textContent().rstrip(":") for dt in h.findByTag(metaDl, "dt")]
+            self.assertEqual(dtTexts, ["Version History", "Bar", "This version", "Bar2", "Baz"])
+            # Check mixed inline elements and section link in Bar
+            barDd = metaDl.elementChildren()[4]
+            self.assertEqual(barDd.tag, "dd")
+            inlines = h.findAll("a, b", barDd)
+            self.assertEqual([c.tag for c in inlines], ["a", "b", "b"])
+            self.assertEqual(inlines[0].get("href"), "#intro")
+
+    def test_tr_ed_and_canonical_url_variants(self) -> None:
+        # ED with TR link -> canonical defaults to TR
+        bsEd = """<h1>Foo</h1>
+<pre class=metadata>
+Group: test
+Shortname: foo
+Level: 1
+Status: LS
+ED: http://example.com/foo
+TR: https://example.com/TR/foo
+Abstract: Test TR link from ED.
+Editor: Example Editor
+</pre>
+"""
+        doc, console = _preprocessSpec(bsEd)
+        with doc:
+            self.assertEqual(console, "")
+            canon = h.find("link[rel=canonical]", doc)
+            assert canon is not None
+            self.assertEqual(canon.get("href"), "https://example.com/TR/foo")
+            self.assertIn("Latest published version:", h.find("div[data-fill-with=spec-metadata]", doc).textContent())  # type: ignore[union-attr]
+
+        # WD with Canonical URL: ED
+        bsWd = """<pre class=metadata>
+Title: Foo
+Group: csswg
+Shortname: foo
+Level: 1
+Status: WD
+Work Status: testing
+ED: http://example.com/foo
+TR: https://example.com/TR/foo
+Canonical URL: ED
+Abstract: Test ED link from WD.
+Editor: Example Editor
+</pre>
+"""
+        docWd, _ = _preprocessSpec(bsWd)
+        with docWd:
+            canon = h.find("link[rel=canonical]", docWd)
+            assert canon is not None
+            self.assertEqual(canon.get("href"), "http://example.com/foo")
+            metaText = h.find("div[data-fill-with=spec-metadata]", docWd).textContent()  # type: ignore[union-attr]
+            self.assertIn("Editor's Draft:", metaText)
+            self.assertIn("https://www.w3.org/TR/1970/WD-foo-1-19700101/", metaText)
+
+        # Unleveled WD with explicit Canonical URL
+        bsUnleveled = """<pre class=metadata>
+Title: Foo
+Group: csswg
+Shortname: foo
+Level: None
+Status: WD
+Work Status: testing
+ED: http://example.com/foo
+TR: https://example.com/TR/foo
+Canonical URL: http://example.com/
+Abstract: Test unleveled WD.
+Editor: Example Editor
+</pre>
+"""
+        docUn, _ = _preprocessSpec(bsUnleveled)
+        with docUn:
+            canon = h.find("link[rel=canonical]", docUn)
+            assert canon is not None
+            self.assertEqual(canon.get("href"), "http://example.com/")
+            metaText = h.find("div[data-fill-with=spec-metadata]", docUn).textContent()  # type: ignore[union-attr]
+            self.assertIn("https://www.w3.org/TR/1970/WD-foo-19700101/", metaText)
+
+    def test_multiple_metadata_blocks_and_late_metadata_error(self) -> None:
+        bsMulti = """<!--
+<pre class=metadata>
+Title: Commented-out metadata
+</pre>
+<h1>Commented-out heading</h1>
+-->
+<h1>Fallback Heading</h1>
+<pre class=metadata>
+Group: test
+Shortname: multi
+Level: 1
+Status: LS
+ED: http://example.com/multi
+Abstract: Test
+Editor: Example Editor
+</pre>
+<pre class=metadata>
+Title: Overridden Title
+</pre>
+<xmp><pre class=metadata>Title: Inside XMP</pre></xmp>
+```html
+<pre class=metadata>Title: Inside Fence</pre>
+```
+<style>/* <pre class=metadata>Title: Inside Style</pre> */</style>
+<script>/* <pre class=metadata>Title: Inside Script</pre> */</script>
+"""
+        doc, console = _preprocessSpec(bsMulti)
+        with doc:
+            self.assertEqual(console, "")
+            self.assertEqual(doc.md.title, "Overridden Title")
+
+        # Late metadata block past the 16 KB front-of-document scan limit emits a fatal error,
+        # while a late <xmp> containing a metadata example does not.
+        filler = ("Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor.\n") * 250
+        bsLate = (
+            """<pre class=metadata>
+Title: Late Metadata Test
+Group: test
+Shortname: late
+Level: 1
+Status: LS
+ED: http://example.com/late
+Abstract: Test
+Editor: Example Editor
+</pre>
+"""
+            + filler
+            + "\n<xmp>\n<pre class=metadata>\nTitle: Inside Late XMP\n</pre>\n</xmp>\n"
+            + "\n<pre class=metadata>\nTitle: Too Late Title\n</pre>\n"
+        )
+        docLate, consoleLate = _preprocessSpec(bsLate)
+        with docLate:
+            self.assertEqual(docLate.md.title, "Late Metadata Test")
+            self.assertIn("Found a metadata block too far down in the document", consoleLate)
+            self.assertEqual(consoleLate.count("too far down"), 1)
+
+
+class TestExpiryNotice(unittest.TestCase):
+    """Covers metadata-expires001-006 deterministically without depending on wall-clock year."""
+
+    def _checkExpiry(self, expiresVal: str, *, fakeToday: datetime.date) -> tuple[bool, bool]:
+        bs = f"""<pre class=metadata>
+Title: test
+Group: test
+Shortname: test
+Status: LS
+Editor: Someone
+Abstract: Test
+Date: 1970-01-01
+Expires: {expiresVal}
+</pre>
+Body text.
+"""
+
+        class _FixedDatetime(datetime.datetime):
+            @classmethod
+            def utcnow(cls) -> t.Self:
+                return cls(fakeToday.year, fakeToday.month, fakeToday.day)
+
+        with mock.patch.object(boilerplate, "datetime", _FixedDatetime):
+            doc, console = _preprocessSpec(bs)
+        with doc:
+            self.assertEqual(console, "")
+            return doc.body.hasClass("warning-expired"), doc.body.hasClass("warning-expires")
+
+    def test_expiry_modes(self) -> None:
+        today = datetime.date(2025, 6, 1)
+        # Expired on publication date
+        self.assertEqual(self._checkExpiry("1970-01-01", fakeToday=today), (True, False))
+        # Expires in the future
+        self.assertEqual(self._checkExpiry("2030-01-01", fakeToday=today), (False, True))
+        # Short ISO duration (1970-01-01 + 1 week < today)
+        self.assertEqual(self._checkExpiry("P1W", fakeToday=today), (True, False))
+        # Long ISO duration (1970-01-01 + 60 years > today)
+        self.assertEqual(self._checkExpiry("P60Y", fakeToday=today), (False, True))
+        # Never expires
+        self.assertEqual(self._checkExpiry("never", fakeToday=today), (False, False))
+        # Expired before publication date
+        self.assertEqual(self._checkExpiry("1960-01-01", fakeToday=today), (True, False))
+
+
+class TestPreviousVersions(unittest.TestCase):
+    """Covers previous-versions-001 through previous-versions-007."""
+
+    BIBLIO_BLOCK = """
+<pre class=biblio>
+{
+    "foo-bar-1": {
+        "href": "http://www.w3.org/TR/foo-bar-1/",
+        "title": "Foo Bar Level 1"
+    },
+    "foo-bar-1-20100102": {
+        "href": "http://www.w3.org/TR/CR-foo-bar-1-20100102/",
+        "title": "Foo Bar Level 1"
+    },
+    "foo-bar-1-20200202": {
+        "href": "http://www.w3.org/TR/CR-foo-bar-1-20200202/",
+        "title": "Foo Bar Level 1"
+    },
+    "foo-bar-2": {
+        "href": "http://www.w3.org/TR/foo-bar-2/",
+        "title": "Foo Bar Level 2"
+    },
+    "foo-bar-2-20100102": {
+        "href": "http://www.w3.org/TR/CR-foo-bar-2-20100102/",
+        "title": "Foo Bar Level 2"
+    }
+}
+</pre>
+"""
+
+    def _runPrevVersion(self, shortname: str, level: str, prevLines: str) -> tuple[list[str], str]:
+        bs = f"""<pre class=metadata>
+Title: Foo
+Group: test
+Shortname: {shortname}
+Level: {level}
+Status: LS
+ED: http://example.com/foo
+Abstract: Test
+Editor: Example Editor
+{prevLines}
+</pre>
+""" + self.BIBLIO_BLOCK
+        doc, console = _preprocessSpec(bs)
+        with doc:
+            prevLinks = [a.get("href") or "" for a in h.findAll("div[data-fill-with=spec-metadata] a[rel=prev]", doc)]
+        return prevLinks, console
+
+    def test_previous_version_biblio_resolution(self) -> None:
+        # 001: unleveled 'foo-bar' has no dated biblio entry -> fatal error, no prev link
+        links, console = self._runPrevVersion("foo", "1", "Previous Version: from biblio foo-bar")
+        self.assertEqual(links, [])
+        self.assertIn("couldn't find a dated biblio reference for foo-bar", console)
+
+        # 002: explicit leveled 'foo-bar-1' picks latest date (20200202)
+        links, console = self._runPrevVersion("foo", "1", "Previous Version: from biblio foo-bar-1")
+        self.assertEqual(links, ["http://www.w3.org/TR/CR-foo-bar-1-20200202/"])
+        self.assertNotIn("FATAL ERROR", console)
+
+        # 003: explicit leveled 'foo-bar-2' picks level 2 dated entry
+        links, _ = self._runPrevVersion("foo", "1", "Previous Version: from biblio foo-bar-2")
+        self.assertEqual(links, ["http://www.w3.org/TR/CR-foo-bar-2-20100102/"])
+
+        # 004: implicit 'from biblio' uses spec's vshortname ('foo-bar-1')
+        links, _ = self._runPrevVersion("foo-bar", "1", "Previous Version: from biblio")
+        self.assertEqual(links, ["http://www.w3.org/TR/CR-foo-bar-1-20200202/"])
+
+        # 005: implicit 'from biblio' when spec has no matching dated entry -> fatal error
+        links, console = self._runPrevVersion("foo-bar", "3", "Previous Version: from biblio")
+        self.assertEqual(links, [])
+        self.assertIn("couldn't find a dated biblio reference for foo-bar-3", console)
+
+        # 006: without Previous Version metadata, nothing is generated even if biblio matches
+        links, _ = self._runPrevVersion("foo-bar", "1", "")
+        self.assertEqual(links, [])
+
+        # 007: manual URLs and 'from biblio' can be mixed in order
+        mixed = (
+            "Previous Version: https://example.com/first\n"
+            + "Previous Version: from biblio\n"
+            + "Previous Version: https://example.com/third"
+        )
+        links, _ = self._runPrevVersion("foo-bar", "1", mixed)
+        self.assertEqual(
+            links,
+            [
+                "https://example.com/first",
+                "http://www.w3.org/TR/CR-foo-bar-1-20200202/",
+                "https://example.com/third",
+            ],
+        )
+
+
+class TestTrackingVector(unittest.TestCase):
+    """Covers fingerprinting metadata options (formerly fingerprint001-006)."""
+
+    def _runFingerprint(self, **mdOverrides: object) -> Element:
+        root = Element("html")
+        DocumentIndex(root, building=False)
+        body = Element("body")
+        root.appendChild(Element("head"), body)
+        p = E.p({"bs-tracking-vector": ""}, "Some tracking text.")
+        body.appendChild(p)
+
+        md = metadata.MetadataManager()
+        md.trackingVectorClass = "fingerprinting-vector"
+        md.trackingVectorImage = None
+        md.trackingVectorImageWidth = "46"
+        md.trackingVectorImageHeight = "64"
+        md.trackingVectorAltText = "(This is a tracking vector.)"
+        md.trackingVectorTitle = "There is a tracking vector here."
+        for k, v in mdOverrides.items():
+            setattr(md, k, v)
+
+        class _Doc:
+            def __init__(self) -> None:
+                self.document = root
+                self.body = body
+                self.md = md
+
+        fingerprinting.addTrackingVector(_Doc())  # type: ignore[arg-type]
+        return body
+
+    def test_tracking_vector_options(self) -> None:
+        # Default SVG sprite + <use>
+        body = self._runFingerprint()
+        self.assertIsNotNone(h.find("svg defs path#b732b3fe", body))
+        link = h.find("p > a.fingerprinting-vector", body)
+        assert link is not None
+        useEl = h.find("svg > use", link)
+        assert useEl is not None
+        self.assertEqual(useEl.get("href"), "#b732b3fe")
+
+        # Tracking Vector Class: none disables injection entirely
+        bodyOff = self._runFingerprint(trackingVectorClass=None)
+        self.assertIsNone(h.find("a", bodyOff))
+        self.assertIsNone(h.find("svg", bodyOff))
+
+        # Custom class name
+        bodyCls = self._runFingerprint(trackingVectorClass="foo")
+        self.assertIsNotNone(h.find("p > a.foo", bodyCls))
+
+        # Custom image URL + dimensions + alt text -> <img> and no hidden SVG sprite
+        bodyImg = self._runFingerprint(
+            trackingVectorImage="https://xanthir.com/pony",
+            trackingVectorImageWidth="100",
+            trackingVectorImageHeight="100",
+            trackingVectorAltText="You're welcome!",
+        )
+        self.assertIsNone(h.find("svg", bodyImg))
+        img = h.find("p > a > img", bodyImg)
+        assert img is not None
+        self.assertEqual(img.get("src"), "https://xanthir.com/pony")
+        self.assertEqual(img.get("width"), "100")
+        self.assertEqual(img.get("height"), "100")
+        self.assertEqual(img.get("alt"), "You're welcome!")
+
+        # Custom title with HTML/script is safely serialized as escaped text in <title>
+        bodyTitle = self._runFingerprint(trackingVectorTitle='Custom <script>alert("xss")</script>.')
+        titleEl = h.find("p > a > svg > title", bodyTitle)
+        assert titleEl is not None
+        self.assertEqual(titleEl.textContent(), 'Custom <script>alert("xss")</script>.')
+        self.assertIn("&lt;script&gt;", h.innerHTML(titleEl))
+
+
+if __name__ == "__main__":
+    unittest.main()

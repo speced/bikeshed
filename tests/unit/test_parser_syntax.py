@@ -1,0 +1,587 @@
+from __future__ import annotations
+
+import io
+import textwrap
+import unittest
+
+from bikeshed import InputSource, Spec, datablocks, h, retrieve
+from bikeshed import messages as m
+from bikeshed.h.parser.main import initialDocumentParse
+from bikeshed.h.parser.stream import ParseConfig
+from bikeshed.h.parser.treebuilder import buildDocument
+from bikeshed.h.tree import Element
+
+
+def _parseDoc(
+    src: str,
+    *,
+    markdownBlock: bool = True,
+    markdownBlockquotes: bool = True,
+    markdownInline: bool = True,
+    markdownEscapes: bool = True,
+    macrosInAutolinks: bool = False,
+    macros: dict[str, str] | None = None,
+    css: bool = True,
+    dfn: bool = True,
+    idl: bool = True,
+    biblio: bool = True,
+    indent: int = 4,
+) -> tuple[Element, str]:
+    cfg = ParseConfig(
+        biblio=biblio,
+        css=css,
+        dfn=dfn,
+        idl=idl,
+        macrosInAutolinks=macrosInAutolinks,
+        markdownBlock=markdownBlock,
+        markdownBlockquotes=markdownBlockquotes,
+        markdownBlockquotesExplicit=markdownBlockquotes,
+        markdownInline=markdownInline,
+        markdownEscapes=markdownEscapes,
+        indent=indent,
+        macros=macros or {},
+    )
+    buf = io.StringIO()
+    with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+        nodes = initialDocumentParse(src, cfg)
+        _, _, body = buildDocument(nodes)
+    return body, buf.getvalue()
+
+
+def _preprocessSpec(bsText: str) -> tuple[Spec, str]:
+    buf = io.StringIO()
+    with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+        doc = Spec(
+            inputSource=InputSource.StringInputSource(bsText, sourceName="<unit-test>"),
+            fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+            testing=True,
+        )
+        assert doc.mdBaseline is not None
+        doc.mdBaseline.addData("Boilerplate", "omit feedback-header, omit generator, omit document-revision")
+        doc.mdBaseline.addData("Repository", "test/test")
+        doc.mdBaseline.addData("Date", "1970-01-01")
+        doc.preprocess()
+    return doc, buf.getvalue()
+
+
+class TestCharacterEscapes(unittest.TestCase):
+    """Covers escapes001."""
+
+    def test_valid_and_invalid_character_references(self) -> None:
+        src = textwrap.dedent(
+            """\
+            Named: &lt;&gt;
+
+            Numeric: &#91;&#93; &#x5b;&#x5d;
+
+            Bikeshed: &bs[;&bs]; &bs<<;a&bs->;b&bs>>;
+
+            BadStd: &#invalid; &#xinvalid; &unknown;
+            BadSemi: &#1234 &#x1234 &copy
+            BadBs: &bs; &bsfoo; &bs[ unclosed
+            """,
+        )
+        body, console = _parseDoc(src, css=False)
+        ps = [p.textContent().strip() for p in h.findByTag(body, "p")]
+        self.assertEqual(ps[0], "Named: <>")
+        self.assertEqual(ps[1], "Numeric: [] []")
+        self.assertEqual(ps[2], "Bikeshed: [] «a→b»")
+
+        for expected in [
+            "no decimal digits follow it",
+            "no hex digits follow it",
+            "'&unknown; isn't a valid character reference",
+            "Char ref '&#1234' didn't end in ;",
+            "Char ref '&#x1234' didn't end in ;",
+            "Character reference '&copy' didn't end in ;",
+            "&bs; isn't a valid Bikeshed character reference",
+            "&bsfoo; isn't a valid Bikeshed character reference",
+        ]:
+            self.assertIn(expected, console)
+
+
+class TestCommentsDoctypesAttrsAndLines(unittest.TestCase):
+    """Covers comments001, parsing001, parsing-links001, doctype001, line-count-001."""
+
+    def test_comments_stripped_in_all_positions(self) -> None:
+        src = textwrap.dedent(
+            """\
+            (before) <!-- (in) --> (after) <b>(el)</b>
+
+            foo
+            <!--
+            multi
+            -->
+            bar
+
+            foo<!--
+            inline-multi
+            -->baz
+            """,
+        )
+        body, console = _parseDoc(src, css=False)
+        self.assertEqual(console, "")
+        text = body.textContent()
+        self.assertIn("(before)  (after) (el)", text)
+        self.assertNotIn("(in)", text)
+        self.assertNotIn("multi", text)
+        self.assertIn("foobaz", text)
+
+    def test_multiline_attributes_and_link_ampersand_escaping(self) -> None:
+        # parsing001: multiline attributes on normal, pre-nested, and void elements
+        attrSrc = '<p title="one\n\n\t* two\n\n\t">foo</p>\n\n<input title="a\n\n* b\n\nc">\n'
+        body, console = _parseDoc(attrSrc, css=False)
+        self.assertEqual(console, "")
+        p = h.findFirstByTag(body, "p")
+        inp = h.findFirstByTag(body, "input")
+        assert p is not None and inp is not None
+        self.assertIn("* two", p.get("title") or "")
+        self.assertIn("* b", inp.get("title") or "")
+
+        # parsing-links001: all escaping styles yield identical URL query string
+        linkSrc = textwrap.dedent(
+            r"""
+            [a](https://example.com/?arg1=foo&amp;arg2=bar)
+
+            [b](https://example.com/?arg1=foo&bs&;arg2=bar)
+
+            [c](https://example.com/?arg1=foo\&arg2=bar)
+
+            [d](https://example.com/?arg1=foo&arg2=bar)
+
+            <a href="https://example.com/?arg1=foo&amp;arg2=bar">e</a>
+
+            <a href="https://example.com/?arg1=foo&bs&;arg2=bar">f</a>
+
+            <a href="https://example.com/?arg1=foo&arg2=bar">g</a>
+            """.strip(),
+        )
+        linkBody, linkConsole = _parseDoc(linkSrc, css=False)
+        self.assertEqual(linkConsole, "")
+        hrefs = [a.get("href") for a in h.findByTag(linkBody, "a")]
+        self.assertEqual(hrefs, ["https://example.com/?arg1=foo&arg2=bar"] * 7)
+
+    def test_doctypes_and_processing_instructions_with_line_tracking(self) -> None:
+        src = textwrap.dedent(
+            """\
+            <!doctype html>
+
+            <!DOCTYPE HTML>
+
+            <!doctype>
+
+            <?xml version="1.0"?>
+            <!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+            <svg width="10" height="10"></svg>
+
+            <!DOCTYPE html
+              PUBLIC "-//W3C//DTD HTML 4.01//EN"
+              "http://www.w3.org/TR/html4/strict.dtd">
+
+            After multiline doctype: <?pi?>
+            """,
+        )
+        body, console = _parseDoc(src, css=False)
+        self.assertIsNotNone(h.findFirstByTag(body, "svg"))
+        # Leading <!doctype html> at start of document is allowed; the 3 later HTML doctypes error.
+        self.assertEqual(console.count("Bikeshed markup does not use a doctype."), 3)
+        self.assertIn("Inline SVG fragments must not include a doctype", console)
+        self.assertIn("LINE 7:1: XML Processing Instructions are invalid in HTML.", console)
+        self.assertIn("LINE 15:26: XML Processing Instructions are invalid in HTML.", console)
+
+    def test_source_line_numbers_across_multiline_tags_and_emdashes(self) -> None:
+        src = (
+            "<div\n"
+            + ("\n" * 6)
+            + "\t></div>\n\n"
+            + "'foo'\n\n"
+            + "a--\nb--\nc--\n\n"
+            + "'baz'\n\n"
+            + "Heading {#h}\n=======\n"
+            + "'qux'\n"
+        )
+        body, console = _parseDoc(src)
+        self.assertEqual(console, "")
+        links = h.findByTag(body, "a")
+        self.assertEqual([a.bsLt for a in links], ["foo", "baz", "qux"])
+        self.assertEqual([a.lineNumber for a in links], ["10:1", "16:1", "20:1"])
+
+
+class TestIndentInferenceAndInfoTree(unittest.TestCase):
+    """Covers indent001, indent002, indent003."""
+
+    def test_parseInfoTree_indent_detection_and_errors(self) -> None:
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            t4 = datablocks.parseInfoTree(
+                ["urlPrefix: https://a/", "    type: dfn", "        text: x"],
+            )
+            t2 = datablocks.parseInfoTree(
+                ["urlPrefix: https://b/", "  type: dfn", "    text: y"],
+            )
+            tTab = datablocks.parseInfoTree(
+                ["urlPrefix: https://c/", "\ttype: dfn", "\t\ttext: z"],
+            )
+            tBase = datablocks.parseInfoTree(
+                ["  urlPrefix: https://d/", "      type: dfn", "          text: w"],
+            )
+            datablocks.parseInfoTree(
+                ["urlPrefix: https://bad/", "    type: dfn", "      text: bad4"],
+                lineNum=40,
+            )
+        self.assertEqual(len(t4), 1)
+        self.assertEqual(len(t2), 1)
+        self.assertEqual(len(tTab), 1)
+        self.assertEqual(len(tBase), 1)
+        self.assertIn("inconsistent indentation; use tabs or 4 spaces", buf.getvalue())
+
+    def test_spec_indent_inference_space_tab_and_explicit(self) -> None:
+        # Space-indented doc (indent001): infers 2-space indent and reports space counts on under-indent
+        many2Space = "\n".join(f"  <span>{i}</span>" for i in range(60))
+        bsSpace = """<pre class=metadata>
+Title: Space Indent
+Group: test
+Shortname: s-ind
+Level: 1
+Status: LS
+ED: http://example.com/s
+Abstract: Test
+Editor: Example Editor
+Markup Shorthands: markdown yes
+</pre>
+
+* under-indented level 1
+ one space
+
+* outer
+  * under-indented level 2
+   three spaces
+
+<div>
+""" + many2Space + "\n</div>\n"
+        doc, console = _preprocessSpec(bsSpace)
+        with doc:
+            self.assertEqual(doc.indentInfo.char if doc.indentInfo else None, " ")
+            self.assertEqual(doc.indentInfo.size if doc.indentInfo else None, 2)
+            self.assertIn("needs 1 indent: 2 spaces", console)
+            self.assertIn("needs 2 indents: 4 spaces", console)
+
+        # Tab-indented doc with embedded 2-space <pre> (indent002)
+        preLines = "\n".join(f"  line {i}" for i in range(55))
+        tabLines = "\n".join(f"\t<span>{i}</span>" for i in range(60))
+        bsTab = """<pre class=metadata>
+Title: Tab Indent
+Group: test
+Shortname: t-ind
+Level: 1
+Status: LS
+ED: http://example.com/t
+Abstract: Test
+Editor: Example Editor
+Markup Shorthands: markdown yes
+</pre>
+
+* under-indented level 1
+  two spaces
+* outer
+\t* under-indented level 2
+\t  tab plus two spaces
+
+<pre>
+""" + preLines + "\n</pre>\n<div>\n" + tabLines + "\n</div>\n"
+        docTab, consoleTab = _preprocessSpec(bsTab)
+        with docTab:
+            self.assertEqual(docTab.indentInfo.char if docTab.indentInfo else None, "\t")
+            self.assertIn("needs 1 indent: 1 tab", consoleTab)
+            self.assertIn("needs 2 indents: 2 tabs", consoleTab)
+
+        # Short doc with explicit Indent: 3 and space-indented metadata (indent003)
+        bsShort = """<pre class=metadata>
+Title: Short Indent
+Group: test
+Shortname: short-ind
+Level: 1
+Status: LS
+ED: http://example.com/short
+Abstract: Line 1
+  Line 2
+  Line 3
+  Line 4
+  Line 5
+  Line 6
+  Line 7
+  Line 8
+  Line 9
+  Line 10
+Editor: Example Editor
+Indent: 3
+Markup Shorthands: markdown yes
+</pre>
+
+* under-indented level 1
+  two spaces
+* outer
+   * under-indented level 2
+     five spaces
+"""
+        docShort, consoleShort = _preprocessSpec(bsShort)
+        with docShort:
+            self.assertIsNone(docShort.indentInfo.char if docShort.indentInfo else None)
+            self.assertIn("needs 1 indent: 1 tab or 3 spaces", consoleShort)
+            self.assertIn("needs 2 indents: 2 tabs or 6 spaces", consoleShort)
+
+
+class TestMacros(unittest.TestCase):
+    """Covers macros001, macros002, macros003."""
+
+    def test_text_macros_in_content_and_attributes(self) -> None:
+        macros = {
+            "foo": "bar",
+            "foo-bar": "dashed",
+            "-foobar-": "dashed",
+            "rfc2119": "(macro)",
+            "nested": "[FOO]",
+            "escaped1": r"\[FOO]",
+            "escaped2": "&#x5b;FOO]",
+            "half1": "[F",
+            "half2": "OO]",
+            "recur": "[RECUR]",
+            "mutual1": "[MUTUAL2]",
+            "mutual2": "[MUTUAL1]",
+            "markup": "<em>hi</em>",
+            "markdown": "*foo* `bar`",
+            "specialchars": "\"'<>",
+            "attrlist": 'foo="foo" bar=bar baz',
+            "attrlistwithjunk": 'foo="foo" <em>bar</em>',
+            "nestedattrlist": '[ATTRLIST] qux="qux"',
+        }
+        src = textwrap.dedent(
+            """\
+            <p id=p1 title="[FOO] [Foo] \\[FOO] [FOO?] [NOPE?] [012] [-012] [FOO-BAR] [-FOOBAR-] [RFC2119] [[RFC2119]] [NESTED] [ESCAPED1] [ESCAPED2] [HALF1][HALF2]">[FOO] [Foo] \\[FOO] [FOO?] [NOPE?] [012] [-012] [FOO-BAR] [-FOOBAR-] [RFC2119] [[RFC2119]] [NESTED] [ESCAPED1] [ESCAPED2] [HALF1][HALF2]</p>
+
+            <p id=p2 title="[MARKUP] [MARKDOWN]">[MARKUP] [MARKDOWN]</p>
+
+            <p id=p3 title="[SPECIALCHARS]">[SPECIALCHARS]</p>
+
+            <p id=p4 [ATTRLIST]>attrs</p>
+
+            <p id=p5 [NESTEDATTRLIST]>nested attrs</p>
+
+            <p id=p6 [ATTRLISTWITHJUNK]>junk</p>
+
+            <p id=p7 foo="original" [ATTRLIST]>dup1</p>
+
+            <p id=p8 [ATTRLIST] foo="original">dup2</p>
+
+            <p id=p9 [ATTRLIST] [ATTRLIST]>dup3</p>
+
+            <p id=p10>[UNMATCHED] [RECUR] [MUTUAL1]</p>
+            """,
+        )
+        body, console = _parseDoc(src, macros=macros, css=False)
+        p1 = h.find("#p1", body)
+        assert p1 is not None
+        # In content, [[RFC2119]] parses into a biblio link whose textContent is "[RFC2119]"
+        self.assertEqual(
+            p1.textContent(),
+            "bar [Foo] [FOO] bar  [012] [-012] dashed dashed (macro) [RFC2119] bar [FOO] [FOO] [FOO]",
+        )
+        # In attributes, [[RFC2119]] stays literal because markdown/biblio shorthands don't run inside attrs
+        self.assertEqual(
+            p1.get("title"),
+            "bar [Foo] [FOO] bar  [012] [-012] dashed dashed (macro) [[RFC2119]] bar [FOO] [FOO] [FOO]",
+        )
+        bib = h.findFirstByTag(p1, "a")
+        assert bib is not None
+        self.assertEqual(bib.get("data-link-type"), "biblio")
+
+        p2 = h.find("#p2", body)
+        assert p2 is not None
+        self.assertEqual(h.innerHTML(p2), "<em>hi</em> <em>foo</em> <code>bar</code>")
+        self.assertEqual(p2.get("title"), "<em>hi</em> *foo* `bar`")
+
+        p3 = h.find("#p3", body)
+        assert p3 is not None
+        self.assertEqual(p3.get("title"), "\"'<>")
+        self.assertEqual(p3.textContent(), "\"'<>")
+
+        p4 = h.find("#p4", body)
+        assert p4 is not None
+        self.assertEqual((p4.get("foo"), p4.get("bar"), p4.get("baz")), ("foo", "bar", ""))
+
+        p5 = h.find("#p5", body)
+        assert p5 is not None
+        self.assertEqual(p5.get("qux"), "qux")
+        self.assertEqual(p5.get("foo"), "foo")
+
+        p7 = h.find("#p7", body)
+        assert p7 is not None
+        self.assertEqual(p7.get("foo"), "original")
+
+        self.assertIn("Found unmatched text macro [UNMATCHED]", console)
+        self.assertIn("recursed more than 10 levels deep", console)
+        self.assertIn("found non-attribute content: <em>bar", console)
+        self.assertIn("Attribute 'foo', coming from the [ATTRLIST] macro, already exists on the element.", console)
+        self.assertIn("Attribute 'foo' appears twice in the tag.", console)
+
+        # Metadata rejects non-all-caps custom macro names
+        bsBadMacro = """<pre class=metadata>
+Title: Bad Macro
+Group: test
+Shortname: bad-macro
+Level: 1
+Status: LS
+ED: http://example.com/bad
+Abstract: Test
+Editor: Example Editor
+Text Macro: Foobar invalid
+</pre>
+"""
+        docBad, consoleBad = _preprocessSpec(bsBadMacro)
+        with docBad:
+            self.assertIn("Text Macro names must be all-caps and alphanumeric. Got 'Foobar'", consoleBad)
+
+    def test_macros_in_opaque_blocks_with_and_without_bs_macros(self) -> None:
+        macros = {"replaceme": "REPLACED", "notamacro": "WRONG"}
+        src = textwrap.dedent(
+            """\
+            <pre id=pre1>[NOTAMACRO]</pre>
+            <pre id=pre2 bs-macros>[REPLACEME]</pre>
+            <script id=s1>var a = [NOTAMACRO];</script>
+            <script id=s2 bs-macros>var a = [REPLACEME];</script>
+            <style id=st1>.a { content: "[NOTAMACRO]"; }</style>
+            <style id=st2 bs-macros>.b { content: "[REPLACEME]"; }</style>
+            <xmp id=x1><em>[NOTAMACRO]</em></xmp>
+            <xmp id=x2 bs-macros><em>[REPLACEME]</em></xmp>
+            """,
+        )
+        body, console = _parseDoc(src, macros=macros, css=False)
+        self.assertEqual(console, "")
+        for rawId in ("s1", "st1", "x1"):
+            el = h.find(f"#{rawId}", body)
+            assert el is not None
+            self.assertIn("[NOTAMACRO]", el.textContent())
+        for expId in ("pre2", "s2", "st2", "x2"):
+            el = h.find(f"#{expId}", body)
+            assert el is not None
+            self.assertIn("REPLACED", el.textContent())
+
+    def test_block_macros_fallbacks_optional_and_recursion(self) -> None:
+        macros = {
+            "para": "A paragraph from block macro.",
+            "heading": "## Gen Sub ## {#gen-sub}",
+            "bullet": "* Bullet from macro",
+            "quote": "> Quote from macro",
+            "rule": "---",
+            "nested": '<bs-macro name="BULLET"></bs-macro>',
+            "recur": '<bs-macro name="RECUR"></bs-macro>',
+            "empty": "",
+        }
+        src = textwrap.dedent(
+            """\
+            [BULLET]
+
+            <bs-macro name="PARA"></bs-macro>
+
+            <bs-macro name="para"></bs-macro>
+
+            <bs-macro name="HEADING"></bs-macro>
+
+            <bs-macro name="BULLET"></bs-macro>
+
+            <bs-macro name="QUOTE"></bs-macro>
+
+            <bs-macro name="RULE"></bs-macro>
+
+            <bs-macro name="NESTED"></bs-macro>
+
+            Para before macro.
+            <bs-macro name="BULLET"></bs-macro>
+
+            <bs-macro name="PARA">
+            \t<!-- </bs-macro> inside comment -->
+            \t</unparsed-ignored>
+            </bs-macro>
+
+            <bs-macro name="MISSING_WITH_FALLBACK">
+            \tFallback paragraph.
+
+            \t* Fallback item
+            </bs-macro>
+
+            <bs-macro name="EMPTY">
+            \tFallback for empty string.
+            </bs-macro>
+
+            <bs-macro name="MISSING_OPT" optional></bs-macro>
+
+            <bs-macro name="RECUR"></bs-macro>
+            """,
+        )
+        body, console = _parseDoc(src, macros=macros, css=False)
+        # Inline [BULLET] is literal `* Bullet from macro` in a <p>, not a <ul>
+        self.assertEqual(h.findFirstByTag(body, "p").textContent(), "* Bullet from macro")  # type: ignore[union-attr]
+        # Block macros generated h3, blockquote, hr, and multiple uls (BULLET, NESTED, interrupted, fallback)
+        h3 = h.find("#gen-sub", body)
+        assert h3 is not None
+        self.assertEqual(h3.tag, "h3")
+        self.assertIsNotNone(h.findFirstByTag(body, "blockquote"))
+        self.assertIsNotNone(h.findFirstByTag(body, "hr"))
+        self.assertIn("Fallback paragraph.", body.textContent())
+        self.assertIn("Fallback item", body.textContent())
+        self.assertIn("Fallback for empty string.", body.textContent())
+        # Ignored fallback didn't trigger unparsed-end-tag error; recursive macro DID error
+        self.assertNotIn("unparsed-ignored", console)
+        self.assertNotIn("MISSING_OPT", console)
+        self.assertIn("recursed", console)
+
+
+class TestLinkShorthands(unittest.TestCase):
+    """Covers link-shorthands002, 003, 004."""
+
+    def test_macros_in_autolinks_enabled_vs_disabled(self) -> None:
+        src = "[=[MACRO]=] '[MACRO]' ''foo/[MACRO]'' {{[MACRO]}}"
+        bodyOn, consoleOn = _parseDoc(src, macros={"macro": "test"}, macrosInAutolinks=True)
+        self.assertEqual(consoleOn, "")
+        onLts = [el.bsLt for el in h.findAll("a, bs-link", bodyOn)]
+        self.assertEqual(onLts, ["test", "test", "test", "test"])
+
+        bodyOff, consoleOff = _parseDoc(src, macros={"macro": "test"}, macrosInAutolinks=False)
+        self.assertEqual(consoleOff, "")
+        offLts = [el.bsLt for el in h.findAll("a, bs-link", bodyOff)]
+        self.assertEqual(offLts, ["[MACRO]", "[MACRO]", "[MACRO]", "[MACRO]"])
+
+    def test_autolink_literal_data_vs_display_html_and_escaped_lt_warning(self) -> None:
+        src = textwrap.dedent(
+            """\
+            [=foo a <bar>=]
+
+            [=foo a <bar>|foo a <i>&lt;bar></i>=]
+
+            {{iterable<Foo>}}
+
+            {{iterable<Foo>|iterable&lt;<i>Foo</i>>}}
+
+            ''foo <bar>!!value''
+
+            ''foo/foo <bar>''
+
+            ''foo/foo &lt;bar>''
+            """,
+        )
+        body, console = _parseDoc(src)
+        links = h.findAll("a, bs-link", body)
+        self.assertEqual(links[0].bsLt, "foo a <bar>")
+        self.assertEqual(links[0].textContent(), "foo a <bar>")
+        self.assertEqual(links[1].bsLt, "foo a <bar>")
+        self.assertEqual(h.innerHTML(links[1]), "foo a <i>&lt;bar&gt;</i>")
+        self.assertEqual(links[2].bsLt, "iterable<Foo>")
+        self.assertEqual(links[3].bsLt, "iterable<Foo>")
+        self.assertEqual(h.innerHTML(links[3]), "iterable&lt;<i>Foo</i>&gt;")
+        self.assertEqual(links[4].bsLt, "foo <bar>")
+        self.assertEqual(links[5].bsLt, "foo <bar>")
+        self.assertIn("is using an escaped < or > in its value", console)
+
+
+if __name__ == "__main__":
+    unittest.main()

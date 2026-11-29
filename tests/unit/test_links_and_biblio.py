@@ -1,0 +1,339 @@
+from __future__ import annotations
+
+import io
+import unittest
+
+from bikeshed import InputSource, Spec, h, retrieve
+from bikeshed import messages as m
+
+BASE_METADATA = """<pre class=metadata>
+Title: Linking Unit Test
+Group: test
+Shortname: link-test
+Level: 1
+Status: LS
+ED: http://example.com/link-test
+Abstract: Testing autolinks, biblio, and section links.
+Editor: Example Editor
+Date: 1970-01-01
+{extra}
+</pre>
+"""
+
+
+def _preprocessSpec(body: str, *, extraMeta: str = "") -> tuple[Spec, str]:
+    bsText = BASE_METADATA.format(extra=extraMeta) + "\n" + body
+    buf = io.StringIO()
+    with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+        doc = Spec(
+            inputSource=InputSource.StringInputSource(bsText, sourceName="<unit-test>"),
+            fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+            testing=True,
+        )
+        doc.preprocess()
+    return doc, buf.getvalue()
+
+
+class TestLinkingAndAutolinks(unittest.TestCase):
+    """Covers links001, 003, 004, 005, 006, 008, 009, 010, 011."""
+
+    def test_local_vs_foreign_type_separation_and_dashes(self) -> None:
+        # Covers links001 and links003
+        body = """
+<dfn property>flex container</dfn>
+<p id=p1><a>flex container</a></p>
+
+<dfn>link with dashes</dfn>
+<dfn>link-with-dashes</dfn>
+<dfn property>property-with-dashes</dfn>
+<p id=p2><a>link with dashes</a> <a>link-with-dashes</a> <a property>property-with-dashes</a></p>
+
+<pre class="anchors">
+urlPrefix: https://example.com/spec/
+    type: dfn
+        text: anchor with dashes
+        text: anchor-with-dashes
+    type: property
+        text: anchor-property-with-dashes
+</pre>
+<p id=p3><a>anchor with dashes</a> <a>anchor-with-dashes</a> <a property>anchor-property-with-dashes</a></p>
+"""
+        doc, console = _preprocessSpec(body)
+        with doc:
+            # links001: local property "flex container" does NOT shadow foreign dfn "flex container"
+            p1 = h.find("#p1", doc)
+            assert p1 is not None
+            a1 = h.findFirstByTag(p1, "a")
+            assert a1 is not None
+            self.assertEqual(a1.get("data-link-type"), "dfn")
+            self.assertTrue((a1.get("href") or "").startswith("https://"))
+
+            # links003: "link with dashes" != "link-with-dashes" (two distinct targets)
+            p2 = h.find("#p2", doc)
+            assert p2 is not None
+            hrefs2 = [a.get("href") for a in h.findByTag(p2, "a")]
+            self.assertEqual(hrefs2, ["#link-with-dashes", "#link-with-dashes①", "#propdef-property-with-dashes"])
+
+            p3 = h.find("#p3", doc)
+            assert p3 is not None
+            links3 = h.findByTag(p3, "a")
+            self.assertEqual(len(links3), 3)
+            self.assertEqual(links3[0].get("href"), "https://example.com/spec/#anchor-with-dashes")
+            self.assertIsNotNone(links3[1].get("data-refhint-key"))
+            self.assertEqual(links3[2].get("href"), "https://example.com/spec/#anchor-property-with-dashes")
+        self.assertIn("'link-with-dashes'", console)
+
+    def test_explicit_empty_for_and_link_text_inflections(self) -> None:
+        # Covers links004, links005, links006
+        body = """
+<dfn>foo</dfn>
+<dfn id="foo-bar" for=bar>foo</dfn>
+<p id=for-test><a for="/">foo</a> <a for="bar">foo</a></p>
+
+<dfn>berry</dfn> <dfn>blockify</dfn> <dfn>zero</dfn> <dfn>bikeshed</dfn>
+<dfn>foos</dfn> <dfn>snap</dfn> <dfn>generate</dfn> <dfn>foo the bar</dfn>
+<dfn interface>Interf</dfn> <dfn attribute for=Interf>_attr</dfn>
+<dfn abstract-op>baze the qux</dfn>
+
+<p id=inflect>
+<a>berries</a> <a>blockified</a> <a>zeroes</a> <a>zeroed</a> <a>zeroing</a>
+<a>bikeshed's</a> <a>bikeshed’s</a> <a>bikesheds</a> <a>foos’</a>
+<a>snapped</a> <a>snapping</a> <a>generated</a> <a>generating</a>
+{{attr}} <a>foos the bar</a> <a>fooing the bar</a> <a>foo the bars</a>
+</p>
+<p id=no-cross-type><a>bazing the qux</a></p>
+
+<dfn>encode</dfn> <dfn>encoding</dfn> <dfn>define</dfn> <dfn>transcoding</dfn>
+<p id=exact-vs-stem>
+<a>encode</a> <a>encoding</a> <a>define</a> <a>defining</a> <a>transcode</a> <a>transcoding</a>
+</p>
+"""
+        doc, console = _preprocessSpec(body)
+        with doc:
+            pFor = h.find("#for-test", doc)
+            assert pFor is not None
+            self.assertEqual([a.get("href") for a in h.findByTag(pFor, "a")], ["#foo", "#foo-bar"])
+
+            pInflect = h.find("#inflect", doc)
+            assert pInflect is not None
+            self.assertEqual(h.findByClass(pInflect, "link-error"), [])
+            self.assertEqual(
+                [a.get("href") for a in h.findByTag(pInflect, "a")],
+                [
+                    "#berry",
+                    "#blockify",
+                    "#zero",
+                    "#zero",
+                    "#zero",
+                    "#bikeshed",
+                    "#bikeshed",
+                    "#bikeshed",
+                    "#foos",
+                    "#snap",
+                    "#snap",
+                    "#generate",
+                    "#generate",
+                    "#dom-interf-_attr",
+                    "#foo-the-bar",
+                    "#foo-the-bar",
+                    "#foo-the-bar",
+                ],
+            )
+            pNoCross = h.find("#no-cross-type", doc)
+            assert pNoCross is not None
+            self.assertEqual(len(h.findByClass(pNoCross, "link-error")), 1)
+
+            # Exact matches beat inflected stems (encode vs encoding); reverse stemming works (transcode -> transcoding)
+            pStem = h.find("#exact-vs-stem", doc)
+            assert pStem is not None
+            self.assertEqual(
+                [a.get("href") for a in h.findByTag(pStem, "a")],
+                ["#encode", "#encoding", "#define", "#define", "#transcoding", "#transcoding"],
+            )
+        self.assertIn("No 'dfn' refs found for 'bazing the qux'.", console)
+
+    def test_link_defaults_canonicalization_bad_nesting_escaped_biblio_and_refhints(self) -> None:
+        # Covers links008, links009, links010, links011
+        body = r"""
+<pre class=link-defaults>
+spec: cssom-view-1; type: dfn; text: CSS layout box
+spec: cssom-view-2; type: dfn; text: css grid
+</pre>
+<p id=ld>[=CSS layout box=] [=css layout box=] [=CSS grid=] [=css grid=]</p>
+
+<p id=nest><a href="http://example.com">[=missing1=]</a> [=missing2|[=missing3=] nested=]</p>
+
+<dfn>x</dfn>
+<dfn>\[[foo]]</dfn>
+<dfn>[[bar]]</dfn>
+<p id=esc>
+[=[[foo]]=] [=\[[foo]]=] [=x|[[foo]]=] [=x|\[[foo]]=]
+[=[[bar]]=] [=\[[bar]]=] [=x|[[bar]]=] [=x|\[[bar]]=]
+</p>
+
+<pre class=anchors>
+url: https://www.example.com/; spec: EXAMPLE; type: dfn;
+    text: anchor-foo
+    text: anchor-bar
+</pre>
+<dfn lt="local-foo|local-bar">foo</dfn>
+<p id=hints>[=anchor-foo=] [=anchor-bar=] [=local-foo=] [=local-bar=]</p>
+"""
+        doc, console = _preprocessSpec(body)
+        with doc:
+            # links008: all 4 link-default lookups fail cleanly because specs are pinned to cssom-view-1/2
+            pLd = h.find("#ld", doc)
+            assert pLd is not None
+            self.assertEqual(len(h.findByClass(pLd, "link-error")), 4)
+
+            # links010: escaped and unescaped [[foo]] / [[bar]] inside dfn/autolinks all resolve cleanly
+            pEsc = h.find("#esc", doc)
+            assert pEsc is not None
+            self.assertEqual(
+                [a.get("href") for a in h.findByTag(pEsc, "a")],
+                ["#foo", "#foo", "#x", "#x", "#bar", "#bar", "#x", "#x"],
+            )
+            self.assertEqual([a.textContent() for a in h.findByTag(pEsc, "a")], ["[[foo]]"] * 4 + ["[[bar]]"] * 4)
+
+            # links011: anchor-block terms sharing a URL get distinct refhint-key; local dfn aliases share target
+            pHints = h.find("#hints", doc)
+            assert pHints is not None
+            hintLinks = h.findByTag(pHints, "a")
+            self.assertEqual(
+                [a.get("href") for a in hintLinks],
+                ["https://www.example.com/", "https://www.example.com/", "#local-foo", "#local-foo"],
+            )
+            self.assertIsNone(hintLinks[0].get("data-refhint-key"))
+            self.assertIsNotNone(hintLinks[1].get("data-refhint-key"))
+            self.assertIsNone(hintLinks[2].get("data-refhint-key"))
+            self.assertIsNone(hintLinks[3].get("data-refhint-key"))
+
+        self.assertIn("No 'dfn' refs found for 'css layout box'.", console)
+        self.assertIn("No 'dfn' refs found for 'css grid'.", console)
+        self.assertEqual(console.count("Parsed a dfn autolink ([=...=]) inside of an <a>."), 2)
+
+
+class TestBiblio(unittest.TestCase):
+    """Covers biblio002 through biblio007."""
+
+    def test_biblio_display_modes_and_default_overrides(self) -> None:
+        # Covers biblio002, biblio003, biblio004, biblio005
+        body = """
+<p id=b1>[[RFC2119]]</p>
+<p id=b2>[[RFC2119 inline]]</p>
+<p id=b3>[[RFC2119 index]]</p>
+<p id=b4>[[RFC2119 direct]]</p>
+"""
+        rfcUrl = "https://datatracker.ietf.org/doc/html/rfc2119"
+        rfcTitle = "Key words for use in RFCs to Indicate Requirement Levels"
+        cases = [
+            ("", ("#biblio-rfc2119", "[RFC2119]")),
+            ("Default Biblio Display: index", ("#biblio-rfc2119", "[RFC2119]")),
+            ("Default Biblio Display: inline", (rfcUrl, rfcTitle)),
+            ("Default Biblio Display: direct", (rfcUrl, "[RFC2119]")),
+        ]
+        for extraMeta, expectedDefault in cases:
+            with self.subTest(default=extraMeta or "implicit"):
+                doc, console = _preprocessSpec(body, extraMeta=extraMeta)
+                self.assertEqual(console, "")
+                with doc:
+                    links = [h.find(f"#b{i} a", doc) for i in (1, 2, 3, 4)]
+                    assert all(a is not None for a in links)
+                    a1, a2, a3, a4 = links
+                    assert a1 is not None and a2 is not None and a3 is not None and a4 is not None
+                    self.assertEqual((a1.get("href"), a1.textContent()), expectedDefault)
+                    self.assertEqual((a2.get("href"), a2.textContent()), (rfcUrl, rfcTitle))
+                    self.assertIsNotNone(h.findFirstByTag(a2, "cite"))
+                    self.assertEqual((a3.get("href"), a3.textContent()), ("#biblio-rfc2119", "[RFC2119]"))
+                    self.assertEqual((a4.get("href"), a4.textContent()), (rfcUrl, "[RFC2119]"))
+
+    def test_obsolete_biblio_and_inline_variations(self) -> None:
+        # Covers biblio006 and biblio007
+        body = """
+<p id=obs1>[[dom-level-2-style]]</p>
+<p id=obs2>[[dom-level-2-style obsolete]]</p>
+<p id=nourl>[[JIS4051 inline]]</p>
+<p id=custom-url>[[RFC2119 inline|custom text here]]</p>
+<p id=custom-nourl>[[JIS4051 inline|custom text no url]]</p>
+"""
+        doc, console = _preprocessSpec(body)
+        with doc:
+            aObs1 = h.find("#obs1 a", doc)
+            aObs2 = h.find("#obs2 a", doc)
+            aNoUrl = h.find("#nourl a", doc)
+            aCustomUrl = h.find("#custom-url a", doc)
+            aCustomNoUrl = h.find("#custom-nourl a", doc)
+            assert (
+                aObs1 is not None
+                and aObs2 is not None
+                and aNoUrl is not None
+                and aCustomUrl is not None
+                and aCustomNoUrl is not None
+            )
+            # Non-obsolete ref resolves to replacement (DOM Standard); explicit obsolete keeps Level 2 Style
+            self.assertEqual(aObs1.get("title"), "DOM Standard")
+            self.assertIn("Level 2 Style", aObs2.get("title") or "")
+            # Inline ref without URL falls back to #biblio-... anchor without crashing
+            self.assertEqual(aNoUrl.get("href"), "#biblio-jis4051")
+            self.assertIsNotNone(h.findFirstByTag(aNoUrl, "cite"))
+            self.assertEqual(aCustomUrl.get("href"), "https://datatracker.ietf.org/doc/html/rfc2119")
+            self.assertEqual(aCustomUrl.textContent(), "custom text here")
+            self.assertEqual(aCustomNoUrl.get("href"), "#biblio-jis4051")
+            self.assertEqual(aCustomNoUrl.textContent(), "custom text no url")
+        self.assertIn("Obsolete biblio ref: [DOM-Level-2-Style] is replaced by [DOM].", console)
+        self.assertEqual(console.count("Obsolete biblio ref:"), 1)
+
+
+class TestSectionLinks(unittest.TestCase):
+    """Covers section-links002 and section-links003."""
+
+    def test_section_links_with_nested_dfn_multiline_title_and_cross_spec(self) -> None:
+        body = """
+<h2 id="a">Section <dfn export>dfn</dfn></h2>
+
+<p id=p1><a section href="#b"></a> [[#b]]</p>
+
+<h2 id="b">Section B</h2>
+
+<p id=p2><a section href="#a"></a> [[#a]]</p>
+
+<h2 id="c">
+  Longer titles look nicer like this
+</h2>
+
+<p id=p3><a section href="#c"></a> [[#c]] Inside a sentence, [[#c]] works.</p>
+
+<p id=cross>[[css-flexbox-1#intro]] [[css-flexbox-1#contents]]</p>
+
+<p id=bad-cross>[[RFC6265#section-5.4]]</p>
+"""
+        doc, console = _preprocessSpec(body)
+        with doc:
+            p1 = h.find("#p1", doc)
+            p2 = h.find("#p2", doc)
+            p3 = h.find("#p3", doc)
+            pCross = h.find("#cross", doc)
+            assert p1 is not None and p2 is not None and p3 is not None and pCross is not None
+            self.assertEqual([a.textContent() for a in h.findByTag(p1, "a")], ["§\u202f2 Section B"] * 2)
+            # Heading containing <dfn> produces plain text without cloning the <dfn> element
+            p2Links = h.findByTag(p2, "a")
+            self.assertEqual([a.textContent() for a in p2Links], ["§\u202f1 Section dfn"] * 2)
+            self.assertEqual(h.findByTag(p2, "dfn"), [])
+            # Multiline heading title is whitespace-normalized
+            self.assertEqual(
+                [a.textContent() for a in h.findByTag(p3, "a")],
+                ["§\u202f3 Longer titles look nicer like this"] * 3,
+            )
+            # Cross-spec section link + alternateId (#contents -> #toc)
+            crossLinks = h.findByTag(pCross, "a")
+            self.assertEqual(
+                [a.get("href") for a in crossLinks],
+                ["https://drafts.csswg.org/css-flexbox-1/#intro", "https://drafts.csswg.org/css-flexbox-1/#toc"],
+            )
+            self.assertIn("Introduction", crossLinks[0].textContent())
+            self.assertIn("Table of Contents", crossLinks[1].textContent())
+        self.assertIn("Couldn't find section '#section-5.4' in spec 'rfc6265'", console)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,9 +1,15 @@
 from __future__ import annotations
 
 import collections.abc
+import io
+import textwrap
 import unittest
 
+from bikeshed import messages as m
 from bikeshed.h.dom import E
+from bikeshed.h.parser.main import initialDocumentParse
+from bikeshed.h.parser.stream import ParseConfig
+from bikeshed.h.parser.treebuilder import buildDocument
 from bikeshed.h.serializer import Serializer
 from bikeshed.h.tree import Element
 
@@ -97,22 +103,98 @@ class TestSerializer(unittest.TestCase):
 
     def test_dt_dd_conditional_end_tag_omission(self) -> None:
         # <dt>/<dd> omit end tag before another <dt>/<dd> or end of parent,
-        # but emit </dd> before a non-dt/dd block sibling (like <div>).
-        dl = E.dl(E.dt("Term"), E.dd("Def 1"), E.div(E.p("Extra")), E.dt("Term 2"), E.dd("Def 2"))
-        out = _serialize([dl])
+        # emit </dd> before a non-dt/dd block sibling (like <div>),
+        # and emit </dt> / </dd> before inline elements or trailing text.
+        dl1 = E.dl(E.dt("Term"), E.dd("Def 1"), E.div(E.p("Extra")), E.dt("Term 2"), E.dd(E.p("Block def")))
+        out1 = _serialize([dl1])
+        self.assertNotIn("</dt>", out1)
+        self.assertIn("<dd>Def 1</dd>", out1)
+        self.assertIn("<p>Block def</p>\n  </dl>", out1)
+
+        dl2 = E.dl(E.dt("before inline"), E.span("inline"), E.dd("before text"), "trailing text")
+        out2 = _serialize([dl2])
+        self.assertIn("<dt>before inline</dt>", out2)
+        self.assertIn("<dd>before text</dd>", out2)
+
+    def test_comments_stripped_and_custom_block_elements(self) -> None:
+        src = textwrap.dedent(
+            """\
+            <div><!-- comment only -->   </div>
+            <p>before <!-- c1 --><b>bold</b><!-- c2 --> after</p>
+            <dl>
+             <dt>term</dt><!-- comment between dt and dd -->
+             <dd>def</dd>
+            </dl>
+            <p>Has <custom-inline>inline</custom-inline> here.</p>
+            <custom-block>Block with <span>inline</span></custom-block>
+            <custom-opaque>
+              keep   spaces
+              <span>and &amp; &lt;tags></span>
+            </custom-opaque>
+            <xmp>raw <b>xmp</b> & text</xmp>
+            """,
+        )
+        cfg = ParseConfig(
+            opaqueElements={"custom-opaque"},
+            blockElements={"custom-block"},
+        )
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            nodes = initialDocumentParse(src, cfg)
+            _, _, body = buildDocument(nodes)
+        out = _serialize(body.children, opaqueElements=["custom-opaque"], blockElements=["custom-block"])
+        self.assertIn("<div></div>", out)
+        self.assertIn("<p>before <b>bold</b> after</p>", out)
         self.assertNotIn("</dt>", out)
-        self.assertIn("<dd>Def 1</dd>", out)
-        self.assertTrue(out.endswith("<dd>Def 2\n  </dl>"))
+        self.assertIn("<p>Has <custom-inline>inline</custom-inline> here.</p>", out)
+        self.assertIn("\n  <custom-block>Block with <span>inline</span></custom-block>", out)
+        self.assertIn("<custom-opaque>\n  keep   spaces\n  <span>and &amp; &lt;tags></span>\n</custom-opaque>", out)
+        self.assertIn("<pre>raw &lt;b>xmp&lt;/b> &amp; text</pre>", out)
 
     def test_math_inline_vs_block(self) -> None:
-        out = _serialize(
-            [
-                E.p("x = ", E.math(E.mi("a")), " inline"),
-                E.div(E.math({"display": "block"}, E.mi("b"))),
-            ],
+        # Covers math001: parser classification + serializer formatting
+        src = textwrap.dedent(
+            """\
+            <math><mi>x</mi><mo>=</mo><mn>1</mn></math> starts a paragraph by default.
+
+            Paragraph continued by
+            <math><mi>y</mi></math> on the next line.
+
+            <math display=inline><mi>a</mi><mo>+</mo><mi>b</mi></math> starts a paragraph when inline.
+
+            <math display=block><mi>E</mi><mo>=</mo><mi>m</mi><msup><mi>c</mi><mn>2</mn></msup></math>
+
+            Paragraph interrupted by block math:
+            <math display=block><mi>k</mi></math>
+
+            <div>Inline container with <math><mi>x</mi></math> and <math display=inline><mi>y</mi></math> stays inline.</div>
+
+            <div>Mixed container with <math display=block><mi>z</mi></math> splits into blocks.</div>
+            """,
         )
-        self.assertIn("<p>x = <math><mi>a</mi></math> inline</p>", out)
-        self.assertIn('<math display="block">', out)
+        cfg = ParseConfig(markdownBlock=True, markdownInline=True)
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            nodes = initialDocumentParse(src, cfg)
+            _, _, body = buildDocument(nodes)
+        self.assertEqual(buf.getvalue(), "")
+        out = _serialize(body.children)
+        self.assertIn("<p><math><mi>x</mi><mo>=</mo><mn>1</mn></math> starts a paragraph by default.</p>", out)
+        self.assertIn("<p>Paragraph continued by\n<math><mi>y</mi></math> on the next line.</p>", out)
+        self.assertIn('<p><math display="inline"><mi>a</mi><mo>+</mo><mi>b</mi></math> starts a paragraph', out)
+        self.assertIn('<math display="block">\n   <mi>E</mi>\n   <mo>=</mo>', out)
+        self.assertIn(
+            '<p>Paragraph interrupted by block math:</p>\n  <math display="block">\n   <mi>k</mi>\n  </math>',
+            out,
+        )
+        self.assertIn(
+            '<div>Inline container with <math><mi>x</mi></math> and <math display="inline"><mi>y</mi></math> stays inline.</div>',
+            out,
+        )
+        self.assertIn(
+            '<div>\n   Mixed container with \n   <math display="block">\n    <mi>z</mi>\n   </math>\n    splits into blocks.\n  </div>',
+            out,
+        )
 
     def test_opaque_elements_preserve_whitespace_and_escape_text(self) -> None:
         pre = E.pre("  line 1 <tag>\n    line 2 & more  ", E.span("hi"))
@@ -122,9 +204,13 @@ class TestSerializer(unittest.TestCase):
         self.assertIn("<customopaque>  keep   spaces  </customopaque>", out)
 
     def test_mixed_inline_and_block_children_layout(self) -> None:
-        div = E.div("lead ", E.em("inline"), E.p("block"), "trailing text")
-        out = _serialize([div])
+        div1 = E.div("lead ", E.em("inline"), E.p("block"), "trailing text")
+        div2 = E.div(E.span("inline first"), E.p("then block"))
+        div3 = E.div("lead only", E.p("mid"), "trail only")
+        out = _serialize([div1, div2, div3])
         self.assertIn("<div>\n   lead <em>inline</em>\n   <p>block</p>\n   trailing text\n  </div>", out)
+        self.assertIn("<div>\n   <span>inline first</span>\n   <p>then block</p>\n  </div>", out)
+        self.assertIn("<div>\n   lead only\n   <p>mid</p>\n   trail only\n  </div>", out)
 
 
 if __name__ == "__main__":

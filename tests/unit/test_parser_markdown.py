@@ -1,0 +1,876 @@
+from __future__ import annotations
+
+import io
+import textwrap
+import unittest
+
+from bikeshed import h, metadata
+from bikeshed import messages as m
+from bikeshed.h.parser.indents import IndentChecker
+from bikeshed.h.parser.main import initialDocumentParse, nodesFromHtml, strFromNodes
+from bikeshed.h.parser.stream import ParseConfig
+from bikeshed.h.parser.treebuilder import buildDocument
+from bikeshed.h.tree import Element
+
+
+def _parseMd(
+    src: str,
+    *,
+    indent: int = 4,
+    blockquotes: bool = True,
+    blockquotesExplicit: bool = True,
+    escapes: bool = True,
+    biblio: bool = True,
+    css: bool = False,
+    dfn: bool = True,
+    markup: bool = True,
+    algorithm: bool = True,
+    macros: dict[str, str] | None = None,
+    indentChecker: IndentChecker | None = None,
+) -> tuple[Element, str]:
+    cfg = ParseConfig(
+        algorithm=algorithm,
+        biblio=biblio,
+        css=css,
+        dfn=dfn,
+        markup=markup,
+        markdownBlock=True,
+        markdownBlockquotes=blockquotes,
+        markdownBlockquotesExplicit=blockquotesExplicit,
+        markdownInline=True,
+        markdownEscapes=escapes,
+        indent=indent,
+        macros=macros or {},
+    )
+    buf = io.StringIO()
+    with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+        nodes = initialDocumentParse(src, cfg, indentChecker=indentChecker)
+        if indentChecker is not None:
+            indentChecker.emit()
+        _, _, body = buildDocument(nodes)
+    return body, buf.getvalue()
+
+
+class TestMarkdownHeadingsListsAndIndents(unittest.TestCase):
+    """Covers markdown001-004, 007, 008, 010, 015-018."""
+
+    def test_headings_lists_and_dls_across_indent_styles(self) -> None:
+        template = textwrap.dedent(
+            """\
+            Double-Underline {#a}
+            ================
+
+            Single-Underline {#b}
+            ----------------
+
+            # One # {#c}
+            ## Two ## {#d}
+            ### Three ### {#e}
+            #### Four #### {#f}
+            ##### Five ##### {#g}
+
+            ###### Six Not A Heading ###### {#h}
+
+            * one
+            <<I>>one
+
+            <<I>>second para
+            * two
+
+            Next list:
+
+            * parent
+            <<I>>* nested one
+            <<I>>* nested two
+            * * inline nested
+            <<I>>* second inline nested
+
+            1. numbered one
+            <<I>>* sub bullet
+            2. numbered two
+
+            : term1
+            :: def1
+            : term2
+            ::
+            <<I>>multiline def
+            <<I>>line two
+            : term3
+            :: : nested term
+            <<I>>:: nested def
+            """,
+        )
+        for indentStr, indentSize in [("\t", 4), ("    ", 4), ("          ", 10)]:
+            with self.subTest(indent=repr(indentStr)):
+                body, console = _parseMd(template.replace("<<I>>", indentStr), indent=indentSize)
+                self.assertEqual(console, "")
+                # Setext and ATX headings h2..h6; 6 hashes stays a <p>
+                headings = [
+                    (el.tag, el.get("id"), el.textContent()) for el in h.findByTag(body, "h2", "h3", "h4", "h5", "h6")
+                ]
+                self.assertEqual(
+                    headings,
+                    [
+                        ("h2", "a", "Double-Underline"),
+                        ("h3", "b", "Single-Underline"),
+                        ("h2", "c", "One"),
+                        ("h3", "d", "Two"),
+                        ("h4", "e", "Three"),
+                        ("h5", "f", "Four"),
+                        ("h6", "g", "Five"),
+                    ],
+                )
+                self.assertTrue(any("###### Six Not A Heading" in p.textContent() for p in h.findByTag(body, "p")))
+
+                # Multi-paragraph list item produces two <p> children
+                uls = [el for el in body.elementChildren() if el.tag == "ul"]
+                self.assertEqual(len(uls), 2)
+                firstLi = uls[0].firstChildElement()
+                assert firstLi is not None
+                self.assertEqual(len(h.findByTag(firstLi, "p")), 2)
+
+                # Nested lists (both indented and inline `* *`)
+                nestedUls = [u for u in h.findByTag(uls[1], "ul") if u is not uls[1]]
+                self.assertEqual(len(nestedUls), 2)
+                self.assertEqual(
+                    [li.textContent().strip() for li in nestedUls[1].elementChildren()],
+                    ["inline nested", "second inline nested"],
+                )
+
+                # Ordered list with nested bullet list
+                ol = h.findFirstByTag(body, "ol")
+                assert ol is not None
+                self.assertIsNotNone(h.findFirstByTag(ol, "ul"))
+
+                # Definition list including nested <dl>
+                dl = next(el for el in body.elementChildren() if el.tag == "dl")
+                self.assertEqual(len([d for d in h.findByTag(dl, "dl") if d is not dl]), 1)
+
+    def test_lists_inside_html_containers_do_not_overclaim(self) -> None:
+        src = textwrap.dedent(
+            """\
+            <section>
+            \t: dt one
+            \t:: dd one
+
+            \t: dt two
+            \t:: dd two
+            \t\tdd two line 2
+            </section>
+
+            <section>
+            \t* one
+
+            \t* two
+            \t\ttwo line 2
+            </section>
+            """,
+        )
+        body, console = _parseMd(src)
+        self.assertEqual(console, "")
+        sections = body.elementChildren()
+        self.assertEqual([s.tag for s in sections], ["section", "section"])
+        self.assertEqual([c.tag for c in sections[0].elementChildren()], ["dl"])
+        self.assertEqual([c.tag for c in sections[1].elementChildren()], ["ul"])
+
+    def test_ordered_list_start_values(self) -> None:
+        src = "1. one\n2. two\n\nfoo\n\n2. two\n3. three\n\nbar\n\n-1. neg\n0. zero\n1. one\n"
+        body, console = _parseMd(src)
+        self.assertEqual(console, "")
+        ols = h.findByTag(body, "ol")
+        self.assertEqual(len(ols), 3)
+        self.assertIsNone(ols[0].get("start"))
+        self.assertEqual(ols[1].get("start"), "2")
+        self.assertEqual(ols[2].get("start"), "-1")
+
+    def test_horizontal_rules_vs_setext_and_dash_bullets(self) -> None:
+        src = textwrap.dedent(
+            """\
+            Heading 1 {#h1}
+            ===
+
+            Heading 2 {#h2}
+            ---
+
+            * item 1
+            * - - -
+            * item 3
+
+            para 1
+            ***
+            para 2
+
+            ***
+
+            ---
+
+            ___
+
+            *    **
+
+            --   -
+
+            - --dash-prefixed bullet
+            - normal dash bullet
+
+            ***Bold and italic*** paragraph, not a rule.
+
+            --- text after dashes is not a rule.
+
+            ___ text after underscores is not a rule.
+            """,
+        )
+        body, console = _parseMd(src)
+        self.assertEqual(console, "")
+        self.assertEqual([(el.tag, el.get("id")) for el in h.findByTag(body, "h2", "h3")], [("h2", "h1"), ("h3", "h2")])
+        # 1 inside list + 1 between paras + 5 standalone = 7 <hr> elements
+        self.assertEqual(len(h.findByTag(body, "hr")), 7)
+        uls = h.findByTag(body, "ul")
+        self.assertEqual(
+            [li.textContent().strip() for li in uls[1].elementChildren()],
+            ["--dash-prefixed bullet", "normal dash bullet"],
+        )
+        pTexts = [p.textContent().strip() for p in body.elementChildren() if p.tag == "p"]
+        self.assertIn("Bold and italic paragraph, not a rule.", pTexts)
+        self.assertIn("--- text after dashes is not a rule.", pTexts)
+        self.assertIn("___ text after underscores is not a rule.", pTexts)
+
+    def test_column0_opaque_blocks_and_inline_only_config(self) -> None:
+        src = textwrap.dedent(
+            """\
+            * Item with col-0 pre:
+            \t<pre>
+            function foo() {
+              return 1;
+            }
+            \t</pre>
+            * Item with col-0 fence:
+            \t```
+            function bar() {
+              return 2;
+            }
+            \t```
+            * Third item
+            """,
+        )
+        body, console = _parseMd(src)
+        self.assertEqual(console, "")
+        ul = body.firstChildElement()
+        assert ul is not None
+        self.assertEqual(ul.tag, "ul")
+        lis = ul.elementChildren()
+        self.assertEqual(len(lis), 3)
+        self.assertIn("return 1;", h.findFirstByTag(lis[0], "pre").textContent())  # type: ignore[union-attr]
+        self.assertIn("return 2;", h.findFirstByTag(lis[1], "pre").textContent())  # type: ignore[union-attr]
+
+        # Inline-only ParseConfig callers must NOT trigger block headings or blockquotes
+        inlineCfg = ParseConfig(markdownBlock=False, markdownBlockquotes=True, markdownInline=True)
+        out = strFromNodes(nodesFromHtml("# not a heading\n> not a blockquote", inlineCfg))
+        self.assertNotIn("<h2", out)
+        self.assertNotIn("<blockquote", out)
+
+    def test_fenced_code_on_list_opener_and_multi_blank_continuation(self) -> None:
+        src = textwrap.dedent(
+            """\
+            * ```js
+            \tconst x = 1;
+            \t```
+            * ```inline```
+            * First paragraph
+
+
+            \t<!-- comment between blank lines -->
+
+            \tSecond paragraph in same item.
+
+            1. ~~~
+            \ttilde fenced
+            \t~~~
+            2. Next
+
+            : Term
+            :: ```
+            \tfenced on dd
+            \t```
+            """,
+        )
+        body, console = _parseMd(src)
+        self.assertEqual(console, "")
+        children = body.elementChildren()
+        self.assertEqual(len(children), 3)
+        ul, ol, dl = children[0], children[1], children[2]
+        ulLis = ul.elementChildren()
+        self.assertEqual(len(ulLis), 3)
+        pre0 = h.findFirstByTag(ulLis[0], "pre")
+        assert pre0 is not None
+        self.assertTrue(pre0.hasClass("language-js"))
+        self.assertIn("const x = 1;", pre0.textContent())
+        # Inline triple backtick stays <code>, not <pre>
+        self.assertIsNone(h.findFirstByTag(ulLis[1], "pre"))
+        self.assertEqual(h.findFirstByTag(ulLis[1], "code").textContent(), "inline")  # type: ignore[union-attr]
+        # Multi-blank + comment keeps both paragraphs in item 3
+        self.assertEqual(len(h.findByTag(ulLis[2], "p")), 2)
+        self.assertIn("tilde fenced", h.findFirstByTag(ol, "pre").textContent())  # type: ignore[union-attr]
+        self.assertIn("fenced on dd", h.findFirstByTag(dl, "pre").textContent())  # type: ignore[union-attr]
+
+    def test_explicit_html_list_wrappers_mixed_items_and_direct_parent_errors(self) -> None:
+        validSrc = textwrap.dedent(
+            """\
+            <ul class="wrap-ul">
+            \t* indented one
+            \t* indented two
+            </ul>
+
+            <ol class="wrap-ol" start="5">
+            \t1. step five
+            \t2. step six
+            </ol>
+
+            <dl class="wrap-dl">
+            \t: term 1
+            \t:: def 1
+            \t<div class="group">
+            \t\t: grouped term
+            \t\t:: grouped def
+            \t</div>
+            </dl>
+
+            <ul class="mixed-ul">
+            \t<li id="first">html first</li>
+            \t* md second
+            \t<li id="unclosed">unclosed third
+            \t* md fourth
+            </ul>
+            """,
+        )
+        body, console = _parseMd(validSrc)
+        self.assertEqual(console, "")
+        wrapUl = h.find("ul.wrap-ul", body)
+        assert wrapUl is not None
+        self.assertEqual(len(wrapUl.elementChildren()), 2)
+        wrapOl = h.find("ol.wrap-ol", body)
+        assert wrapOl is not None
+        self.assertEqual(wrapOl.get("start"), "5")
+        self.assertEqual(len(wrapOl.elementChildren()), 2)
+        wrapDl = h.find("dl.wrap-dl", body)
+        assert wrapDl is not None
+        self.assertEqual([c.tag for c in wrapDl.elementChildren()], ["dt", "dd", "div"])
+        mixedUl = h.find("ul.mixed-ul", body)
+        assert mixedUl is not None
+        self.assertEqual(len(mixedUl.elementChildren()), 4)
+
+        # Direct-parent validation errors (markdown010 & markdown018)
+        badSrc = textwrap.dedent(
+            """\
+            <ul>
+            \t> blockquote in ul
+            </ul>
+            <ul>
+            \t1. ol in ul
+            </ul>
+            <ol>
+            \t* ul in ol
+            </ol>
+            <ul>
+            \t<div>div in ul</div>
+            </ul>
+            <dl>
+            \t* ul in dl
+            </dl>
+            <ul>
+            \t: dl in ul
+            \t:: def
+            </ul>
+            <dl><div>
+            \t* ul in dl div
+            </div></dl>
+            """,
+        )
+        _, badConsole = _parseMd(badSrc)
+        for expected in [
+            "Saw a <blockquote> that's a direct child of a <ul>",
+            "Saw a <ol> that's a direct child of a <ul>",
+            "Saw a <ul> that's a direct child of a <ol>",
+            "Saw a <div> that's a direct child of a <ul>",
+            "Saw a <ul> that's a direct child of a <dl>",
+            "Saw a <dl> that's a direct child of a <ul>",
+            "Saw a <ul> that's a direct child of a <dl>'s <div>",
+        ]:
+            self.assertIn(expected, badConsole)
+
+
+class TestMarkdownCodeCommentsAndEscapes(unittest.TestCase):
+    """Covers markdown005, 006, 009."""
+
+    def test_escaping_shorthands(self) -> None:
+        body, console = _parseMd("foo [[MEDIAQ]] \\[[MEDIAQ]]")
+        self.assertEqual(console, "")
+        links = h.findByTag(body, "a")
+        self.assertEqual(len(links), 1)
+        self.assertEqual(links[0].get("data-link-type"), "biblio")
+        self.assertIn("[[MEDIAQ]]", body.textContent())
+
+    def test_inline_code_spans_and_fenced_blocks(self) -> None:
+        src = textwrap.dedent(
+            """\
+            `code1` and `three   spaces` and <a href="#">in `code link`</a> and \\`literal\\`
+
+            ``delimited ``` by two `s``
+
+            This`` ` ``snug and ``  `   ``trimmed and ``  ``kept
+
+            `line1
+            line2` and This``
+            `
+            ``snug2
+
+            ```
+            simple fence
+            ```
+
+            ~~~
+            tilde fence with ``` inside
+            ~~~
+
+            ````
+            four-tick fence with ``` inside
+            ````
+            """,
+        )
+        body, console = _parseMd(src)
+        self.assertEqual(console, "")
+        codes = [el.textContent() for el in h.findByTag(body, "code")]
+        self.assertEqual(
+            codes,
+            [
+                "code1",
+                "three   spaces",
+                "code link",
+                "delimited ``` by two `s",
+                "`",
+                " `  ",
+                "  ",
+                "line1 line2",
+                "`",
+            ],
+        )
+        self.assertIn("`literal`", body.textContent())
+        pres = [el.textContent().strip() for el in h.findByTag(body, "pre")]
+        self.assertEqual(
+            pres,
+            [
+                "simple fence",
+                "tilde fence with ``` inside",
+                "four-tick fence with ``` inside",
+            ],
+        )
+
+    def test_html_comments_stripped_without_breaking_paragraphs(self) -> None:
+        src = textwrap.dedent(
+            """\
+            <!--foo
+
+            bar-->
+
+            <!-- <style> -->
+
+            one
+            <!-- mid -->
+            one
+
+            two <!-- inline --> two
+
+            six<!-- tail -->
+
+            <!-- lead -->seven
+            """,
+        )
+        body, console = _parseMd(src)
+        self.assertEqual(console, "")
+        self.assertNotIn("bar", body.textContent())
+        self.assertNotIn("mid", body.textContent())
+        self.assertNotIn("inline", body.textContent())
+        ps = [p.textContent().strip() for p in h.findByTag(body, "p")]
+        self.assertEqual(ps, ["one\none", "two  two", "six", "seven"])
+
+
+class TestMarkdownEmphasis(unittest.TestCase):
+    """Covers markdown011 and markdown019 CommonMark emphasis rules."""
+
+    def test_basic_nested_and_escaped_emphasis(self) -> None:
+        src = textwrap.dedent(
+            """\
+            Text is *italics* and **bold** as well.
+
+            Escaped *stars inside\\* italics* and **double inside\\*\\* bold**.
+
+            Single-escaped **double inside\\** bold** only escapes first.
+
+            Nesting: ***both***, ****four****, ***strong** then em*, *em then **strong***.
+            """,
+        )
+        body, console = _parseMd(src)
+        self.assertEqual(console, "")
+        ps = h.findByTag(body, "p")
+        self.assertEqual(h.innerHTML(ps[0]), "Text is <em>italics</em> and <strong>bold</strong> as well.")
+        self.assertEqual(
+            h.innerHTML(ps[1]),
+            "Escaped <em>stars inside* italics</em> and <strong>double inside** bold</strong>.",
+        )
+        self.assertEqual(
+            h.innerHTML(ps[2]),
+            "Single-escaped <em><em>double inside*</em> bold</em>* only escapes first.",
+        )
+        self.assertEqual(
+            h.innerHTML(ps[3]),
+            "Nesting: <em><strong>both</strong></em>, <strong><strong>four</strong></strong>, <em><strong>strong</strong> then em</em>, <em>em then <strong>strong</strong></em>.",
+        )
+
+    def test_commonmark_rules_flanking_boundaries_and_integrations(self) -> None:
+        src = textwrap.dedent(
+            """\
+            Rule9a: foo*bar**baz*qux
+
+            Rule9b: *a****b*
+
+            Rule9c: a***b***c
+
+            Punct: *"quoted"*, (*parens*), *word*., —*end note*.
+
+            Possessives: *object*'s, **bold**'s.
+
+            InlineHTML: *before <span>inside</span> after*
+
+            NoMisnest: <span>*opened in span</span> closed outside*.
+
+            <p>Unclosed *star in first p.
+            <p>Unclosed *star in second p.
+
+            Opaque: <span bs-opaque>*opaque*</span>
+
+            Macro: [EMPH-MACRO] and *[PLAIN-MACRO]*
+
+            Links: [link *em*](https://example.com) and *[=term=]*
+            """,
+        )
+        body, console = _parseMd(
+            src,
+            macros={"emph-macro": "*from macro*", "plain-macro": "plain"},
+        )
+        self.assertEqual(console, "")
+        byLabel = {}
+        for p in h.findByTag(body, "p"):
+            txt = p.textContent()
+            if ":" in txt:
+                byLabel[txt.split(":", 1)[0]] = h.innerHTML(p)
+
+        self.assertEqual(byLabel["Rule9a"], "Rule9a: foo<em>bar**baz</em>qux")
+        self.assertEqual(byLabel["Rule9b"], "Rule9b: <em>a</em>**<em>b</em>")
+        self.assertEqual(byLabel["Rule9c"], "Rule9c: a<em><strong>b</strong></em>c")
+        self.assertEqual(
+            byLabel["Punct"],
+            'Punct: <em>"quoted"</em>, (<em>parens</em>), <em>word</em>., —<em>end note</em>.',
+        )
+        self.assertEqual(byLabel["Possessives"], "Possessives: <em>object</em>’s, <strong>bold</strong>’s.")
+        self.assertEqual(byLabel["InlineHTML"], "InlineHTML: <em>before <span>inside</span> after</em>")
+        # Emphasis cannot cross HTML tag boundaries
+        self.assertNotIn("<em>", byLabel["NoMisnest"])
+        # Unclosed stars in separate <p> elements do NOT pair across paragraph boundaries
+        unclosedPs = [p for p in h.findByTag(body, "p") if "Unclosed *star" in p.textContent()]
+        self.assertEqual(len(unclosedPs), 2)
+        for p in unclosedPs:
+            self.assertNotIn("<em>", h.innerHTML(p))
+        self.assertEqual(byLabel["Opaque"], "Opaque: <span>*opaque*</span>")
+        self.assertIn("<em>from macro</em>", byLabel["Macro"])
+        self.assertIn("<em>plain</em>", byLabel["Macro"])
+        self.assertIn('<a href="https://example.com">link <em>em</em></a>', byLabel["Links"])
+        self.assertIn('<em><a data-link-type="dfn">term</a></em>', byLabel["Links"])
+
+
+class TestMarkdownLinks(unittest.TestCase):
+    """Covers markdown012 and markdown014."""
+
+    def test_valid_markdown_links_and_titles(self) -> None:
+        src = textwrap.dedent(
+            """\
+            * [a]()
+            * [b](/uri)
+            * [c](/url "title")
+            * [d]("title only")
+            * [e](/url 'single')
+            * [f](/url (parens))
+            * [g](https://example.com/a_(b)_(c))
+            * [h](<spaces and ) and "ok">)
+            * [i](   /uri  "spaced"  )
+            * [j](
+                /url
+                "line 1
+                line 2"
+                )
+            * [can use <em>markup</em> and `code`](/html)
+            """,
+        )
+        body, console = _parseMd(src)
+        self.assertEqual(console, "")
+        links = h.findByTag(body, "a")
+        self.assertEqual(len(links), 11)
+        self.assertEqual(links[0].get("href"), "")
+        self.assertEqual(links[1].get("href"), "/uri")
+        self.assertEqual((links[2].get("href"), links[2].get("title")), ("/url", "title"))
+        self.assertEqual((links[3].get("href"), links[3].get("title")), ("", "title only"))
+        self.assertEqual(links[4].get("title"), "single")
+        self.assertEqual(links[5].get("title"), "parens")
+        self.assertEqual(links[6].get("href"), "https://example.com/a_(b)_(c)")
+        self.assertEqual(links[7].get("href"), 'spaces and ) and "ok"')
+        self.assertEqual((links[8].get("href"), links[8].get("title")), ("/uri", "spaced"))
+        self.assertEqual(links[9].get("href"), "/url")
+        self.assertIn("line 1", links[9].get("title") or "")
+        self.assertEqual([c.tag for c in links[10].elementChildren()], ["em", "code"])
+
+    def test_markdown_link_escapes_enabled_vs_disabled(self) -> None:
+        src = textwrap.dedent(
+            r"""
+            * [a](foo\bar)
+            * [b](foo\\bar)
+            * [c](\"foo)
+            * [d]("foo\"")
+            * [e](https://example.com/a_\(b\))
+            * [f](/url\.html "foo\.bar")
+            * [g](<url\>\<>)
+            """.strip(),
+        )
+        bodyEsc, consoleEsc = _parseMd(src, escapes=True)
+        self.assertEqual(consoleEsc, "")
+        linksEsc = h.findByTag(bodyEsc, "a")
+        self.assertEqual(len(linksEsc), 7)
+        self.assertEqual(linksEsc[0].get("href"), r"foo\bar")
+        self.assertEqual(linksEsc[1].get("href"), r"foo\bar")
+        self.assertEqual(linksEsc[2].get("href"), '"foo')
+        self.assertEqual(linksEsc[3].get("title"), 'foo"')
+        self.assertEqual(linksEsc[4].get("href"), "https://example.com/a_(b)")
+        self.assertEqual((linksEsc[5].get("href"), linksEsc[5].get("title")), ("/url.html", "foo.bar"))
+        self.assertEqual(linksEsc[6].get("href"), "url><")
+
+        # Without markdown-escapes, escaped quotes/angle-brackets fail to parse cleanly
+        _, consoleNoEsc = _parseMd('* [d]("foo\\"")\n* [g](<url\\>\\<>)\n', escapes=False)
+        self.assertIn("unexpected characters", consoleNoEsc)
+
+    def test_markdown_link_errors(self) -> None:
+        src = textwrap.dedent(
+            """\
+            * [not a link] (/uri)
+            * [unbalanced](https://example.com/((foo))
+            * [no space](/url"title")
+            * [bare title](/url title)
+            * [nl in angle](<foo
+              bar>)
+            * [blank in dest](
+
+              /url "title")
+            * [lt in angle](<url<>)
+            * [unclosed <em>tag](/url)
+            """,
+        )
+        body, console = _parseMd(src)
+        # First item (space between ] and () is plain text, not an <a>
+        firstUl = body.firstChildElement()
+        assert firstUl is not None
+        firstLi = firstUl.firstChildElement()
+        assert firstLi is not None
+        self.assertEqual(h.findByTag(firstLi, "a"), [])
+        self.assertIn("unexpected characters", console)
+        self.assertIn("can't contain a newline", console)
+        self.assertIn("can't contain a blank line", console)
+        self.assertIn("can't contain further unescaped <", console)
+        self.assertIn("still open elements inside of it", console)
+
+
+class TestMarkdownBlockquotes(unittest.TestCase):
+    """Covers markdown013 and md-blockquotes001-011."""
+
+    def test_unset_blockquote_warning_and_multiline_tag_exemption(self) -> None:
+        # Lone > ending multiline HTML tag or inside multiline autolink must NOT warn
+        safeSrc = "<div foo=bar\n></div>\n\n[=an autolink\n> with a > in it=]\n"
+        _, safeConsole = _parseMd(safeSrc, blockquotes=True, blockquotesExplicit=False)
+        self.assertEqual(safeConsole, "")
+
+        # Real blockquote with unset flag DOES warn
+        warnSrc = "> this is a blockquote\n> second line\n"
+        _, warnConsole = _parseMd(warnSrc, blockquotes=True, blockquotesExplicit=False)
+        self.assertIn("looks like the start of a markdown blockquote", warnConsole)
+
+    def test_nested_blockquotes_lazy_lines_and_multiline_constructs(self) -> None:
+        src = textwrap.dedent(
+            """\
+            > level one
+            >> level two
+            > lazy level two
+            >>> level three
+            > lazy level three
+
+            1. > list blockquote line 1
+            \t> line 2
+            \tlazy line 3
+            2. second item
+
+            > <div
+            > > multiline tag inside blockquote</div>
+
+            > link [=foo
+            > bar=] across lines
+            """,
+        )
+        body, console = _parseMd(src)
+        self.assertEqual(console, "")
+        topBq = body.firstChildElement()
+        assert topBq is not None
+        self.assertEqual(topBq.tag, "blockquote")
+        # Nested 3 levels deep
+        lvl2 = h.findFirstByTag(topBq, "blockquote")
+        assert lvl2 is not None
+        lvl3 = h.findFirstByTag(lvl2, "blockquote")
+        assert lvl3 is not None
+        self.assertIn("lazy level three", lvl3.textContent())
+
+        # Blockquote inside list item
+        ol = h.findFirstByTag(body, "ol")
+        assert ol is not None
+        listBq = h.findFirstByTag(ol, "blockquote")
+        assert listBq is not None
+        self.assertIn("lazy line 3", listBq.textContent())
+
+        # Multiline tag & autolink inside blockquotes parsed cleanly
+        self.assertIn("multiline tag inside blockquote", h.findFirstByTag(body, "div").textContent())  # type: ignore[union-attr]
+        a = h.findFirstByTag(body, "a")
+        assert a is not None
+        self.assertEqual(a.bsLt, "foo bar")
+
+    def test_opaque_elements_outside_and_inside_blockquotes(self) -> None:
+        # Outside blockquotes: > inside pre/xmp/fence/script/style is literal, no <blockquote>
+        outside = textwrap.dedent(
+            """\
+            <pre>
+            > not a bq
+            </pre>
+            <xmp>
+            > not a bq
+            </xmp>
+            ```
+            > not a bq
+            ```
+            <script>
+            > not a bq
+            </script>
+            <style>
+            > not a bq
+            </style>
+            """,
+        )
+        bodyOut, consoleOut = _parseMd(outside)
+        self.assertEqual(consoleOut, "")
+        self.assertEqual(h.findByTag(bodyOut, "blockquote"), [])
+
+        # Inside blockquotes: outer `>` stripped while inner `>` stays literal in opaque elements
+        inside = textwrap.dedent(
+            """\
+            > <pre>
+            > > literal in pre
+            > </pre>
+            >
+            > ```
+            > > literal in fence
+            > ```
+            """,
+        )
+        bodyIn, consoleIn = _parseMd(inside)
+        self.assertEqual(consoleIn, "")
+        bq = bodyIn.firstChildElement()
+        assert bq is not None
+        self.assertEqual(bq.tag, "blockquote")
+        pres = h.findByTag(bq, "pre")
+        self.assertEqual(len(pres), 2)
+        self.assertEqual(pres[0].textContent().strip(), "> literal in pre")
+        self.assertEqual(pres[1].textContent().strip(), "> literal in fence")
+
+    def test_blockquote_exact_column_errors_and_lazy_boundaries(self) -> None:
+        # Exact column reporting inside nested blockquotes (md-blockquotes009)
+        errSrc = "> > <span class=a class=a>dup</span>\n> > <b>ok</b> </i>\n"
+        _, errConsole = _parseMd(errSrc)
+        self.assertIn("LINE 1:19: Attribute 'class' appears twice", errConsole)
+        self.assertIn("LINE 2:15: Saw an end tag </i>", errConsole)
+
+        # Lazy continuation boundaries (md-blockquotes010)
+        edgeSrc = textwrap.dedent(
+            """\
+            > <!doctype html>
+            > after doctype
+
+            > |foo|'
+
+            > lazy before inline math
+            <math data-display="block"><mi>x</mi></math>
+
+            > ends before block math
+            <math display="block"><mi>y</mi></math>
+
+            > para before blank
+            >
+            not lazy after blank
+
+            > > nested para
+            > >
+            > exits inner, stays in outer
+
+            > ## Heading In Bq ## {#bq-h}
+            not lazy after heading
+
+            > ```
+            > fenced
+            > ```
+            not lazy after fence
+            """,
+        )
+        body, console = _parseMd(edgeSrc)
+        self.assertIn("Bikeshed markup does not use a doctype", console)
+        # Trailing apostrophe after |foo| curlified inside blockquote
+        self.assertIn("foo’", body.textContent())
+        # Inline math stays inside blockquote, block math sits outside
+        bqs = [el for el in body.elementChildren() if el.tag == "blockquote"]
+        self.assertIsNotNone(h.findFirstByTag(bqs[2], "math"))
+        self.assertIsNone(h.findFirstByTag(bqs[3], "math"))
+        # Blank > line broke lazy continuation
+        self.assertNotIn("not lazy after blank", bqs[4].textContent())
+        # Nested >> exited to outer >
+        self.assertIn("exits inner, stays in outer", bqs[5].textContent())
+        innerBq = next(c for c in bqs[5].elementChildren() if c.tag == "blockquote")
+        self.assertNotIn("exits inner", innerBq.textContent())
+        # Heading and fence broke lazy continuation
+        self.assertNotIn("not lazy after heading", bqs[6].textContent())
+        self.assertNotIn("not lazy after fence", bqs[7].textContent())
+
+    def test_blockquote_mixed_indent_linting_skips_opaque_inner_tabs(self) -> None:
+        # Covers md-blockquotes011
+        spaceLines = "\n".join(f"    <p>Line {i}</p>" for i in range(20))
+        src = (
+            f"<div>\n{spaceLines}\n</div>\n\n"
+            + "* Item 1:\n"
+            + "    > <pre>\n"
+            + "\t> tab before > inside pre (lint)\n"
+            + "    > \ttab inside pre after > (do NOT lint)\n"
+            + "\t> </pre>\n\n"
+            + "* Item 2:\n"
+            + "    > ```\n"
+            + "\t> tab before > inside fence (lint)\n"
+            + "    > \ttab inside fence after > (do NOT lint)\n"
+            + "\t> ```\n"
+        )
+        indentInfo = metadata.inferIndent(src)
+        self.assertEqual(indentInfo.char, " ")
+        checker = IndentChecker(indentChar=" ", opaqueTags=h.DEFAULT_OPAQUE_ELEMENTS)
+        _, console = _parseMd(src, indentChecker=checker)
+        # Exactly 4 outer-tab lines flagged; the 2 inner-tab lines inside <pre>/fence are ignored
+        self.assertEqual(console.count("Line starts with tabs, but document is space-indented"), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

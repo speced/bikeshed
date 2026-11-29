@@ -187,6 +187,31 @@ class TestTestRunnerHelpers(unittest.TestCase):
         )
         self.assertEqual(ordered, ["/t/manual/a.bs", "/t/manual/b.bs", "/t/github/a.bs"])
 
+    def test_progress_test_runner_callbacks_and_timings(self) -> None:
+        class _MiniCase(unittest.TestCase):
+            def test_one(self) -> None:
+                self.assertEqual(2 + 2, 4)
+
+            def test_two(self) -> None:
+                self.assertEqual(1 + 1, 2)
+
+        started: list[str] = []
+        stopped: list[str] = []
+        suite = unittest.TestSuite([_MiniCase("test_one"), _MiniCase("test_two")])
+        runner = test.ProgressTestRunner(
+            stream=io.StringIO(),
+            verbosity=1,
+            onStart=lambda tc: started.append(tc.id()),
+            onStop=lambda tc: stopped.append(tc.id()),
+        )
+        result = runner.run(suite)
+        self.assertTrue(result.wasSuccessful())
+        self.assertEqual(len(started), 2)
+        self.assertEqual(started, stopped)
+        self.assertIsInstance(result, test.TimingTestResult)
+        assert isinstance(result, test.TimingTestResult)
+        self.assertEqual(len(result.times), 2)
+
 
 class TestAccidental2119Lint(unittest.TestCase):
     def _runLint(self, htmlBody: str, *, bodyClass: str | None = None, enabled: bool = True) -> str:
@@ -327,15 +352,40 @@ class TestWebIdlMethods(unittest.TestCase):
 
 
 class TestDetermineDfnType(unittest.TestCase):
+    """Covers dfn-inference001, dfn-inference002, and IDL class precedence."""
+
     def test_explicit_id_ancestor_and_idl_precedence(self) -> None:
         dummyDoc: object = None
-        # 1. Explicit data-dfn-type wins
-        self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn({"data-dfn-type": "value"}, "x")), "value")  # type: ignore[arg-type]
+        # 1. Explicit data-dfn-type wins over ID prefix, ancestor type, and ancestor class
+        dfnExplicit = E.dfn({"data-dfn-type": "property", "id": "interfacedef-foo"}, "property wins")
+        E.span({"data-dfn-type": "element", "class": "funcdef"}, dfnExplicit)
+        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnExplicit), "property")  # type: ignore[arg-type]
 
-        # 2. ID prefix
-        self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn({"id": "propdef-color"}, "color")), "property")  # type: ignore[arg-type]
+        # 2. ID prefix wins over ancestor type and ancestor class
+        dfnId = E.dfn({"id": "interfacedef-bar"}, "interface wins")
+        E.span({"data-dfn-type": "element", "class": "funcdef"}, dfnId)
+        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnId), "interface")  # type: ignore[arg-type]
 
-        # 3. Ancestor class from dfnClassToType must beat `idl` fallback regardless of dict key order
+        # 3. Ancestor explicit type vs ancestor class precedence:
+        #    - Class on the <dfn> itself does NOT trigger inference
+        self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn({"class": "propdef"}, "x")), "dfn")  # type: ignore[arg-type]
+        #    - Parent and grandparent explicit data-dfn-type / class work
+        dfnGrandparentAttr = E.dfn("a")
+        E.span({"data-dfn-type": "property"}, E.span(dfnGrandparentAttr))
+        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnGrandparentAttr), "property")  # type: ignore[arg-type]
+        dfnGrandparentCls = E.dfn("b")
+        E.span({"class": "propdef"}, E.span(dfnGrandparentCls))
+        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnGrandparentCls), "property")  # type: ignore[arg-type]
+        #    - Explicit type on ancestor beats class on the SAME ancestor
+        dfnSameAnc = E.dfn("element wins")
+        E.span({"data-dfn-type": "element", "class": "funcdef"}, dfnSameAnc)
+        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnSameAnc), "element")  # type: ignore[arg-type]
+        #    - Class on CLOSER ancestor beats explicit type on FURTHER ancestor
+        dfnCloserCls = E.dfn("function-wins()")
+        E.span({"data-dfn-type": "element"}, E.span({"class": "funcdef"}, dfnCloserCls))
+        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnCloserCls), "function")  # type: ignore[arg-type]
+
+        # 4. Ancestor class from dfnClassToType must beat `idl` fallback regardless of dict key order
         dfnMethod = E.dfn("foo()")
         E.div({"class": "idl methoddef"}, dfnMethod)
         self.assertEqual(dfns.determineDfnType(dummyDoc, dfnMethod), "method")  # type: ignore[arg-type]
@@ -353,7 +403,9 @@ class TestDetermineDfnType(unittest.TestCase):
         E.pre({"class": "idl extract"}, dfnExtract)
         self.assertEqual(dfns.determineDfnType(dummyDoc, dfnExtract), "dfn")  # type: ignore[arg-type]
 
-        # 4. CSS text introspection
+        # 5. CSS text introspection: off by default, enabled with inferCSS=True, loses to explicit/id/ancestor
+        for txt in ("@media", "calc()", ":hover", "<length>"):
+            self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn(txt), inferCSS=False), "dfn")  # type: ignore[arg-type]
         self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn("@media"), inferCSS=True), "at-rule")  # type: ignore[arg-type]
         self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn("<length>"), inferCSS=True), "type")  # type: ignore[arg-type]
         self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn("<integer [0, 10]>"), inferCSS=True), "value")  # type: ignore[arg-type]
@@ -363,6 +415,70 @@ class TestDetermineDfnType(unittest.TestCase):
             dfns.determineDfnType(dummyDoc, E.dfn({"id": "dom-foo"}, "foo()"), inferCSS=True),  # type: ignore[arg-type]
             "dfn",
         )
+        # CSS inference loses to explicit type, ID prefix, ancestor class, and ancestor explicit type
+        self.assertEqual(
+            dfns.determineDfnType(dummyDoc, E.dfn({"data-dfn-type": "property"}, "@p1"), inferCSS=True),  # type: ignore[arg-type]
+            "property",
+        )
+        self.assertEqual(
+            dfns.determineDfnType(dummyDoc, E.dfn({"id": "propdef-bar"}, "@p2"), inferCSS=True),  # type: ignore[arg-type]
+            "property",
+        )
+        dP3 = E.dfn("@p3")
+        E.span({"class": "propdef"}, dP3)
+        self.assertEqual(dfns.determineDfnType(dummyDoc, dP3, inferCSS=True), "property")  # type: ignore[arg-type]
+        dP4 = E.dfn("@p4")
+        E.span({"data-dfn-type": "property"}, dP4)
+        self.assertEqual(dfns.determineDfnType(dummyDoc, dP4, inferCSS=True), "property")  # type: ignore[arg-type]
+
+    def test_infer_css_dfns_end_to_end_and_bad_grammar_errors(self) -> None:
+        bsText = """<pre class=metadata>
+Title: Dfn Inference CSS
+Group: test
+Shortname: dfn-infer-css
+Level: 1
+Status: LS
+ED: http://example.com/dfn-infer-css
+Abstract: Testing Infer CSS Dfns including bad grammar dfns.
+Editor: Example Editor
+Date: 1970-01-01
+Infer CSS Dfns: yes
+</pre>
+
+* <dfn>@at-rule</dfn>
+* <dfn>function()</dfn>
+* <dfn>function-with-args(one, two)</dfn>
+* <dfn>:selector</dfn>
+* <dfn for=foo>''value''</dfn>
+* <dfn><<my-type>></dfn>
+* <dfn><<@bad-at-rule>></dfn>
+* <dfn><<bad-function()>></dfn>
+* <dfn><<'bad-property'>></dfn>
+* <dfn><<''bad-value''>></dfn>
+"""
+        buf = io.StringIO()
+        with (
+            m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"),
+            Spec(
+                inputSource=InputSource.StringInputSource(bsText, sourceName="<unit-test>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            ) as doc,
+        ):
+            doc.preprocess()
+            types = [el.get("data-dfn-type") for el in h.findByTag(doc, "dfn")]
+            fnArgs = [el for el in h.findByTag(doc, "dfn") if "function-with-args" in el.textContent()]
+            self.assertEqual(len(fnArgs), 1)
+            self.assertEqual(fnArgs[0].get("data-lt"), "function-with-args()")
+        self.assertEqual(
+            types,
+            ["at-rule", "function", "function", "selector", "value", "type", "type", "type", "type", "type"],
+        )
+        console = buf.getvalue()
+        self.assertIn("CSS at-rules must be defined in prose, with <dfn>@foo</dfn>.", console)
+        self.assertIn("CSS functions must be defined in prose, with <dfn>foo(args)</dfn>.", console)
+        self.assertIn("CSS properties must be defined in prose", console)
+        self.assertIn("CSS values must be defined in prose, with <dfn value>foo</dfn>.", console)
 
 
 if __name__ == "__main__":

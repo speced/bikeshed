@@ -198,12 +198,14 @@ class TestConditionals(unittest.TestCase):
         self.assertIn("Unknown include/exclude-if condition", buf.getvalue())
 
     def test_processConditionals_include_exclude_and_if_wrapper(self) -> None:
+        # Covers conditional001, conditional002, conditional003
         mgr = doctypes.DoctypeManager.fromKdlStr(
             """
             org "W3C" {
                 group "CSSWG"
                 status "ED" "Editor's Draft"
                 status "WD" "Working Draft"
+                status "CR" "Candidate Recommendation"
             }
             """,
         )
@@ -215,12 +217,48 @@ class TestConditionals(unittest.TestCase):
         root.appendChild(Element("head"), body)
         body.appendChild(
             E.div({"bs-boilerplate": "logo"}),
-            E.p({"id": "keep-status", "bs-include-if": "W3C/ED, WD"}, "a"),
-            E.p({"id": "drop-status", "bs-include-if": "WD"}, "b"),
-            E.p({"id": "drop-exclude", "bs-exclude-if": "ED"}, "c"),
-            E.p({"id": "keep-macro", "bs-include-if": "text macro: MYMACRO"}, "d"),
-            E.p({"id": "keep-bp", "bs-include-if": "boilerplate: logo"}, "e"),
+            # conditional001: bare status, org/status, wrong org, wrong status, OR lists, inline spans
+            E.p({"id": "keep-bare", "bs-include-if": "ED"}, "a"),
+            E.p({"id": "keep-org", "bs-include-if": "W3C/ED"}, "b"),
+            E.p({"id": "drop-org", "bs-include-if": "OTHER/ED"}, "c"),
+            E.p({"id": "drop-status", "bs-include-if": "WD"}, "d"),
+            E.p({"id": "drop-ex-bare", "bs-exclude-if": "ED"}, "e"),
+            E.p({"id": "drop-ex-org", "bs-exclude-if": "W3C/ED"}, "f"),
+            E.p({"id": "keep-ex-org", "bs-exclude-if": "OTHER/ED"}, "g"),
+            E.p({"id": "keep-ex-status", "bs-exclude-if": "WD"}, "h"),
+            E.p({"id": "keep-or", "bs-include-if": "CR, ED"}, "i"),
+            E.p({"id": "drop-or", "bs-include-if": "CR, WD"}, "j"),
+            E.p({"id": "keep-ex-or", "bs-exclude-if": "CR, WD"}, "k"),
+            E.p({"id": "drop-ex-or", "bs-exclude-if": "CR, ED"}, "l"),
+            E.p(
+                E.span({"id": "keep-inline", "bs-include-if": "ED"}, "yes"),
+                E.span({"id": "drop-inline", "bs-exclude-if": "ED"}, "no"),
+            ),
+            # conditional003: text macros (case-insensitive prefix, case-sensitive name) & boilerplates
+            E.p({"id": "keep-macro", "bs-include-if": "text macro: MYMACRO"}, "m1"),
+            E.p({"id": "keep-macro-upper", "bs-include-if": "TEXT MACRO: MYMACRO"}, "m2"),
+            E.p({"id": "drop-macro-ex", "bs-exclude-if": "text macro: MYMACRO"}, "m3"),
+            E.p({"id": "drop-macro-case", "bs-include-if": "text macro: mymacro"}, "m4"),
+            E.p({"id": "drop-macro-missing", "bs-include-if": "text macro: NOPE"}, "m5"),
+            E.p({"id": "keep-bp", "bs-include-if": "boilerplate: logo"}, "b1"),
+            E.p({"id": "drop-bp-case", "bs-include-if": "boilerplate: LOGO"}, "b2"),
+            E.p({"id": "drop-bp-missing", "bs-include-if": "boilerplate: missing"}, "b3"),
+            # conditional002: single, inside element, stacked, interleaved, excluded, and no-attr <if-wrapper>
             h.createElement("if-wrapper", {"bs-include-if": "ED"}, E.span({"id": "unwrapped"}, "kept")),
+            E.div(h.createElement("if-wrapper", {"bs-include-if": "ED"}, E.span({"id": "inside-div"}, "kept"))),
+            h.createElement(
+                "if-wrapper",
+                {"bs-include-if": "ED"},
+                h.createElement("if-wrapper", {"bs-include-if": "ED"}, E.span({"id": "stacked"}, "kept")),
+            ),
+            h.createElement(
+                "if-wrapper",
+                {"bs-include-if": "ED"},
+                E.div(
+                    {"id": "outer-between"},
+                    h.createElement("if-wrapper", {"bs-include-if": "ED"}, E.span({"id": "inner-between"}, "kept")),
+                ),
+            ),
             h.createElement("if-wrapper", {"bs-exclude-if": "ED"}, E.span({"id": "dropped"}, "gone")),
             h.createElement("if-wrapper", {}, E.span({"id": "bad-wrapper"}, "err")),
         )
@@ -237,9 +275,29 @@ class TestConditionals(unittest.TestCase):
             conditional.processConditionals(doc)  # type: ignore[arg-type]
 
         ids = [el.get("id") for el in h.findByAttr(body, "id")]
-        self.assertEqual(ids, ["keep-status", "keep-macro", "keep-bp", "unwrapped"])
-        # Conditional bs-* attributes are stripped after evaluation
-        kept = h.find("#keep-status", body)
+        self.assertEqual(
+            ids,
+            [
+                "keep-bare",
+                "keep-org",
+                "keep-ex-org",
+                "keep-ex-status",
+                "keep-or",
+                "keep-ex-or",
+                "keep-inline",
+                "keep-macro",
+                "keep-macro-upper",
+                "keep-bp",
+                "unwrapped",
+                "inside-div",
+                "stacked",
+                "outer-between",
+                "inner-between",
+            ],
+        )
+        # No <if-wrapper> elements remain in the tree, and conditional bs-* attrs are stripped
+        self.assertEqual(h.findByTag(body, "if-wrapper"), [])
+        kept = h.find("#keep-bare", body)
         assert kept is not None
         self.assertFalse(kept.hasAttr("bs-include-if"))
         # Missing attributes on <if-wrapper> logged an error

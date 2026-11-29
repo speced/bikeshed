@@ -1,0 +1,562 @@
+from __future__ import annotations
+
+import io
+import unittest
+from unittest import mock
+
+import requests
+
+from bikeshed import InputSource, Spec, h, retrieve
+from bikeshed import messages as m
+from bikeshed.lint.brokenLinks import brokenLinks
+
+BASE_METADATA = """<pre class=metadata>
+Title: Pass Unit Test
+Group: test
+Shortname: pass-test
+Level: 1
+Status: LS
+ED: http://example.com/pass-test
+Abstract: Testing passes and lints.
+Editor: Example Editor
+Date: 1970-01-01
+{extra}
+</pre>
+"""
+
+
+def _preprocessSpec(body: str, *, extraMeta: str = "") -> tuple[Spec, str]:
+    bsText = BASE_METADATA.format(extra=extraMeta) + "\n" + body
+    buf = io.StringIO()
+    with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+        doc = Spec(
+            inputSource=InputSource.StringInputSource(bsText, sourceName="<unit-test>"),
+            fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+            testing=True,
+        )
+        doc.preprocess()
+    return doc, buf.getvalue()
+
+
+class TestVarsAndAlgorithms(unittest.TestCase):
+    """Covers var001, var002, algorithm001."""
+
+    def test_var_shorthand_grammar_pipes_multiline_and_single_use_warnings(self) -> None:
+        body = """
+Let |var| be a string.
+Reverse |var| and return the result.
+
+Here's |a|, a single char.
+Here's |ab|, two chars.
+Here's |abc|, three chars.
+
+Here's some grammar: foo | bar | baz | qux
+Here's some more: foo || bar || baz || qux
+
+Here's |foo bar|, multi word.
+Here's |foo-bar|, dashed.
+Here's a "real" <var>foo bar</var>.
+
+Here's one with a linebreak: <var>foo
+bar with a linebreak</var>.
+This one has no linebreak: |foo bar with a linebreak|.
+"""
+        doc, console = _preprocessSpec(body)
+        with doc:
+            main = h.findFirstByTag(doc, "main")
+            assert main is not None
+            varTexts = [v.textContent() for v in h.findByTag(main, "var")]
+            self.assertEqual(
+                varTexts,
+                [
+                    "var",
+                    "var",
+                    "a",
+                    "ab",
+                    "abc",
+                    "foo bar",
+                    "foo-bar",
+                    "foo bar",
+                    "foo\nbar with a linebreak",
+                    "foo bar with a linebreak",
+                ],
+            )
+            self.assertIn("foo | bar | baz | qux", main.textContent())
+            self.assertIn("foo || bar || baz || qux", main.textContent())
+        for single in ("'a'", "'ab'", "'abc'", "'foo-bar'"):
+            self.assertIn(f"The var {single} (in global scope) is only used once.", console)
+        self.assertNotIn("The var 'var'", console)
+        self.assertNotIn("The var 'foo bar'", console)
+        self.assertNotIn("foo bar with a linebreak", console)
+
+    def test_algorithm_heading_and_container_auto_naming_and_scoping(self) -> None:
+        body = """
+<h2 id=alg1 algorithm="Make a string.">
+  String creation
+</h2>
+
+Let |var| be a string.
+
+<h2 id=alg2 algorithm>
+  Make a non-string.
+</h2>
+
+Let |var| be anything.
+
+<h3 id=sub>Subheading</h3>
+
+<var>subvar</var>
+
+<h2 id=more>More Stuff</h2>
+
+<div algorithm>
+\t<dfn>find more foo</dfn>
+\t<var>foo</var>
+</div>
+
+<div algorithm>
+\t<var>empty1</var>
+</div>
+
+<div algorithm>
+\t<dfn>find even more foo</dfn>
+\tbut also <dfn>find some bar</dfn>
+\t<var>ambig</var>
+</div>
+"""
+        doc, console = _preprocessSpec(body)
+        with doc:
+            hAlg1 = h.find("#alg1", doc)
+            hAlg2 = h.find("#alg2", doc)
+            assert hAlg1 is not None and hAlg2 is not None
+            self.assertEqual(hAlg1.get("data-algorithm"), "Make a string.")
+            self.assertEqual(hAlg2.get("data-algorithm"), "Make a non-string.")
+            divAlgs = [el for el in h.findByTag(doc, "div") if el.hasAttr("data-algorithm")]
+            self.assertEqual([d.get("data-algorithm") for d in divAlgs], ["find more foo", "", ""])
+        self.assertIn("The var 'var' (in algorithm 'Make a string.') is only used once.", console)
+        self.assertIn("The var 'var' (in algorithm 'Make a non-string.') is only used once.", console)
+        self.assertIn("The var 'subvar' (in global scope) is only used once.", console)
+        self.assertIn("The var 'foo' (in algorithm 'find more foo') is only used once.", console)
+        self.assertIn("Algorithm container has no name, and there is no <dfn> to infer one from.", console)
+        self.assertIn("Algorithm container has no name, and there are too many <dfn>s", console)
+        self.assertIn("Multiple declarations of the '' algorithm.", console)
+
+
+class TestLints(unittest.TestCase):
+    """Covers lint001, lint002, lint003."""
+
+    def test_example_ids_missing_exposed_and_2119_lints(self) -> None:
+        body = """
+Note: You must warn about this.
+
+Note: You <span class=allow-2119>must</span> silently allow this.
+
+<div class=example>foo</div>
+<div class=example id=bar>bar</div>
+
+<xmp class=idl>
+namespace Bad1 {};
+[Exposed=Window] namespace Good1 {};
+
+interface Bad2 {};
+[Exposed=Window] interface Good2 {};
+[NoInterfaceObject] interface Good3 {};
+</xmp>
+"""
+        doc, console = _preprocessSpec(
+            body,
+            extraMeta="Complain About: accidental-2119 yes, missing-example-ids yes, missing-exposed yes",
+        )
+        with doc:
+            pass
+        self.assertIn("RFC2119 keyword in non-normative section", console)
+        self.assertEqual(console.count("RFC2119 keyword in non-normative section"), 1)
+        self.assertIn("Example is missing an ID.", console)
+        self.assertEqual(console.count("Example is missing an ID."), 1)
+        self.assertIn("The 'Bad1' namespace is missing an [Exposed] extended attribute.", console)
+        self.assertIn("The 'Bad2' interface is missing an [Exposed] extended attribute.", console)
+        self.assertNotIn("Good1", console)
+        self.assertNotIn("Good2", console)
+        self.assertNotIn("Good3", console)
+
+    def test_mixed_indent_lint_ignores_opaque_and_metadata_blocks(self) -> None:
+        tabLines = "\n".join("\tf" for _ in range(60))
+        body = """
+<pre class="link-defaults">
+    spec:css-values-5; type:function; text:if()
+</pre>
+
+<pre>
+  foo
+</pre>
+
+<script>
+  "foo"
+</script>
+
+<style>
+  .foo {}
+</style>
+
+\tThe following lines are all tab-indented.
+""" + tabLines
+        doc, console = _preprocessSpec(
+            body,
+            extraMeta="Abstract: Space-indented abstract\n        continuation line.",
+        )
+        with doc:
+            pass
+        self.assertEqual(console, "")
+
+    def test_broken_links_lint_with_mocked_http(self) -> None:
+        body = """
+<pre class=anchors>
+url: https://bar.invalid; type: dfn; text: another invalid url
+</pre>
+
+<a href="http://foo.invalid">invalid url</a>
+<a href="http://example.com">valid url</a>
+<a href="http://slow.invalid">slow url</a>
+<a href="mailto:test@example.com">email</a>
+<a href="#local">local</a>
+[=another invalid url=]
+"""
+        # Run preprocess without broken-links first, then invoke brokenLinks() directly under a mock.
+        doc, _ = _preprocessSpec(
+            body,
+            extraMeta="Complain About: broken-links no\nLink Checker Timeout: 1 10",
+        )
+        with doc:
+            doc.md.complainAbout["broken-links"] = True
+            seenUrls: list[str] = []
+
+            def fakeGet(url: str, timeout: float) -> mock.MagicMock:
+                del timeout
+                seenUrls.append(url)
+                if url == "http://example.com":
+                    resp = mock.MagicMock()
+                    resp.status_code = 200
+                    return resp
+                if url == "http://example.com/pass-test":
+                    resp = mock.MagicMock()
+                    resp.status_code = 404
+                    return resp
+                if url == "http://slow.invalid":
+                    timeoutMsg = "timed out"
+                    raise requests.exceptions.Timeout(timeoutMsg)
+                connMsg = "dns failure"
+                raise requests.exceptions.ConnectionError(connMsg)
+
+            buf = io.StringIO()
+            with (
+                mock.patch("bikeshed.lint.brokenLinks.requests.get", side_effect=fakeGet),
+                m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"),
+            ):
+                brokenLinks(doc)
+            console = buf.getvalue()
+
+        self.assertNotIn("mailto:test@example.com", seenUrls)
+        self.assertNotIn("#local", seenUrls)
+        self.assertIn("Checking links, this may take a while...", console)
+        self.assertIn("Got a 404 status when fetching the link for:\nhttp://example.com/pass-test", console)
+        self.assertIn("The following link caused an error when I tried to request it:\nhttp://foo.invalid", console)
+        self.assertIn("The following link caused an error when I tried to request it:\nhttps://bar.invalid", console)
+        self.assertIn("Checking the following link timed out:\nhttp://slow.invalid", console)
+        self.assertNotIn("http://example.com\n", console)
+        self.assertIn("Done checking links!", console)
+
+
+class TestForceCrossorigin(unittest.TestCase):
+    """Covers force-crossorigin001."""
+
+    def test_force_crossorigin_applies_and_respects_overrides(self) -> None:
+        body = """
+<img id=i1 src=foo>
+<video id=v1 src=foo></video>
+<audio id=a1 src=foo></audio>
+<script id=s1 src=foo></script>
+<link id=l1 href=foo>
+<a id=anchor1 href=foo>foo</a>
+<img id=i2 crossorigin="use-credentials" src=bar>
+<img id=i3 nocrossorigin src=baz>
+<div id=d1 nocrossorigin>
+\t<img id=i4 src=baz>
+</div>
+"""
+        doc, console = _preprocessSpec(body, extraMeta="Force Crossorigin: yes\nImage Auto Size: no")
+        self.assertEqual(console, "")
+        with doc:
+            for eid in ("i1", "v1", "a1", "s1", "l1"):
+                el = h.find(f"#{eid}", doc)
+                assert el is not None
+                self.assertTrue(el.hasAttr("crossorigin"), f"#{eid} should have crossorigin")
+                self.assertEqual(el.get("crossorigin"), "")
+            canonical = h.find('link[rel="canonical"]', doc)
+            assert canonical is not None
+            self.assertTrue(canonical.hasAttr("crossorigin"))
+            anchor = h.find("#anchor1", doc)
+            assert anchor is not None
+            self.assertFalse(anchor.hasAttr("crossorigin"))
+            i2 = h.find("#i2", doc)
+            assert i2 is not None
+            self.assertEqual(i2.get("crossorigin"), "use-credentials")
+            for eid in ("i3", "i4"):
+                el = h.find(f"#{eid}", doc)
+                assert el is not None
+                self.assertFalse(el.hasAttr("crossorigin"))
+                self.assertFalse(el.hasAttr("nocrossorigin"))
+            d1 = h.find("#d1", doc)
+            assert d1 is not None
+            self.assertFalse(d1.hasAttr("nocrossorigin"))
+
+
+class TestCssProductionGrammarAndRanges(unittest.TestCase):
+    """Covers css-production-grammar001 and css-production-range001."""
+
+    def test_css_production_grammar_linking_contexts_and_exclusions(self) -> None:
+        body = """
+<dfn at-rule>@example</dfn>
+<span id="skip"></span>
+
+<pre id=p1 class=prod>
+<dfn export>&lt;all-symbols></dfn> =
+\ta ? | b ! || c && d &amp;&amp; e , f * + #
+\t| g{2} | h{1,3} | i{2,} | j#{2} | k#{1,3} | l#{2,}
+\t| <<integer [0, 10]>> | [GRAMMAR-PART]
+\t| '+' '?' '|' '*' '#' '!' ',' '&&'
+\t| <a id=skip1 href="#skip">a | b + c?</a>
+\t| <a id=skip2 href="#skip">[GRAMMAR-PART]</a>
+</pre>
+
+<xmp id=p2 class=prod>
+<xmp-prod> = foo | bar? && baz{1,2} | qux#{3} | '+'
+</xmp>
+
+```prod
+<fenced-prod> = foo || bar* + baz! , qux{2,}
+```
+
+<pre class=propdef>
+Name: example-prop
+Value: foo | bar? && baz &amp;&amp; qux{1,2} | <<integer [0, 5]>>#
+Initial: foo
+Applies to: all elements
+Inherited: no
+Percentages: n/a
+Computed value: specified keyword
+Animation type: discrete
+</pre>
+
+<pre class="propdef partial">
+Name: example-prop
+New values: extra+ || more#{2,}
+</pre>
+
+<pre class=descdef>
+Name: example-desc
+For: @example
+Value: alpha || beta* | gamma{3}
+Initial: alpha
+</pre>
+
+<div id=no1 class=prod>div: foo | bar?</div>
+<span id=no2 class=prod>span: foo | bar?</span>
+<code id=no3 class=prod>code: foo | bar?</code>
+<pre id=no4>plain pre: foo | bar?</pre>
+"""
+        doc, console = _preprocessSpec(body, extraMeta="Text Macro: GRAMMAR-PART foo | bar+")
+        self.assertEqual(console, "")
+        with doc:
+            p1 = h.find("#p1", doc)
+            assert p1 is not None
+            grammarTexts = {a.textContent() for a in h.findByTag(p1, "a") if a.get("data-link-type") == "grammar"}
+            self.assertTrue(
+                {"?", "|", "!", "||", "&&", ",", "*", "+", "#", "{2}", "{1,3}", "{2,}", "#{2}", "#{1,3}", "#{2,}"}
+                <= grammarTexts,
+            )
+            # Macro expanded inside <pre class=prod> produced grammar links, while explicit <a> did not nest links
+            skip1 = h.find("#skip1", doc)
+            skip2 = h.find("#skip2", doc)
+            assert skip1 is not None and skip2 is not None
+            self.assertEqual(skip1.textContent(), "a | b + c?")
+            self.assertEqual(h.findByTag(skip1, "a"), [skip1])
+            self.assertEqual(skip2.textContent(), "foo | bar+")
+            self.assertEqual(h.findByTag(skip2, "a"), [skip2])
+            # Quoted tokens stay literal
+            self.assertIn("'+' '?' '|' '*' '#' '!' ',' '&&'", p1.textContent())
+
+            # xmp.prod, fenced prod, propdef, partial propdef, and descdef all get grammar links
+            p2 = h.find("#p2", doc)
+            assert p2 is not None
+            self.assertGreaterEqual(len([a for a in h.findByTag(p2, "a") if a.get("data-link-type") == "grammar"]), 5)
+            for td in h.findAll("td.prod", doc):
+                self.assertGreaterEqual(
+                    len([a for a in h.findByTag(td, "a") if a.get("data-link-type") == "grammar"]),
+                    3,
+                )
+
+            # div.prod, span.prod, code.prod, and plain <pre> do NOT get grammar links
+            for eid in ("no1", "no2", "no3", "no4"):
+                el = h.find(f"#{eid}", doc)
+                assert el is not None
+                self.assertEqual(h.findByTag(el, "a"), [])
+
+    def test_css_production_range_normalization_and_errors(self) -> None:
+        body = """
+<<integer [1,10]>>
+
+<<integer [ 1 , 10 ]>>
+
+<<integer [1, ∞]>>
+
+<<integer [∞, 1]>>
+
+<<integer [1, Infinity]>>
+
+<<integer [-Infinity, 1]>>
+
+<<integer [-2, -1]>>
+
+<<integer [-∞, 0]>>
+
+<<integer [-Infinity, 0]>>
+
+<<length [0, 10px]>>
+
+<<length [-20px, Infinity]>>
+
+<<something [0, 20long-unit]>>
+
+<pre class=prod><<integer [0, 10]>></pre>
+"""
+        doc, console = _preprocessSpec(body)
+        with doc:
+            main = h.findFirstByTag(doc, "main")
+            assert main is not None
+            prods = [el.textContent() for el in h.findByClass(main, "production")]
+        self.assertEqual(
+            prods,
+            [
+                "<integer [1,10]>",
+                "<integer [1,10]>",
+                "<integer [1,∞]>",
+                "<integer [∞,1]>",
+                "<integer [1,∞]>",
+                "<integer [-∞,1]>",
+                "<integer [-2,-1]>",
+                "<integer [-∞,0]>",
+                "<integer [-∞,0]>",
+                "<length [0,10px]>",
+                "<length [-20px,∞]>",
+                "<something [0,20long-unit]>",
+                "<integer [0,10]>",
+            ],
+        )
+        self.assertIn("has a range whose start is equal or greater than its end", console)
+        self.assertIn("No 'type' refs found for '<something>'.", console)
+
+
+class TestDedupIdsAcrossPasses(unittest.TestCase):
+    """Covers dedup-ids001."""
+
+    def test_dedup_ids_headings_admonitions_dfns_idl_cddl_oldids_and_autolinks(self) -> None:
+        body = """
+<h2 id="early-heading">Early Heading</h2>
+
+<h2 id="bp-heading" oldids="bp-old-dupe" boilerplate="custom">Boilerplate Heading</h2>
+
+<h2 id="dup-heading">Duplicate Heading 1</h2>
+<h2 id="dup-heading">Duplicate Heading 2</h2>
+
+<span id="silent-dupe" bs-silently-dedup>Silent 1</span>
+<span id="silent-dupe" bs-silently-dedup>Silent 2</span>
+
+<span id="translated-dupe">Translated 1</span>
+<span id="translated-dupe">Translated 2</span>
+
+<p class="issue">Identical issue text for silent deduping.</p>
+<p class="issue">Identical issue text for silent deduping.</p>
+
+<div class="example">Identical example text for warning.</div>
+<div class="example">Identical example text for warning.</div>
+
+<dfn export>mid-term</dfn>
+<dfn for="mid" export>term</dfn>
+
+<dfn export>early heading</dfn>
+
+<dfn export>dom-foo-collide</dfn>
+
+<pre class="idl">
+[Exposed=Window]
+interface Foo {
+    attribute long collide;
+    undefined bar(long x);
+    undefined bar(DOMString y);
+};
+</pre>
+
+<dfn export>cddl-type-myrule</dfn>
+
+<pre class="cddl">
+myrule = int
+</pre>
+
+<span id="bp-old-dupe">Later span colliding with boilerplate oldids</span>
+
+<h2 id="paneled-heading" dfn export>paneled heading</h2>
+
+Linking to [=paneled heading=] first time, and [=paneled heading=] second time.
+
+Linking to {{Foo/collide}}, {{Foo/bar(x)}}, and {{Foo/bar(y)}}.
+"""
+        doc, console = _preprocessSpec(
+            body,
+            extraMeta="Translate IDs: translated-dupe① custom-translated-id",
+        )
+        with doc:
+            allIds = [el.get("id") for el in h.findByAttr(doc, "id")]
+            # Every ID in the entire document must be unique after preprocessing
+            self.assertEqual(len(allIds), len(set(allIds)))
+            idSet = set(allIds)
+            for expected in (
+                "early-heading",
+                "early-heading①",
+                "dup-heading",
+                "dup-heading①",
+                "silent-dupe",
+                "silent-dupe①",
+                "translated-dupe",
+                "custom-translated-id",
+                "mid-term",
+                "mid-term①",
+                "dom-foo-collide",
+                "dom-foo-collide①",
+                "cddl-type-myrule",
+                "cddl-type-myrule①",
+                "bp-old-dupe",
+                "bp-old-dupe①",
+                "ref-for-paneled-heading",
+                "ref-for-paneled-heading①",
+            ):
+                self.assertIn(expected, idSet, f"Missing expected id {expected!r}")
+
+        for warned in (
+            "'dup-heading'",
+            "'translated-dupe'",
+            "'early-heading'",
+            "'mid-term'",
+            "'dom-foo-collide'",
+            "'cddl-type-myrule'",
+            "'bp-old-dupe'",
+        ):
+            self.assertIn(warned, console)
+        # Silent dedups (bs-silently-dedup and .issue) must NOT emit warnings
+        self.assertNotIn("'silent-dupe'", console)
+        self.assertNotIn("'issue-", console)
+        # Duplicate .example DOES emit a warning
+        self.assertIn("'example-", console)
+
+
+if __name__ == "__main__":
+    unittest.main()
