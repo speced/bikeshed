@@ -8,6 +8,7 @@ from bikeshed.h.parser.indents import IndentChecker, consumeIndentAt, prefixCoun
 from bikeshed.h.parser.main import initialDocumentParse, parseText, parseTitle, strFromNodes
 from bikeshed.h.parser.metadata import extractMetadata
 from bikeshed.h.parser.nodes import EndTag, RawText, SafeText, StartTag, TagStack, TagStackEntry, escapeAttr, sortAttrs
+from bikeshed.h.parser.parser import _INLINE_MODE_TABLE, _getInlineMode
 from bikeshed.h.parser.stream import ParseConfig, Stream
 from bikeshed.h.parser.treebuilder import buildDocument
 
@@ -252,6 +253,23 @@ class TestInlineAndBlockParsing(unittest.TestCase):
 
         ol = body.elementChildren()[3]
         self.assertEqual([li.textContent().strip() for li in ol.elementChildren()], ["first", "second"])
+
+    def test_inline_mode_table_guard(self) -> None:
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            for key, expected in _INLINE_MODE_TABLE.items():
+                self.assertEqual(_getInlineMode(*key), expected)
+        self.assertEqual(buf.getvalue(), "")
+
+        s = Stream("abc\ndef", config=ParseConfig())
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            fallbackSet, fallbackRe = _getInlineMode(True, False, True, True, s=s, pos=4)
+            self.assertEqual(m.state.categoryCounts["fatal"], 1)
+        self.assertIn("PROGRAMMING ERROR:", buf.getvalue())
+        self.assertIn("LINE 2:1:", buf.getvalue())
+        self.assertIsInstance(fallbackSet, frozenset)
+        self.assertIsNotNone(fallbackRe.search("\n"))
 
 
 if __name__ == "__main__":
