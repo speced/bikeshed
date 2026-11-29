@@ -16,6 +16,7 @@ LAZY_LOADED_SOURCES: list[str] = ["foreign"]
 
 class RefSource:
     __slots__ = [
+        "_isLazy",
         "_loadedAnchorGroups",
         "dataFile",
         "fors",
@@ -44,6 +45,7 @@ class RefSource:
 
         # String identifying which refsource this is.
         self.source = source
+        self._isLazy = source in LAZY_LOADED_SOURCES
 
         # Dict of {linking text => [anchor data]}
         self.refs: defaultdict[str, list[t.Ref]] = defaultdict(list)
@@ -72,7 +74,7 @@ class RefSource:
         if (refs := self.refs.get(key)) is not None:
             return refs
 
-        if self.source not in LAZY_LOADED_SOURCES:
+        if not self._isLazy:
             return []
 
         return self.loadRefsFromKey(key)
@@ -131,7 +133,7 @@ class RefSource:
         el: t.ElementT | None = None,
     ) -> tuple[list[t.Ref], LinkFailure | None, list[t.Ref]]:
         """Query refs by criteria, trying an exact match first and falling back to conjugating."""
-        if self.source not in LAZY_LOADED_SOURCES and not self.refs:
+        if not self._isLazy and not self.refs:
             return [], LinkFailure.Text, []
         if exact is None and not text:
             exact = True
@@ -233,23 +235,65 @@ class RefSource:
         """Query the ref database against filtering criteria; if no match is found, return the failure stage."""
 
         # Set up the initial list of refs to query
+        fetchedRefs: list[t.Ref] | None = None
         if text:
             if exact:
-                refs = list(self.textRefsIterator([text]))
+                fetchedRefs = self.fetchRefs(text)
+                refs = fetchedRefs
             else:
                 textsToSearch = list(utils.linkTextVariations(text, linkType))
 
-                if any(st.endswith("()") for st in textsToSearch):
+                if self.methods:
                     # Let argless methods (either with () at the end, or no parens at all)
                     # pull in their argful variants for searching.
-                    for st in textsToSearch[:]:
-                        textsToSearch += getArgfulMethodVariants(st, self)
+                    methods = self.methods
+                    extraVariants: list[str] = []
+                    for st in textsToSearch:
+                        if st.endswith("()") and st in methods:
+                            extraVariants.extend(methods[st].variants)
+                    if extraVariants:
+                        textsToSearch.extend(extraVariants)
 
                 if (linkType is None or linkType in config.lowercaseTypes) and text.lower() != text:
-                    textsToSearch += [t.lower() for t in textsToSearch]
-                refs = list(self.textRefsIterator(textsToSearch))
+                    textsToSearch.extend([st.lower() for st in textsToSearch])
+
+                if len(textsToSearch) == 1:
+                    fetchedRefs = self.fetchRefs(textsToSearch[0])
+                    refs = fetchedRefs
+                else:
+                    refs = []
+                    refsDict = self.refs
+                    if self._isLazy:
+                        for x in textsToSearch:
+                            r = refsDict.get(x)
+                            if r is None:
+                                r = self.loadRefsFromKey(x)
+                            if r:
+                                refs.extend(r)
+                    else:
+                        for x in textsToSearch:
+                            r = refsDict.get(x)
+                            if r:
+                                refs.extend(r)
         elif linkFor:
-            refs = list(self.forRefsIterator(linkFor))
+            refs = []
+            targetFors = [linkFor] if isinstance(linkFor, str) else linkFor
+            refsDict = self.refs
+            fors = self.fors
+            if self._isLazy:
+                for for_ in targetFors:
+                    for x in fors[for_]:
+                        r = refsDict.get(x)
+                        if r is None:
+                            r = self.loadRefsFromKey(x)
+                        if r:
+                            refs.extend(r)
+            else:
+                for for_ in targetFors:
+                    for x in fors[for_]:
+                        r = refsDict.get(x)
+                        if r:
+                            refs.extend(r)
         else:
             refs = list(self.allRefsIterator())
         if not refs:
@@ -267,19 +311,19 @@ class RefSource:
                 return [], LinkFailure.Type, []
             refs = [x for x in refs if x.type in linkTypes]
         if not refs:
-            return [], LinkFailure.Type, oldRefs
+            return [], LinkFailure.Type, list(oldRefs) if oldRefs is fetchedRefs else oldRefs
 
         oldRefs = refs
         if export is not None:
             refs = [x for x in refs if x.export == export]
         if not refs:
-            return [], LinkFailure.Export, oldRefs
+            return [], LinkFailure.Export, list(oldRefs) if oldRefs is fetchedRefs else oldRefs
 
         oldRefs = refs
         if spec:
             refs = [x for x in refs if spec in (x.spec, x.shortname)]
         if not refs:
-            return [], LinkFailure.Spec, oldRefs
+            return [], LinkFailure.Spec, list(oldRefs) if oldRefs is fetchedRefs else oldRefs
 
         """
         for=A | forHint=B | explicitFor
@@ -308,7 +352,7 @@ class RefSource:
         elif explicitFor:
             refs = filterByFor(refs, "/")
         if not refs:
-            return [], LinkFailure.For, oldRefs
+            return [], LinkFailure.For, list(oldRefs) if oldRefs is fetchedRefs else oldRefs
 
         oldRefs = refs
         if status:
@@ -332,7 +376,7 @@ class RefSource:
             # If you specified the spec, don't filter things - you know what you're doing.
             refs = utils.filterObsoletes(refs, replacedSpecs=self.replacedSpecs, ignoredSpecs=self.ignoredSpecs)
         if not refs:
-            return [], LinkFailure.IgnoredSpecs, oldRefs
+            return [], LinkFailure.IgnoredSpecs, list(oldRefs) if oldRefs is fetchedRefs else oldRefs
 
         if dedupURLs and len(refs) > 1:
             # With non-exact texts, you might have multiple "anchors"
@@ -353,7 +397,7 @@ class RefSource:
             # unless that doesn't exist, in which case just prefer the latest level.
             refs = utils.filterOldVersions(refs, status=status or statusHint)
 
-        return refs, None, []
+        return (list(refs) if refs is fetchedRefs else refs), None, []
 
     def addMethodVariants(self, methodSig: str, forVals: t.Iterable[str], shortname: str | None) -> None:
         """Parse a full method signature like 'foo(bar)' and record its variant details under self.methods."""
@@ -374,16 +418,34 @@ class RefSource:
 
 def filterByFor(refs: t.Sequence[t.Ref], linkFor: str | list[str]) -> list[t.Ref]:
     """Filter refs to those matching the given 'for' target(s)."""
-    return [x for x in refs if matchFor(x.for_, linkFor)]
+    if isinstance(linkFor, str):
+        if linkFor == "/":
+            return [x for x in refs if not x.for_]
+        return [x for x in refs if linkFor in x.for_]
+    n = len(linkFor)
+    if n == 0:
+        return []
+    if n == 1:
+        target = linkFor[0]
+        if target == "/":
+            return [x for x in refs if not x.for_]
+        return [x for x in refs if target in x.for_]
+    targets = set(linkFor)
+    if "/" in targets:
+        targets.discard("/")
+        if not targets:
+            return [x for x in refs if not x.for_]
+        isdisjoint = targets.isdisjoint
+        return [x for x in refs if not x.for_ or not isdisjoint(x.for_)]
+    isdisjoint = targets.isdisjoint
+    return [x for x in refs if x.for_ and not isdisjoint(x.for_)]
 
 
 def matchFor(forVals: list[str], forTest: str | list[str]) -> bool:
     """Test whether any value in forVals matches forTest ('/' matches an empty for list)."""
-    if forTest == "/":
-        return not bool(forVals)
     if isinstance(forTest, str):
-        return forTest in forVals
-    return any(matchFor(forVals, ft) for ft in forTest)
+        return not forVals if forTest == "/" else forTest in forVals
+    return any(not forVals if ft == "/" else ft in forVals for ft in forTest)
 
 
 def filterByStatus(source: RefSource, refs: t.Sequence[t.Ref], status: str) -> list[t.Ref]:
@@ -399,7 +461,7 @@ def filterByStatus(source: RefSource, refs: t.Sequence[t.Ref], status: str) -> l
             ]
         # If status is "snapshot", kill current refs if there's a corresponding snapshot ref for the same spec.
         elif status == constants.refStatus.snapshot:
-            snapshotSpecs = [ref.spec for ref in refs if ref.status == "snapshot"]
+            snapshotSpecs = {ref.spec for ref in refs if ref.status == "snapshot"}
             return [
                 ref
                 for ref in refs
@@ -514,19 +576,21 @@ def indexAnchorEntries(raw: str) -> dict[str, str | list[str]]:
     if not raw:
         return {}
     entries: dict[str, str | list[str]] = {}
-    for chunk in raw.split(ENTRY_SEPARATOR)[1:]:
+    entriesGet = entries.get
+    chunks = iter(raw.split(ENTRY_SEPARATOR))
+    next(chunks, None)
+    for chunk in chunks:
         if not chunk:
             continue
         nl = chunk.find("\n")
         aText = chunk[:nl]
-        if aText in entries:
-            prev = entries[aText]
-            if isinstance(prev, list):
-                prev.append(chunk)
-            else:
-                entries[aText] = [prev, chunk]
-        else:
+        prev = entriesGet(aText)
+        if prev is None:
             entries[aText] = chunk
+        elif isinstance(prev, list):
+            prev.append(chunk)
+        else:
+            entries[aText] = [prev, chunk]
     return entries
 
 
