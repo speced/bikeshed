@@ -1,24 +1,32 @@
 Bikeshed Testing
 ================
 
-This is Bikeshed's test suite, currently 100% integration tests.
+This is Bikeshed's test suite, consisting of Python unit tests and end-to-end integration tests.
 Run the testsuite with `bikeshed test`.
+
+The `unit/` folder contains fast Python `unittest` modules exercising core subsystems
+directly (DOM tree/index invariants, CSS selectors, treebuilder, serializer, parser,
+config/refs/metadata helpers, and lifecycle/lint passes).
+Select with `--unit` (or run directly via `python3 -m unittest discover -s tests/unit`).
 
 The `manual/` folder contains hand-written tiny specs,
 designed to exercise one feature.
-These are all that's run by default,
+Select with `--manual`.
+Together with `unit/`, these are what's run by default with `bikeshed test`,
 as they're very fast.
 
 The `github/` folder contains real-world specs
 sourced from several standards orgs (mostly the W3C).
-To run these, pass the `--all` flag.
+Select with `--integration`.
 
-You can run individual tests or groups of tests by filtering on their filename or folder,
-using the `--file=STR` and/or `--folder=STR` argument.
-Each does a substring test, so you don't need to type out the entire name.
-When either of these are passed,
-it defaults to searching the entire testsuite,
-but you can limit it to just the manual tests by passing `--manual`.
+The group flags (`--unit`, `--manual`, `--integration`) can be combined freely
+(for example, `--unit --integration`), or use `--all` as shorthand for all three.
+
+You can run individual tests or groups of tests with `--filter STR [STR ...]`
+(or its legacy synonyms `--file` and `--folder`), which does a case-insensitive
+substring match across folder paths, filenames, and unit test module/class/method names.
+When `--filter` is passed without a group flag, it searches all three groups;
+combine with `--unit`, `--manual`, and/or `--integration` to narrow the scope.
 
 Judging Tests
 -------------

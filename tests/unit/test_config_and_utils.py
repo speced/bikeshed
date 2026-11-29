@@ -1,0 +1,250 @@
+from __future__ import annotations
+
+import dataclasses
+import io
+import os
+import re
+import tempfile
+import unittest
+
+from result import Err, Ok
+
+from bikeshed import bsresult, conditional, config, doctypes, h
+from bikeshed import messages as m
+from bikeshed.config.BoolSet import BoolSet
+from bikeshed.h.dom import E
+from bikeshed.h.tree import DocumentIndex, Element
+from bikeshed.stringEnum import StringEnum
+
+
+class TestBoolSet(unittest.TestCase):
+    def test_defaults_explicit_overrides_and_mapping_ops(self) -> None:
+        bs = BoolSet(["a", "b"], default=False)
+        self.assertTrue("a" in bs)
+        self.assertTrue(bs["b"])
+        self.assertFalse("c" in bs)
+        self.assertTrue(bs.hasExplicit("a"))
+        self.assertTrue(bs.explicitTrue("a"))
+        self.assertFalse(bs.explicitFalse("a"))
+        self.assertFalse(bs.hasExplicit("c"))
+
+        bs["a"] = False
+        self.assertFalse("a" in bs)
+        self.assertTrue(bs.hasExplicit("a"))
+        self.assertTrue(bs.explicitFalse("a"))
+        self.assertFalse(bs.explicitTrue("a"))
+
+        del bs["a"]
+        self.assertFalse(bs.hasExplicit("a"))
+        self.assertEqual(len(bs), 1)
+        self.assertEqual(list(bs), ["b"])
+        self.assertIn("default=False", repr(bs))
+
+    def test_default_true_and_update_propagation(self) -> None:
+        bs = BoolSet({"off": False, "on": True}, default=True)
+        self.assertTrue("anything" in bs)
+        self.assertFalse("off" in bs)
+        self.assertIn("default=True", repr(bs))
+
+        target = BoolSet(["x"], default=False)
+        target.update(bs, extra=False)
+        # Updating with a default=True BoolSet upgrades target.default to True
+        self.assertTrue(target.default)
+        self.assertTrue("unmentioned" in target)
+        self.assertFalse("off" in target)
+        self.assertFalse("extra" in target)
+        self.assertTrue("x" in target)
+
+
+class TestStringEnumAndResult(unittest.TestCase):
+    def test_string_enum(self) -> None:
+        colors = StringEnum("red", "green", "blue")
+        self.assertEqual(colors.red, "red")
+        self.assertEqual(colors["green"], "green")
+        self.assertIn("blue", colors)
+        self.assertNotIn("yellow", colors)
+        self.assertEqual(len(colors), 3)
+        self.assertEqual(list(colors), ["red", "green", "blue"])
+        with self.assertRaises(IndexError):
+            _ = colors.missing
+
+    def test_bsresult_guards(self) -> None:
+        self.assertTrue(bsresult.isOk(Ok(42)))
+        self.assertFalse(bsresult.isErr(Ok(42)))
+        self.assertTrue(bsresult.isErr(Err("nope")))
+        self.assertFalse(bsresult.isOk(Err("nope")))
+
+
+class TestConfigHelpers(unittest.TestCase):
+    def test_englishFromList(self) -> None:
+        self.assertEqual(config.englishFromList(["a"]), "a")
+        self.assertEqual(config.englishFromList(["a", "b"]), "a or b")
+        self.assertEqual(config.englishFromList(["a", "b"], "and"), "a and b")
+        self.assertEqual(config.englishFromList(["a", "b", "c"]), "a, b, or c")
+        self.assertEqual(config.englishFromList(["a", "b", "c"], "and"), "a, b, and c")
+
+    def test_intersperse_and_flatIntersperse(self) -> None:
+        self.assertEqual(list(config.intersperse([], ",")), [])
+        self.assertEqual(list(config.intersperse(["a"], ",")), ["a"])
+        self.assertEqual(list(config.intersperse(["a", "b", "c"], ",")), ["a", ",", "b", ",", "c"])
+        self.assertEqual(
+            list(config.flatIntersperse([[1, 2], [3], [4, 5]], [0])),
+            [1, 2, 0, 3, 0, 4, 5],
+        )
+
+    def test_reSubObject_and_processTextNodes(self) -> None:
+        pat = re.compile(r"\d+")
+        pieces = config.reSubObject(pat, "a1b22c", lambda match: int(match.group(0)))
+        self.assertEqual(pieces, ["a", 1, "b", 22, "c"])
+
+        el = Element("span")
+        nodes = config.processTextNodes(["x1y", el, "z2"], pat, lambda match: E.b(match.group(0)))
+        self.assertEqual(nodes[0], "x")
+        self.assertIsInstance(nodes[1], Element)
+        self.assertEqual(nodes[1].textContent(), "1")  # type: ignore[union-attr]
+        self.assertEqual(nodes[2], "y")
+        self.assertIs(nodes[3], el)
+        self.assertEqual(nodes[4], "z")
+        self.assertEqual(nodes[5].textContent(), "2")  # type: ignore[union-attr]
+        self.assertEqual(nodes[6], "")
+
+    def test_simplifyText_and_splitForValues(self) -> None:
+        self.assertEqual(config.simplifyText("  Foo Bar()  "), "foo-bar")
+        self.assertEqual(config.simplifyText("foo(bar, baz)"), "foo-bar-baz")
+        self.assertEqual(config.simplifyText("CSS/Color: Level 4!"), "css-color-level-4")
+
+        self.assertIsNone(config.splitForValues(None))
+        self.assertEqual(config.splitForValues("   "), [])
+        self.assertEqual(config.splitForValues("Window"), ["Window"])
+        self.assertEqual(config.splitForValues("Window, Worker ,  Document"), ["Window", "Worker", "Document"])
+        # Commas inside function parentheses must NOT split!
+        self.assertEqual(
+            config.splitForValues("foo(a, b), bar(c, d), baz"),
+            ["foo(a, b)", "bar(c, d)", "baz"],
+        )
+
+    def test_safeIndex_and_chrootPath(self) -> None:
+        self.assertEqual(config.safeIndex(["a", "b", "c"], "b"), 1)
+        self.assertIsNone(config.safeIndex(["a", "b"], "z"))
+        self.assertEqual(config.safeIndex(["a", "b"], "z", -1), -1)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            inside = os.path.join(tmpdir, "sub", "file.bs")
+            self.assertEqual(config.chrootPath(tmpdir, inside), os.path.abspath(inside))
+            outside = os.path.abspath(os.path.join(tmpdir, "..", "escape.bs"))
+            buf = io.StringIO()
+            with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"), self.assertRaises(Exception):
+                config.chrootPath(tmpdir, outside)
+            self.assertIn("outside the source document's directory", buf.getvalue())
+
+
+class TestDfnTypes(unittest.TestCase):
+    def test_type_sets_and_linkTypeIn(self) -> None:
+        self.assertTrue(config.typesUsingFor.isdisjoint(config.typesNotUsingFor))
+        for dfnType in config.dfnClassToType.values():
+            self.assertIn(dfnType, config.linkTypeToDfnType)
+            self.assertTrue(config.linkTypeIn(dfnType, "all"))
+        self.assertTrue(config.linkTypeIn("property", "propdesc"))
+        self.assertTrue(config.linkTypeIn("method", "functionish"))
+        self.assertTrue(config.linkTypeIn("interface", "idl"))
+        self.assertTrue(config.linkTypeIn("interface", "idl-name"))
+        self.assertFalse(config.linkTypeIn("method", "idl-name"))
+        self.assertFalse(config.linkTypeIn("property", "idl"))
+        self.assertFalse(config.linkTypeIn("cddl-parameter", "cddl"))
+        self.assertTrue(config.linkTypeIn("cddl-type", "cddl"))
+
+    def test_adjustKey_casing_heuristics(self) -> None:
+        # Case-sensitive types preserve exact casing
+        self.assertEqual(config.adjustKey("HTMLElement", "interface"), ("HTMLElement", "HTMLElement"))
+        self.assertEqual(config.adjustKey("Foo", "method"), ("Foo", "Foo"))
+
+        # Lowercase types lowercase sentence-initial simple words, keep camelCase/acronyms/non-trivial
+        self.assertEqual(config.adjustKey("Color", "dfn"), ("color", "color"))
+        self.assertEqual(config.adjustKey("Block container", "dfn"), ("block container", "block container"))
+        self.assertEqual(config.adjustKey("CSS", "dfn"), ("css", "CSS"))
+        self.assertEqual(config.adjustKey("camelCase", "dfn"), ("camelcase", "camelCase"))
+        self.assertEqual(config.adjustKey("Foo/bar", "dfn"), ("foo/bar", "Foo/bar"))
+        self.assertEqual(config.adjustKey("already lower", "dfn"), ("already lower", "already lower"))
+
+    def test_typeRe_patterns(self) -> None:
+        self.assertIsNotNone(config.typeRe["property"].match("border-top-width"))
+        self.assertIsNone(config.typeRe["property"].match("not a prop"))
+        self.assertIsNotNone(config.typeRe["at-rule"].match("@media"))
+        self.assertIsNone(config.typeRe["at-rule"].match("media"))
+        self.assertIsNotNone(config.typeRe["type"].match("<length>"))
+        self.assertIsNone(config.typeRe["type"].match("length"))
+        self.assertIsNotNone(config.typeRe["function"].match("calc(1px + 2px)"))
+        self.assertIsNotNone(config.typeRe["selector"].match(":hover"))
+        self.assertIsNotNone(config.typeRe["selector"].match("::before"))
+
+
+class TestConditionals(unittest.TestCase):
+    def test_parseConditions(self) -> None:
+        conds = list(conditional.parseConditions("W3C/WD, ED, text macro: FOO, boilerplate: header, "))
+        self.assertEqual(
+            conds,
+            [
+                conditional.Condition("status", "W3C/WD"),
+                conditional.Condition("status", "ED"),
+                conditional.Condition("text macro", "FOO"),
+                conditional.Condition("boilerplate", "header"),
+            ],
+        )
+
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            bad = list(conditional.parseConditions("not a valid condition!"))
+        self.assertEqual(bad, [])
+        self.assertIn("Unknown include/exclude-if condition", buf.getvalue())
+
+    def test_processConditionals_include_exclude_and_if_wrapper(self) -> None:
+        mgr = doctypes.DoctypeManager.fromKdlStr(
+            """
+            org "W3C" {
+                group "CSSWG"
+                status "ED" "Editor's Draft"
+                status "WD" "Working Draft"
+            }
+            """,
+        )
+        dt = mgr.getDoctype("W3C", "CSSWG", "ED")
+
+        root = Element("html")
+        DocumentIndex(root, building=False)
+        body = Element("body")
+        root.appendChild(Element("head"), body)
+        body.appendChild(
+            E.div({"bs-boilerplate": "logo"}),
+            E.p({"id": "keep-status", "bs-include-if": "W3C/ED, WD"}, "a"),
+            E.p({"id": "drop-status", "bs-include-if": "WD"}, "b"),
+            E.p({"id": "drop-exclude", "bs-exclude-if": "ED"}, "c"),
+            E.p({"id": "keep-macro", "bs-include-if": "text macro: MYMACRO"}, "d"),
+            E.p({"id": "keep-bp", "bs-include-if": "boilerplate: logo"}, "e"),
+            h.createElement("if-wrapper", {"bs-include-if": "ED"}, E.span({"id": "unwrapped"}, "kept")),
+            h.createElement("if-wrapper", {"bs-exclude-if": "ED"}, E.span({"id": "dropped"}, "gone")),
+            h.createElement("if-wrapper", {}, E.span({"id": "bad-wrapper"}, "err")),
+        )
+
+        @dataclasses.dataclass
+        class _Doc:
+            document: Element
+            doctype: doctypes.Doctype
+            macros: dict[str, str]
+
+        doc = _Doc(document=root, doctype=dt, macros={"mymacro": "yes"})
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            conditional.processConditionals(doc)  # type: ignore[arg-type]
+
+        ids = [el.get("id") for el in h.findByAttr(body, "id")]
+        self.assertEqual(ids, ["keep-status", "keep-macro", "keep-bp", "unwrapped"])
+        # Conditional bs-* attributes are stripped after evaluation
+        kept = h.find("#keep-status", body)
+        assert kept is not None
+        self.assertFalse(kept.hasAttr("bs-include-if"))
+        # Missing attributes on <if-wrapper> logged an error
+        self.assertIn("<if-wrapper>", buf.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

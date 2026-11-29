@@ -1,0 +1,258 @@
+from __future__ import annotations
+
+import io
+import unittest
+
+from bikeshed import messages as m
+from bikeshed.h.parser.indents import IndentChecker, consumeIndentAt, prefixCountAt
+from bikeshed.h.parser.main import initialDocumentParse, parseText, parseTitle, strFromNodes
+from bikeshed.h.parser.metadata import extractMetadata
+from bikeshed.h.parser.nodes import EndTag, RawText, SafeText, StartTag, TagStack, TagStackEntry, escapeAttr, sortAttrs
+from bikeshed.h.parser.stream import ParseConfig, Stream
+from bikeshed.h.parser.treebuilder import buildDocument
+
+
+class TestStreamAndTagStack(unittest.TestCase):
+    def test_stream_line_col_and_slicing(self) -> None:
+        cfg = ParseConfig(context="doc.bs")
+        s = Stream("abc\ndef\nghi", config=cfg, startLine=5)
+        self.assertEqual(len(s), 11)
+        self.assertEqual(s[0], "a")
+        self.assertEqual(s[-1], "")
+        self.assertEqual(s[99], "")
+        self.assertEqual(s.slice(-5, 3), "abc")
+        self.assertEqual(s.slice(4, 7), "def")
+        self.assertTrue(s.eof(11))
+        self.assertFalse(s.eof(10))
+
+        # Newline terminates the line it sits on; next index begins next line.
+        self.assertEqual((s.line(0), s.col(0)), (5, 1))
+        self.assertEqual((s.line(3), s.col(3)), (5, 4))
+        self.assertEqual((s.line(4), s.col(4)), (6, 1))
+        self.assertEqual((s.line(8), s.col(8)), (7, 1))
+        self.assertEqual(s.loc(4), "6:1 of doc.bs")
+        sNoCtx = Stream("abc\ndef", config=ParseConfig(), startLine=5)
+        self.assertEqual(sNoCtx.loc(4), "6:1")
+
+        # Per-line column offsets (e.g., stripped blockquote prefix)
+        sOff = Stream("a\nb", config=cfg, startLine=1, colOffsets=[2, 4])
+        self.assertEqual(sOff.col(0), 3)
+        self.assertEqual(sOff.col(2), 5)
+
+        # Depth limit guards against infinite recursion
+        with self.assertRaises(RecursionError):
+            Stream("x", config=cfg, depth=11)
+
+    def test_rawText_curlifyApostrophes_and_sortAttrs(self) -> None:
+        t1 = RawText(text="don't stop")
+        t1.curlifyApostrophes(None)
+        self.assertEqual(t1.text, "don’t stop")
+
+        # After </var>, possessive apostrophe before space or newline becomes curly
+        s = Stream("'\n", config=ParseConfig())
+        t2 = RawText(s=s, start=0, end=1, text="'")
+        t2.curlifyApostrophes(EndTag(tag="var"))
+        self.assertEqual(t2.text, "’")
+
+        # Leading quote before word after EndTag becomes curly
+        t3 = RawText(text="'s value")
+        t3.curlifyApostrophes(EndTag(tag="code"))
+        self.assertEqual(t3.text, "’s value")
+
+        # SafeText escapes < and & using numeric character references
+        self.assertEqual(str(SafeText(text="a < b & c")), "a &#60; b &#38; c")
+
+        # sortAttrs orders bs-line-number first, class last, others alphabetical
+        tag = StartTag(
+            tag="div",
+            attrs={
+                "z": escapeAttr("1"),
+                "a": escapeAttr("2"),
+                "bs-line-number": escapeAttr("7"),
+                "class": escapeAttr("b a"),
+            },
+            classes={"b", "a"},
+        )
+        self.assertEqual(
+            list(sortAttrs(tag)),
+            [("bs-line-number", "7"), ("a", "2"), ("z", "1"), ("class", "a b")],
+        )
+
+    def test_tagStack_opacity_prod_and_direct_parent_checks(self) -> None:
+        stack = TagStack(opaqueTags={"my-opaque"})
+        self.assertFalse(stack.inOpaqueElement())
+        self.assertFalse(stack.inProdElement())
+
+        stack.pushEntry(TagStackEntry(StartTag(tag="pre", classes={"prod"}), stack.opaqueTags))
+        self.assertTrue(stack.inOpaqueElement())
+        self.assertTrue(stack.inProdElement())
+        stack.popEntry()
+
+        stack.pushEntry(TagStackEntry(StartTag(tag="my-opaque"), stack.opaqueTags))
+        self.assertTrue(stack.inOpaqueElement())
+        stack.popEntry()
+
+        stack.pushEntry(TagStackEntry(StartTag(tag="ul"), stack.opaqueTags))
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            stack.verifyDirectParent("div", "1:1")
+            stack.verifyDirectParent("li", "2:1")
+        self.assertIn("direct child of a <ul>", buf.getvalue())
+        self.assertNotIn("<li>", buf.getvalue())
+
+
+class TestMetadataExtractionAndIndents(unittest.TestCase):
+    def test_extractMetadata_skips_comments_fences_and_raw_blocks(self) -> None:
+        doc = """<!--
+<pre class='metadata'>
+Title: Ignored In Comment
+</pre>
+-->
+```html
+<pre class='metadata'>
+Title: Ignored In Fence
+</pre>
+```
+<script>
+<pre class='metadata'>Title: Ignored In Script</pre>
+</script>
+<h1>Fallback Title</h1>
+<pre class='metadata'>
+Title: Real Spec
+Shortname: real-spec
+</pre>
+<p>Body text.</p>
+"""
+        extracted = extractMetadata(doc)
+        self.assertEqual(len(extracted.blocks), 1)
+        self.assertIn("Title: Real Spec", extracted.blocks[0].data)
+        self.assertEqual(extracted.h1Title, "Fallback Title")
+        self.assertEqual(len(extracted.spans), 1)
+        start, end = next(iter(extracted.spans.items()))
+        self.assertTrue(doc[start:end].startswith("<pre class='metadata'>"))
+        self.assertTrue(doc[start:end].endswith("</pre>"))
+
+    def test_extractMetadata_respects_scan_limit(self) -> None:
+        doc = ("a" * 200) + "\n<pre class=metadata>\nTitle: Too Far\n</pre>\n"
+        extracted = extractMetadata(doc, config=ParseConfig(metadataScanLimit=50))
+        self.assertEqual(extracted.blocks, [])
+
+    def test_indent_helpers_and_checker(self) -> None:
+        s = Stream("    \tfoo\n\t  bar\n", config=ParseConfig())
+        self.assertEqual(prefixCountAt(s, 0, indent=4), 2)
+        self.assertEqual(consumeIndentAt(s, 0, indent=4, numIndents=2), 5)
+        self.assertIsNone(consumeIndentAt(s, 0, indent=4, numIndents=3))
+
+        checker = IndentChecker(indentChar=" ", opaqueTags=frozenset({"pre"}))
+        checker.checkLine(s, 0)  # spaces then tab -> mixed indent issue
+        checker.checkLine(s, 0)  # deduplicated on same stream/offset
+        checker.checkLine(s, 9)  # starts with tab in space-indented doc
+        self.assertEqual(len(checker.issues), 2)
+        self.assertTrue(any("tabs after spaces" in msg for _, msg in checker.issues))
+        self.assertTrue(any("starts with tabs" in msg for _, msg in checker.issues))
+
+        # Opaque elements are skipped by checkNodes
+        checker2 = IndentChecker(indentChar=" ", opaqueTags=frozenset({"pre"}))
+        checker2.checkNodes(
+            [
+                StartTag(tag="pre"),
+                RawText(text="\tignored inside pre\n"),
+                EndTag(tag="pre"),
+                RawText(text="\n\tflagged outside pre"),
+            ],
+        )
+        self.assertEqual(len(checker2.issues), 1)
+
+
+class TestInlineAndBlockParsing(unittest.TestCase):
+    def test_shorthands_macros_and_parseTitle(self) -> None:
+        cfg = ParseConfig(
+            algorithm=True,
+            biblio=True,
+            css=True,
+            dfn=True,
+            header=True,
+            idl=True,
+            markup=True,
+            markdownInline=True,
+            markdownEscapes=True,
+            macros={"spec": "MySpec"},
+        )
+        rendered = parseText(
+            "See [=concept=], {{Foo}}, 'display', ''flex'', <<length>>, [[HTML]], [:Accept:], <{div}>, |x|, `code`, [SPEC].",
+            cfg,
+            context="test",
+        )
+        self.assertIn('data-link-type="dfn"', rendered)
+        self.assertIn('data-link-type="idl"', rendered)
+        self.assertIn('data-link-type="property"', rendered)
+        self.assertIn('data-link-type="maybe"', rendered)
+        self.assertIn('data-link-type="type"', rendered)
+        self.assertIn('data-link-type="biblio"', rendered)
+        self.assertIn('data-link-type="http-header"', rendered)
+        self.assertIn('data-link-type="element"', rendered)
+        self.assertIn("<var", rendered)
+        self.assertIn(">x</var>", rendered)
+        self.assertIn(">code</code>", rendered)
+        self.assertIn("MySpec", rendered)
+
+        # parseTitle strips HTML tags and keeps text only
+        title = parseTitle("The `foo` *bar* Spec", cfg)
+        self.assertEqual(title, "The foo bar Spec")
+
+    def test_block_markdown_headings_lists_paragraphs_and_emphasis(self) -> None:
+        cfg = ParseConfig(markdownBlock=True, markdownInline=True, markdownEscapes=True)
+        src = "# Top Heading # {#top}\n\nA *bold-ish* **strong** paragraph.\n\n* item 1\n* item 2\n"
+        nodes = initialDocumentParse(src, cfg)
+        _, _, body = buildDocument(nodes)
+        tags = [el.tag for el in body.elementChildren()]
+        self.assertEqual(tags, ["h2", "p", "ul"])
+        h2 = body.elementChildren()[0]
+        self.assertEqual(h2.get("id"), "top")
+        self.assertEqual(h2.textContent(), "Top Heading")
+        p = body.elementChildren()[1]
+        self.assertEqual([c.tag for c in p.elementChildren()], ["em", "strong"])
+        ul = body.elementChildren()[2]
+        self.assertEqual([li.textContent().strip() for li in ul.elementChildren()], ["item 1", "item 2"])
+        self.assertIn(">strong</strong>", strFromNodes(nodes))
+
+    def test_markdown_emphasis_fences_links_and_blockquotes(self) -> None:
+        cfg = ParseConfig(
+            markdownBlock=True,
+            markdownInline=True,
+            markdownEscapes=True,
+            markdownBlockquotes=True,
+            markdownBlockquotesExplicit=True,
+        )
+        src = (
+            "Text with *em*, **strong**, ***both***, \\*escaped\\*, and [a link](https://example.com).\n\n"
+            + "> Quoted line\n\n"
+            + "```js\nconst x = 1 < 2;\n```\n\n"
+            + "1. first\n2. second\n"
+        )
+        nodes = initialDocumentParse(src, cfg)
+        _, _, body = buildDocument(nodes)
+        tags = [el.tag for el in body.elementChildren()]
+        self.assertEqual(tags, ["p", "blockquote", "pre", "ol"])
+
+        p = body.elementChildren()[0]
+        self.assertEqual([c.tag for c in p.elementChildren()], ["em", "strong", "em", "a"])
+        self.assertIn("*escaped*", p.textContent())
+        link = p.elementChildren()[-1]
+        self.assertEqual(link.get("href"), "https://example.com")
+        self.assertEqual(link.textContent(), "a link")
+
+        bq = body.elementChildren()[1]
+        self.assertIn("Quoted line", bq.textContent())
+
+        pre = body.elementChildren()[2]
+        self.assertTrue(pre.hasClass("language-js"))
+        self.assertEqual(pre.get("bs-infostring"), "js")
+        self.assertIn("const x = 1 < 2;", pre.textContent())
+
+        ol = body.elementChildren()[3]
+        self.assertEqual([li.textContent().strip() for li in ol.elementChildren()], ["first", "second"])
+
+
+if __name__ == "__main__":
+    unittest.main()

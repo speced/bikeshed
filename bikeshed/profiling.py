@@ -1471,9 +1471,7 @@ def handleProfileCli(options: argparse.Namespace, extras: list[str], cliMain: t.
     syntheticSize = getattr(options, "syntheticSize", None)
     saveSynthetic = getattr(options, "saveSynthetic", None)
     isTestMode = bool(
-        getattr(options, "profileTest", False)
-        or getattr(options, "testFiles", None)
-        or getattr(options, "testFolders", None),
+        getattr(options, "profileTest", False) or getattr(options, "testFilters", None),
     )
     isCommandMode = bool(getattr(options, "command", None))
 
@@ -1483,7 +1481,7 @@ def handleProfileCli(options: argparse.Namespace, extras: list[str], cliMain: t.
 
     if syntheticSize is not None:
         if isCommandMode or isTestMode:
-            m.die("--synthetic cannot be combined with --test, --file, --folder, or --command.")
+            m.die("--synthetic cannot be combined with --test, --filter, --file, --folder, or --command.")
             sys.exit(1)
         if getattr(options, "infile", None):
             m.die("Cannot specify an input file together with --synthetic.")
@@ -1494,9 +1492,8 @@ def handleProfileCli(options: argparse.Namespace, extras: list[str], cliMain: t.
     elif isTestMode:
         # Profiling tests
         # Adapt test options
-        options.manualOnly = None
-        options.folders = getattr(options, "testFolders", None)
-        options.files = getattr(options, "testFiles", None)
+        options.groups = test.TestGroup.NONE
+        options.filters = getattr(options, "testFilters", None)
         options.rebase = False
         analysis = profileTest(options)
     else:

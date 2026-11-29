@@ -62,26 +62,24 @@ so running these before submitting a PR is important.
     (omitting today's date, etc),
     and `bikeshed test --rebase` ensures these are all set up correctly.
 
-* Plain `bikeshed test` defaults to only running the manually-written tests
-    (in `tests/manual/`),
+* Plain `bikeshed test` defaults to running the Python unit tests (`tests/unit/`)
+    and manually-written spec tests (`tests/manual/`),
     which are small and very fast,
     skipping all the real-world document tests,
-    while `bikeshed test --rebase` defaults to rebasing all tests.
+    while `bikeshed test --rebase` defaults to rebasing all spec tests (`--manual --integration`).
     You can control which tests are run in several ways:
 
-    * passing `--all` will run all of the tests,
-        including both the manually-written tests and the real-world document tests.
+    * `--unit`, `--manual`, and `--integration` select individual test groups
+        (`tests/unit/`, `tests/manual/`, and `tests/github/` respectively)
+        and can be combined freely (e.g. `--unit --integration`).
 
-    * passing `--manual` will explicitly restrict the run to only the manually-written tests
-        (useful in combination with `--rebase`, `--folder`, or `--file`, which otherwise target all tests).
+    * `--all` is shorthand for `--unit --manual --integration`.
 
-    * passing `--folder FOLDER FOLDER ...` will run any tests
-        for which one of the FOLDER values is a substring of their path.
-
-    * passing `--file FILE FILE ...` will run any tests
-        for which one of the FILE values
-        is a substring of their filename.
-        (That is, exact matches not required.)
+    * `--filter STR [STR ...]` runs any tests whose folder path, filename,
+        or unit test module/class/method name contains any of the given substrings
+        (case-insensitive; exact matches not required).
+        When passed without a group flag, it searches all three groups.
+        `--file` and `--folder` are accepted as legacy synonyms of `--filter`.
 
 
 Managing Requirements

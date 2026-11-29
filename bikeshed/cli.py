@@ -5,8 +5,32 @@ import json
 import os
 import sys
 
-from . import config, constants, printjson, template, update
+from . import config, constants, printjson, t, template, test, update
 from . import messages as m
+
+
+class _OrFlagAction(argparse.Action):
+    """Argparse action that bitwise-ORs `const` into an `enum.Flag` destination."""
+
+    def __init__(
+        self,
+        option_strings: t.Sequence[str],
+        dest: str,
+        const: t.Any,
+        default: t.Any = None,
+        help: str | None = None,
+    ) -> None:
+        super().__init__(option_strings=option_strings, dest=dest, nargs=0, const=const, default=default, help=help)
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: t.Any,
+        option_string: str | None = None,
+    ) -> None:
+        current = getattr(namespace, self.dest, None)
+        setattr(namespace, self.dest, self.const if current is None else current | self.const)
 
 
 def main() -> None:
@@ -399,33 +423,44 @@ def main() -> None:
         action="store_true",
         help="Rebase the specified files. (Defaults to rebasing all tests if no filters are specified.)",
     )
-    testScopeGroup = testParser.add_mutually_exclusive_group()
-    testScopeGroup.add_argument(
-        "--all",
-        dest="manualOnly",
-        action="store_false",
-        help="Run all tests, including both manual tests and the real-world files in the repo.",
+    testParser.add_argument(
+        "--unit",
+        dest="groups",
+        action=_OrFlagAction,
+        const=test.TestGroup.UNIT,
+        help="Include the Python unit tests in tests/unit/.",
     )
-    testScopeGroup.add_argument(
+    testParser.add_argument(
         "--manual",
-        dest="manualOnly",
-        action="store_true",
-        help="Skip testing the real-world files in the repo, and only run the manually-written ones. (Default if no filters are specified.)",
-    )
-    testScopeGroup.set_defaults(manualOnly=None)
-    testParser.add_argument(
-        "--folder",
-        dest="folders",
-        default=None,
-        nargs="+",
-        help="Only run tests whose paths contain any of these folder names.",
+        dest="groups",
+        action=_OrFlagAction,
+        const=test.TestGroup.MANUAL,
+        help="Include the manually-written spec tests in tests/manual/.",
     )
     testParser.add_argument(
+        "--integration",
+        dest="groups",
+        action=_OrFlagAction,
+        const=test.TestGroup.INTEGRATION,
+        help="Include the real-world spec tests in tests/github/.",
+    )
+    testParser.add_argument(
+        "--all",
+        dest="groups",
+        action=_OrFlagAction,
+        const=test.TestGroup.ALL,
+        help="Run all test groups (unit, manual, and integration).",
+    )
+    testParser.set_defaults(groups=test.TestGroup.NONE)
+    testParser.add_argument(
+        "--filter",
         "--file",
-        dest="files",
+        "--folder",
+        dest="filters",
         default=None,
         nargs="+",
-        help="Only run tests whose filenames contain any of these strings as substrings.",
+        action="extend",
+        help="Only run tests whose folder, filename, or unit test name contains any of these substrings. (--file and --folder are legacy synonyms.)",
     )
     testParser.add_argument(
         "--profile",
@@ -542,24 +577,20 @@ def main() -> None:
         help="Profile test runs instead of a spec.",
     )
     profileParser.add_argument(
+        "--filter",
         "--file",
-        dest="testFiles",
-        nargs="+",
-        default=None,
-        help="When profiling tests, only run tests whose filenames match any of these strings.",
-    )
-    profileParser.add_argument(
         "--folder",
-        dest="testFolders",
+        dest="testFilters",
         nargs="+",
+        action="extend",
         default=None,
-        help="When profiling tests, only run tests in these folders.",
+        help="When profiling tests, only run tests whose folder, filename, or unit test name contains any of these substrings. (--file and --folder are legacy synonyms.)",
     )
     profileParser.add_argument(
         "--command",
         dest="command",
         default=None,
-        help="Profile another Bikeshed command string (e.g. 'test --file 001').",
+        help="Profile another Bikeshed command string (e.g. 'test --filter 001').",
     )
     profileParser.add_argument(
         "--synthetic",
@@ -880,11 +911,14 @@ def handleOutline(options: argparse.Namespace) -> None:
 
 
 def handleTest(options: argparse.Namespace, extras: list[str]) -> None:
-    from . import metadata, test
+    from . import metadata
 
+    filters = test.TestFilter.fromOptions(options)
+    if options.rebase and not (filters.groups & test.TestGroup.SPECS):
+        m.die("--rebase cannot be used with only --unit.")
+        sys.exit(1)
     md = metadata.fromCommandLine(extras)
     m.state.dieOn = "nothing"
-    filters = test.TestFilter.fromOptions(options)
     if options.rebase:
         test.rebase(filters, md=md, profile=options.profile)
     else:

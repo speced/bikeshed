@@ -1,0 +1,433 @@
+from __future__ import annotations
+
+import datetime
+import io
+import unittest
+from collections import defaultdict
+
+from bikeshed import config, doctypes, metadata
+from bikeshed import messages as m
+from bikeshed.metadata import joins, parsers
+from bikeshed.refs import Ref
+from bikeshed.refs import source as refSource
+from bikeshed.refs import utils as refUtils
+from bikeshed.refs.utils import LinkFailure
+from bikeshed.stringEnum import StringEnum
+
+
+class TestRefAndRefUtils(unittest.TestCase):
+    def test_ref_normalization_equality_and_json(self) -> None:
+        r1 = Ref(
+            "foo",
+            type=" property ",
+            spec=" css-foo-1 ",
+            shortname=" css-foo ",
+            level=" 1 ",
+            status=" current ",
+            url=" https://example.com/#foo ",
+            for_=[" bar ", " baz"],
+        )
+        r2 = Ref(
+            "foo",
+            type="property",
+            spec="css-foo-1",
+            shortname="css-foo",
+            level="1",
+            status="current",
+            url="https://example.com/#foo",
+            for_=["bar", "baz"],
+        )
+        self.assertEqual(r1, r2)
+        self.assertEqual(hash(r1), hash(r2))
+        self.assertEqual(r1.refKey(), "https://example.com/#foo")
+        r3 = Ref("foo", type="dfn", url="https://example.com/#foo", uniquifier="u1")
+        self.assertEqual(r3.refKey(), "u1")
+        self.assertEqual(r1.__json__()["for_"], ["bar", "baz"])
+
+    def test_linkTextVariations_dfn_and_idl(self) -> None:
+        def varsFor(text: str, linkType: str | None) -> set[str]:
+            return set(refUtils.linkTextVariations(text, linkType))
+
+        self.assertEqual(list(refUtils.linkTextVariations("", "dfn")), [""])
+        self.assertEqual(list(refUtils.linkTextVariations("foo", None)), ["foo"])
+
+        # Plurals & -y/-ies/-ied
+        self.assertIn("berry", varsFor("berries", "dfn"))
+        self.assertIn("berries", varsFor("berry", "dfn"))
+        self.assertIn("blockify", varsFor("blockified", "dfn"))
+        self.assertIn("blockified", varsFor("blockify", "dfn"))
+        self.assertIn("zero", varsFor("zeroes", "dfn"))
+        self.assertIn("bikeshed", varsFor("bikeshed's", "dfn"))
+        self.assertIn("bikeshed", varsFor("bikeshed’s", "dfn"))
+        self.assertIn("bikeshed", varsFor("bikeshed(s)", "dfn"))
+
+        # Doubled consonants & -ing/-ed
+        self.assertIn("snap", varsFor("snapped", "dfn"))
+        self.assertIn("snapped", varsFor("snap", "dfn"))
+        self.assertIn("snap", varsFor("snapping", "dfn"))
+        self.assertIn("snapping", varsFor("snap", "dfn"))
+        self.assertIn("navigate", varsFor("navigating", "dfn"))
+        self.assertIn("navigating", varsFor("navigate", "dfn"))
+
+        # Adverbs & irregulars
+        self.assertIn("insensitive", varsFor("insensitively", "dfn"))
+        self.assertIn("thrown", varsFor("throw", "dfn"))
+        self.assertIn("throw", varsFor("thrown", "dfn"))
+
+        # Multi-word phrases conjugate the first word too
+        self.assertIn("blockify a box", varsFor("blockified a box", "dfn"))
+
+        # IDL variations: leading _, (), quotes
+        idlVars = varsFor("foo", "idl")
+        self.assertIn("_foo", idlVars)
+        self.assertIn("foo()", idlVars)
+        self.assertIn('"foo"', idlVars)
+        self.assertIn("or", varsFor("_or", "idl"))
+        self.assertIn("auto", varsFor('"auto"', "enum-value"))
+
+    def test_filterObsoletes_and_filterOldVersions(self) -> None:
+        rOld = Ref("x", type="dfn", spec="old-spec-1", shortname="old-spec", level="1", status="current", url="#1")
+        rNew = Ref("x", type="dfn", spec="new-spec-1", shortname="new-spec", level="1", status="current", url="#2")
+        rIgn = Ref("x", type="dfn", spec="ignored-1", shortname="ignored", level="1", status="current", url="#3")
+        rLocalSameShort = Ref(
+            "x",
+            type="dfn",
+            spec="my-spec-1",
+            shortname="my-spec",
+            level="1",
+            status="current",
+            url="#4",
+        )
+        rLocal = Ref("x", type="dfn", spec="my-spec-1", shortname="my-spec", level="1", status="local", url="#5")
+
+        filtered = refUtils.filterObsoletes(
+            [rOld, rNew, rIgn, rLocalSameShort, rLocal],
+            replacedSpecs={("old-spec-1", "new-spec-1")},
+            ignoredSpecs={"ignored-1"},
+            localShortname="my-spec",
+        )
+        self.assertEqual(filtered, [rNew, rLocal])
+
+        # filterOldVersions picks highest level, preferring snapshot when status=="snapshot"
+        l1Snap = Ref("p", type="property", spec="foo-1", shortname="foo", level="1", status="snapshot", url="#s1")
+        l2Snap = Ref("p", type="property", spec="foo-2", shortname="foo", level="2", status="snapshot", url="#s2")
+        l3Curr = Ref("p", type="property", spec="foo-3", shortname="foo", level="3", status="current", url="#c3")
+        self.assertEqual(refUtils.filterOldVersions([l1Snap, l2Snap, l3Curr], status="current"), [l3Curr])
+        self.assertEqual(refUtils.filterOldVersions([l1Snap, l2Snap, l3Curr], status="snapshot"), [l2Snap])
+        # Falls back to latest current if no snapshot exists
+        l1Curr = Ref("p", type="property", spec="bar-1", shortname="bar", level="1", status="current", url="#b1")
+        l2Curr = Ref("p", type="property", spec="bar-2", shortname="bar", level="2", status="current", url="#b2")
+        self.assertEqual(refUtils.filterOldVersions([l1Curr, l2Curr], status="snapshot"), [l2Curr])
+
+    def test_stripLineBreaks(self) -> None:
+        data: dict[str, object] = {"a": "line\n\n", "b": ["x\n", {"c": "y\n"}]}
+        refUtils.stripLineBreaks(data)
+        self.assertEqual(data, {"a": "line", "b": ["x", {"c": "y"}]})
+
+
+class TestRefSourceAndAnchorGroup(unittest.TestCase):
+    def test_ref_source_query_filtering_and_failures(self) -> None:
+        rs = refSource.RefSource(
+            source="local",
+            specs={
+                "spec-a-1": {"current_url": "https://example.com/a", "snapshot_url": "https://example.com/a-tr"},
+                "spec-b-1": {"snapshot_url": "https://example.com/b"},
+            },
+        )
+        rFoo = Ref(
+            "foo",
+            type="dfn",
+            spec="spec-a-1",
+            shortname="spec-a",
+            level="1",
+            status="current",
+            url="https://example.com/a#foo",
+            export=True,
+            for_=["Bar"],
+        )
+        rFooNoFor = Ref(
+            "foo",
+            type="dfn",
+            spec="spec-b-1",
+            shortname="spec-b",
+            level="1",
+            status="snapshot",
+            url="https://example.com/b#foo",
+            export=False,
+            for_=[],
+        )
+        rProp = Ref(
+            "color",
+            type="property",
+            spec="css-color-4",
+            shortname="css-color",
+            level="4",
+            status="current",
+            url="https://example.com/color#prop",
+            export=True,
+        )
+        rFooSnapSameSpec = Ref(
+            "foo",
+            type="dfn",
+            spec="spec-a-1",
+            shortname="spec-a",
+            level="1",
+            status="snapshot",
+            url="https://example.com/a-tr#foo",
+            export=True,
+            for_=["Bar"],
+        )
+        rPrivate = Ref(
+            "secret",
+            type="dfn",
+            spec="spec-b-1",
+            shortname="spec-b",
+            level="1",
+            status="current",
+            url="https://example.com/b#secret",
+            export=False,
+        )
+        rs.refs["foo"].extend([rFoo, rFooNoFor, rFooSnapSameSpec])
+        rs.refs["color"].append(rProp)
+        rs.refs["secret"].append(rPrivate)
+
+        # Exact match + conjugation fallback ("foos" -> "foo")
+        res, fail, _ = rs.queryRefs(text="foo", linkType="dfn", export=True, status="current")
+        self.assertIsNone(fail)
+        self.assertEqual(res, [rFoo])
+
+        resConj, failConj, _ = rs.queryRefs(text="foos", linkType="dfn", export=True, status="current")
+        self.assertIsNone(failConj)
+        self.assertEqual(resConj, [rFoo])
+
+        # linkType expansion ("propdesc" matches "property")
+        resProp, failProp, _ = rs.queryRefs(text="color", linkType="propdesc")
+        self.assertIsNone(failProp)
+        self.assertEqual(resProp, [rProp])
+
+        # Specific LinkFailure diagnostics
+        _, failText, _ = rs.queryRefs(text="nonexistent", linkType="dfn")
+        self.assertEqual(failText, LinkFailure.Text)
+
+        _, failType, _ = rs.queryRefs(text="color", linkType="idl")
+        self.assertEqual(failType, LinkFailure.Type)
+
+        _, failFor, _ = rs.queryRefs(text="foo", linkType="dfn", linkFor="Other")
+        self.assertEqual(failFor, LinkFailure.For)
+
+        _, failSpec, _ = rs.queryRefs(text="foo", linkType="dfn", spec="other-spec")
+        self.assertEqual(failSpec, LinkFailure.Spec)
+
+        # linkFor="/" matches forless refs only
+        resForless, failForless, _ = rs.queryRefs(text="foo", linkType="dfn", linkFor="/")
+        self.assertIsNone(failForless)
+        self.assertEqual(resForless, [rFooNoFor])
+
+        # export=True fails with LinkFailure.Export when only non-exported refs exist
+        _, failExport, _ = rs.queryRefs(text="secret", linkType="dfn", export=True)
+        self.assertEqual(failExport, LinkFailure.Export)
+
+        # statusHint="snapshot" prefers the snapshot ref over the current ref of the same spec
+        resSnap, failSnap, _ = rs.queryRefs(text="foo", linkType="dfn", export=True, statusHint="snapshot")
+        self.assertIsNone(failSnap)
+        self.assertEqual(resSnap, [rFooSnapSameSpec])
+
+        # groupFromKey normalizes keys to 2 safe alphanumeric chars padded with '_'
+        self.assertEqual(refSource.groupFromKey("display"), "di")
+        self.assertEqual(refSource.groupFromKey("@media"), "me")
+        self.assertEqual(refSource.groupFromKey("A"), "a_")
+        self.assertEqual(refSource.groupFromKey("---"), "__")
+
+    def test_anchor_group_raw_vs_indexed_and_decodeAnchors_parity(self) -> None:
+        raw = "\n".join(
+            [
+                "alpha",
+                "Alpha",
+                "dfn",
+                "spec-1",
+                "spec",
+                "1",
+                "current",
+                "https://example.com/#alpha",
+                "1",
+                "1",
+                "Ctx",
+                "-",
+                "alpha",
+                "alpha",
+                "property",
+                "spec-2",
+                "spec2",
+                "2",
+                "snapshot",
+                "https://example.com/#alpha2",
+                "1",
+                "",
+                "-",
+                "beta",
+                "beta",
+                "interface",
+                "spec-1",
+                "spec",
+                "1",
+                "current",
+                "https://example.com/#beta",
+                "1",
+                "1",
+                "-",
+                "",
+            ],
+        )
+        bulk = refSource.decodeAnchors(raw)
+        self.assertEqual(len(bulk["alpha"]), 2)
+        self.assertEqual(len(bulk["beta"]), 1)
+        self.assertEqual(bulk["alpha"][0].for_, ["Ctx"])
+        self.assertTrue(bulk["alpha"][0].normative)
+        self.assertFalse(bulk["alpha"][1].normative)
+
+        group = refSource.AnchorGroup(raw)
+        # First query uses raw scan; repeated queries cross QUERY_INDEX_SWITCHOVER into indexed mode.
+        rawAlpha = group.decodeRefs("alpha")
+        self.assertEqual(rawAlpha, bulk["alpha"])
+        for _ in range(refSource.QUERY_INDEX_SWITCHOVER + 2):
+            group.decodeRefs("beta")
+        indexedAlpha = group.decodeRefs("alpha")
+        self.assertEqual(indexedAlpha, rawAlpha)
+        self.assertEqual(group.decodeRefs("missing"), [])
+
+
+class TestMetadataParsersJoinsAndIndent(unittest.TestCase):
+    def test_scalar_parsers(self) -> None:
+        self.assertIs(parsers.boolish("yes"), True)
+        self.assertIs(parsers.boolish("ON"), True)
+        self.assertIs(parsers.boolish("no"), False)
+        self.assertIs(parsers.boolish("OFF"), False)
+        self.assertIsNone(parsers.boolish("maybe"))
+
+        self.assertEqual(parsers.parseLiteralOrNone("K", "none", 1), None)
+        self.assertEqual(parsers.parseLiteralOrNone("K", "value", 1), "value")
+        self.assertEqual(parsers.parseLevel("Level", "none", 1), "")
+        self.assertEqual(parsers.parseLevel("Level", " 2 ", 1), "2")
+        self.assertEqual(parsers.parseSoftBoolean("K", "if needed", 1), "maybe")
+        self.assertEqual(parsers.parseDate("Date", "2026-05-10", 1), datetime.date(2026, 5, 10))
+        self.assertEqual(parsers.parseDateOrDuration("Expires", "P7D", 1), datetime.timedelta(days=7))
+        self.assertIsNone(parsers.parseDateOrDuration("Expires", "never", 1))
+        self.assertEqual(parsers.parseFixedList("K", "FOO", ["foo", "bar"], 1), "foo")
+        self.assertEqual(parsers.parseStringEnum("K", "  RED ", StringEnum("red", "blue"), 1), "red")
+
+        # parseWarning variants
+        self.assertEqual(parsers.parseWarning("W", "obsolete", 1), ("warning-obsolete",))
+        self.assertEqual(parsers.parseWarning("W", "Replaced By https://x", 1), ("warning-replaced-by", "https://x"))
+        self.assertEqual(
+            parsers.parseWarning("W", "Commit abc123 https://old replaced by https://new", 1),
+            ("warning-commit", "https://new", "abc123", "https://old"),
+        )
+
+        # Invalid values log errors and return None
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            self.assertIsNone(parsers.parseBoolean("K", "wat", 1))
+            self.assertIsNone(parsers.parseDate("Date", "not-a-date", 1))
+            self.assertIsNone(parsers.parseFixedList("K", "baz", ["foo", "bar"], 1))
+        self.assertIn("true/false", buf.getvalue())
+        self.assertIn("YYYY-MM-DD", buf.getvalue())
+
+    def test_parseBoolishList(self) -> None:
+        bs = parsers.parseBoolishList(
+            "Boilerplate",
+            "header yes, footer omit",
+            default=True,
+            validLabels={"header", "footer"},
+            extraValues={"omit": False},
+            lineNum=1,
+        )
+        self.assertTrue("header" in bs)
+        self.assertFalse("footer" in bs)
+        self.assertTrue("other" in bs)
+
+    def test_joins(self) -> None:
+        self.assertEqual(joins.joinValue(1, 2), 2)
+        self.assertEqual(joins.joinList([1, 2], [3]), [1, 2, 3])
+        self.assertEqual(joins.joinDict({"a": 1, "b": 2}, {"b": 20, "c": 3}), {"a": 1, "b": 20, "c": 3})
+
+        mergedBs = joins.joinBoolSet(config.BoolSet(["a"], default=False), config.BoolSet({"a": False}, default=True))
+        self.assertTrue(mergedBs.default)
+        self.assertFalse("a" in mergedBs)
+
+        ddA: defaultdict[str, list[int]] = defaultdict(list, {"k": [1]})
+        ddB: defaultdict[str, list[int]] = defaultdict(list, {"k": [2], "m": [3]})
+        self.assertEqual(dict(joins.joinDdList(ddA, ddB)), {"k": [2], "m": [3]})
+
+    def test_inferIndent(self) -> None:
+        # Short doc -> None
+        shortInfo = metadata.inferIndent("  a\n  b\n")
+        self.assertIsNone(shortInfo.char)
+        self.assertIsNone(shortInfo.size)
+
+        # 60 lines of 2-space indentation
+        twoSpaceDoc = "\n".join("  " * ((i % 3) + 1) + f"line {i}" for i in range(60))
+        info2 = metadata.inferIndent(twoSpaceDoc)
+        self.assertEqual(info2.char, " ")
+        self.assertEqual(info2.size, 2)
+
+        # 60 lines of 4-space indentation
+        fourSpaceDoc = "\n".join("    " * ((i % 2) + 1) + f"line {i}" for i in range(60))
+        info4 = metadata.inferIndent(fourSpaceDoc)
+        self.assertEqual(info4.char, " ")
+        self.assertEqual(info4.size, 4)
+
+        # Tab indentation + excludeSpans ignoring a space-indented metadata block
+        metaBlock = "<pre class=metadata>\n" + ("    key: val\n" * 40) + "</pre>\n"
+        tabBody = "\n".join("\tline" for _ in range(25))
+        full = metaBlock + tabBody
+        infoTab = metadata.inferIndent(full, excludeSpans={0: len(metaBlock)})
+        self.assertEqual(infoTab.char, "\t")
+        self.assertIsNone(infoTab.size)
+
+
+class TestDoctypesManager(unittest.TestCase):
+    def setUp(self) -> None:
+        self.mgr = doctypes.DoctypeManager.fromKdlStr(
+            """
+            status "DREAM" "A Collection of Interesting Ideas"
+            org "W3C" {
+                group "CSSWG" type="wg" priv-sec=#true
+                group "SHARED"
+                status "ED" "Editor's Draft"
+                status "WD" "Working Draft"
+            }
+            org "WHATWG" {
+                group "SHARED"
+                status "LS" "Living Standard"
+            }
+            """,
+        )
+
+    def test_lookups_and_canonicalization(self) -> None:
+        # Generic status lookup
+        dream = self.mgr.getStatus(None, "DREAM")
+        assert dream is not None
+        self.assertEqual(dream.name, "DREAM")
+        self.assertIsNone(self.mgr.getStatus("W3C", "DREAM", allowGeneric=False))
+        self.assertIs(self.mgr.getStatus("W3C", "DREAM", allowGeneric=True), dream)
+
+        # Unique group resolves org automatically; ambiguous group requires org
+        dt = self.mgr.getDoctype(None, "csswg", "ed")
+        self.assertEqual(dt.org.name, "W3C")
+        self.assertEqual(dt.group.fullName(), "W3C/CSSWG")
+        self.assertTrue(dt.group.privSec)
+        self.assertEqual(dt.status.fullName(), "W3C/ED")
+
+        self.assertIsNone(self.mgr.getGroup(None, "SHARED"))
+        self.assertIsNotNone(self.mgr.getGroup("WHATWG", "SHARED"))
+
+        # Status.looselyMatch
+        self.assertTrue(dt.status.looselyMatch("ED"))
+        self.assertTrue(dt.status.looselyMatch("w3c/ed"))
+        self.assertTrue(dt.status.looselyMatch("W3C/"))
+        self.assertFalse(dt.status.looselyMatch("WHATWG/ED"))
+        self.assertFalse(dt.status.looselyMatch("WD"))
+
+
+if __name__ == "__main__":
+    unittest.main()
