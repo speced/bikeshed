@@ -799,20 +799,23 @@ class ReferenceManager:
                 )
                 if newBib is None:
                     if not quiet:
+                        oldName = bib.originalLinkText or bib.linkText
                         m.die(
-                            f"[{bib.linkText}] claims to be obsoleted by [{bib.obsoletedBy}], which doesn't exist. Either change the reference, of use [{bib.linkText} obsolete] to ignore the obsoletion chain.",
+                            f"[{oldName}] claims to be obsoleted by [{bib.obsoletedBy}], which doesn't exist. Either change the reference, of use [{oldName} obsolete] to ignore the obsoletion chain.",
                             el=el,
                         )
                     return None
                 if not quiet:
+                    oldName = bib.originalLinkText or bib.linkText
+                    newName = newBib.originalLinkText or newBib.linkText
                     m.linkerror(
-                        f"Obsolete biblio ref: [{bib.linkText}] is replaced by [{newBib.linkText}]. Either update the reference, or use [{bib.linkText} obsolete] if this is an intentionally-obsolete reference.",
+                        f"Obsolete biblio ref: [{oldName}] is replaced by [{newName}]. Either update the reference, or use [{oldName} obsolete] if this is an intentionally-obsolete reference.",
                         el=el,
                     )
                 bib = newBib
 
         # If a canonical name has been established, use it.
-        if bib.linkText in self.preferredBiblioNames:
+        if not bib.originalLinkText and bib.linkText in self.preferredBiblioNames:
             bib.originalLinkText, bib.linkText = (
                 bib.linkText,
                 self.preferredBiblioNames[bib.linkText],

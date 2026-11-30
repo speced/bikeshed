@@ -324,7 +324,6 @@ def processAutolinks(doc: t.SpecT) -> None:
     autolinks = h.collectAutolinks(doc.body)
     linkAttrCache: dict[t.ElementT, _LinkAttrTupleT] = {}
     biblioCache: dict[tuple[str, bool], biblio.BiblioEntry | None] = {}
-    preferredBiblioNames = doc.refs.preferredBiblioNames
     pendingRefForIds: list[tuple[t.ElementT, str]] | None = (
         []
         if (doc.document.index is not None and not any(k.startswith("ref-for-") for k in doc.md.translateIDs))
@@ -410,8 +409,7 @@ def processAutolinks(doc: t.SpecT) -> None:
                     quiet=False,
                     allowObsolete=allowObsolete,
                 )
-                if biblioRef is None or biblioRef.linkText not in preferredBiblioNames:
-                    biblioCache[bibKey] = biblioRef
+                biblioCache[bibKey] = biblioRef
             if biblioRef:
                 spec = biblioRef.linkText.upper()
                 biblio.registerBiblioUsage(doc, biblioRef, el=el)

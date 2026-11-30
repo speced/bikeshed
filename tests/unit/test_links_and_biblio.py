@@ -252,6 +252,7 @@ class TestBiblio(unittest.TestCase):
         body = """
 <p id=obs1>[[dom-level-2-style]]</p>
 <p id=obs2>[[dom-level-2-style obsolete]]</p>
+<p id=obs3>[[dom-level-2-style]]</p>
 <p id=nourl>[[JIS4051 inline]]</p>
 <p id=custom-url>[[RFC2119 inline|custom text here]]</p>
 <p id=custom-nourl>[[JIS4051 inline|custom text no url]]</p>
@@ -260,12 +261,14 @@ class TestBiblio(unittest.TestCase):
         with doc:
             aObs1 = h.find("#obs1 a", doc)
             aObs2 = h.find("#obs2 a", doc)
+            aObs3 = h.find("#obs3 a", doc)
             aNoUrl = h.find("#nourl a", doc)
             aCustomUrl = h.find("#custom-url a", doc)
             aCustomNoUrl = h.find("#custom-nourl a", doc)
             assert (
                 aObs1 is not None
                 and aObs2 is not None
+                and aObs3 is not None
                 and aNoUrl is not None
                 and aCustomUrl is not None
                 and aCustomNoUrl is not None
@@ -273,6 +276,7 @@ class TestBiblio(unittest.TestCase):
             # Non-obsolete ref resolves to replacement (DOM Standard); explicit obsolete keeps Level 2 Style
             self.assertEqual(aObs1.get("title"), "DOM Standard")
             self.assertIn("Level 2 Style", aObs2.get("title") or "")
+            self.assertEqual(aObs3.get("title"), "DOM Standard")
             # Inline ref without URL falls back to #biblio-... anchor without crashing
             self.assertEqual(aNoUrl.get("href"), "#biblio-jis4051")
             self.assertIsNotNone(h.findFirstByTag(aNoUrl, "cite"))
@@ -280,8 +284,106 @@ class TestBiblio(unittest.TestCase):
             self.assertEqual(aCustomUrl.textContent(), "custom text here")
             self.assertEqual(aCustomNoUrl.get("href"), "#biblio-jis4051")
             self.assertEqual(aCustomNoUrl.textContent(), "custom text no url")
-        self.assertIn("Obsolete biblio ref: [DOM-Level-2-Style] is replaced by [DOM].", console)
-        self.assertEqual(console.count("Obsolete biblio ref:"), 1)
+        self.assertEqual(console.count("Obsolete biblio ref: [DOM-Level-2-Style] is replaced by [DOM]."), 2)
+        self.assertEqual(console.count("Obsolete biblio ref:"), 2)
+
+    def test_biblio_alias_canonicalization(self) -> None:
+        # Alias cited before base name: must record originalLinkText, report the conflict
+        # on the base citation, avoid a 2-cycle in preferredBiblioNames, and stay stable
+        # across repeated getBiblioRef() calls (including autolinks).
+        body = """
+<p id=b1>[[CSS21]]</p>
+<p id=b2>[[CSS2]]</p>
+<p id=b3>[[CSS21]]</p>
+<p id=refs><a property spec=css2>z-index</a> <a property spec=css2>float</a></p>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertEqual(doc.refs.preferredBiblioNames, {"CSS2": "CSS21"})
+        self.assertEqual(
+            console.count(
+                "The biblio refs [[CSS2]] and [[CSS21]] are both aliases of the same base reference [[CSS2]]. Please choose one name and use it consistently.",
+            ),
+            1,
+        )
+        self.assertNotIn("Multiple elements have the same id", console)
+        with doc:
+            for sel in ("#b1 a", "#b2 a", "#b3 a"):
+                a = h.find(sel, doc)
+                assert a is not None
+                self.assertEqual(a.get("href"), "#biblio-css21")
+            self.assertEqual(len(h.findAll("dt[id^=biblio-css2]", doc)), 1)
+            self.assertIsNotNone(h.find("#biblio-css21", doc))
+            self.assertIsNone(h.find("#biblio-css2", doc))
+            self.assertEqual(
+                [el.textContent() for el in h.findAll("ul.index a[data-link-type=biblio]", doc)],
+                ["[CSS21]"],
+            )
+            self.assertEqual(
+                [el.textContent() for el in h.findAll("ul.index ul li", doc)],
+                ["float", "z-index"],
+            )
+            for _ in range(3):
+                for key in ("css2", "css21"):
+                    ref = doc.refs.getBiblioRef(key, quiet=True)
+                    assert ref is not None
+                    self.assertEqual(ref.linkText, "CSS21")
+                    self.assertEqual(ref.originalLinkText, "CSS2")
+
+        # Same alias cited repeatedly: zero errors, single bibliography entry.
+        docSame, consoleSame = _preprocessSpec("<p id=b1>[[CSS21]]</p><p id=b2>[[CSS21]]</p>")
+        self.assertEqual(consoleSame, "")
+        self.assertEqual(docSame.refs.preferredBiblioNames, {"CSS2": "CSS21"})
+        with docSame:
+            self.assertEqual(len(h.findAll("dt[id^=biblio-css2]", docSame)), 1)
+            for sel in ("#b1 a", "#b2 a"):
+                a = h.find(sel, docSame)
+                assert a is not None
+                self.assertEqual(a.get("href"), "#biblio-css21")
+
+        # Base name cited before alias: reports conflict with true base reference.
+        docBaseFirst, consoleBaseFirst = _preprocessSpec("<p id=b1>[[CSS2]]</p><p id=b2>[[CSS21]]</p>")
+        self.assertEqual(docBaseFirst.refs.preferredBiblioNames, {"CSS2": "CSS2"})
+        self.assertEqual(
+            consoleBaseFirst.count(
+                "The biblio refs [[CSS21]] and [[CSS2]] are both aliases of the same base reference [[CSS2]]. Please choose one name and use it consistently.",
+            ),
+            1,
+        )
+        with docBaseFirst:
+            self.assertEqual(len(h.findAll("dt[id^=biblio-css2]", docBaseFirst)), 1)
+            self.assertIsNotNone(h.find("#biblio-css2", docBaseFirst))
+            for sel in ("#b1 a", "#b2 a"):
+                a = h.find(sel, docBaseFirst)
+                assert a is not None
+                self.assertEqual(a.get("href"), "#biblio-css2")
+
+        # Two distinct aliases of the same base ref: reports the true base ref (not the first alias).
+        bodyTwoAliases = """
+<pre class=biblio>
+{
+    "HTTP-AUTH": { "aliasOf": "rfc9110" },
+    "HTTP-SEMANTICS": { "aliasOf": "rfc9110" }
+}
+</pre>
+<p id=b1>[[HTTP-AUTH]]</p>
+<p id=b2>[[HTTP-SEMANTICS]]</p>
+"""
+        docTwo, consoleTwo = _preprocessSpec(bodyTwoAliases)
+        self.assertEqual(docTwo.refs.preferredBiblioNames, {"rfc9110": "HTTP-AUTH"})
+        self.assertEqual(
+            consoleTwo.count(
+                "The biblio refs [[HTTP-SEMANTICS]] and [[HTTP-AUTH]] are both aliases of the same base reference [[rfc9110]]. Please choose one name and use it consistently.",
+            ),
+            1,
+        )
+        self.assertNotIn("Multiple elements have the same id", consoleTwo)
+        with docTwo:
+            self.assertEqual(len(h.findAll("dt[id^=biblio-http]", docTwo)), 1)
+            self.assertIsNotNone(h.find("#biblio-http-auth", docTwo))
+            for sel in ("#b1 a", "#b2 a"):
+                a = h.find(sel, docTwo)
+                assert a is not None
+                self.assertEqual(a.get("href"), "#biblio-http-auth")
 
 
 class TestSectionLinks(unittest.TestCase):

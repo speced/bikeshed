@@ -663,6 +663,7 @@ def processBiblioLinks(doc: t.SpecT) -> None:
             # Register this as the preferred name...
             doc.refs.preferredBiblioNames[ref.linkText] = linkText
             # Use it on the current ref. Future ones will use the preferred name automatically.
+            ref.originalLinkText = ref.linkText
             ref.linkText = linkText
         registerBiblioUsage(doc, ref, el=el, type=el.get("bs-biblio-type"))
 
