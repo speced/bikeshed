@@ -179,13 +179,21 @@ class TestTestRunnerHelpers(unittest.TestCase):
         self.assertGreaterEqual(len(byFile), 1)
         self.assertTrue(all(tc.id().startswith("test_h_serializer.") for tc in byFile))
 
-        ordered = list(
+        testRoot = os.path.join(os.sep, "t")
+        ghA = os.path.join(testRoot, "github", "a.bs")
+        manB = os.path.join(testRoot, "manual", "b.bs")
+        manA = os.path.join(testRoot, "manual", "a.bs")
+        ordered = list(test.sortTests([ghA, manB, manA], testDir=testRoot))
+        self.assertEqual(ordered, [manA, manB, ghA])
+
+        # Mixed/forward-slash paths also normalize consistently against testDir
+        orderedSlash = list(
             test.sortTests(
                 ["/t/github/a.bs", "/t/manual/b.bs", "/t/manual/a.bs"],
                 testDir="/t",
             ),
         )
-        self.assertEqual(ordered, ["/t/manual/a.bs", "/t/manual/b.bs", "/t/github/a.bs"])
+        self.assertEqual(orderedSlash, ["/t/manual/a.bs", "/t/manual/b.bs", "/t/github/a.bs"])
 
     def test_progress_test_runner_callbacks_and_timings(self) -> None:
         class _MiniCase(unittest.TestCase):

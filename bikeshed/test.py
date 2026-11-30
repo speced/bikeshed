@@ -155,8 +155,8 @@ def allowedPath(filePath: str, filters: TestFilter) -> bool:
 
 def splitPath(path: str) -> list[str]:
     [head, tail] = os.path.split(path)
-    if head in ["", "/"]:
-        return [tail]
+    if head in ("", "/", path):
+        return [tail] if tail else []
     return [*splitPath(head), tail]
 
 
@@ -165,9 +165,10 @@ def splitPath(path: str) -> list[str]:
 def testNameForPath(path: str, testDir: str | None = None) -> str:
     if testDir is None:
         testDir = defaultTestDir()
-    prefix = testDir + os.sep
-    if path.startswith(prefix):
-        return path[len(prefix) :]
+    prefix = os.path.join(os.path.normpath(testDir), "")
+    normPath = os.path.normpath(path)
+    if normPath.startswith(prefix):
+        return normPath[len(prefix) :]
     return path
 
 
