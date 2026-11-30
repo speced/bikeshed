@@ -4,11 +4,11 @@ import io
 import unittest
 
 from bikeshed import messages as m
-from bikeshed.h.parser.indents import IndentChecker, consumeIndentAt, prefixCountAt
+from bikeshed.h.parser.indents import IndentChecker, consumeIndentAt, prefixCountAt, scanLineIndent
 from bikeshed.h.parser.main import initialDocumentParse, parseText, parseTitle, strFromNodes
 from bikeshed.h.parser.metadata import extractMetadata
 from bikeshed.h.parser.nodes import EndTag, RawText, SafeText, StartTag, TagStack, TagStackEntry, escapeAttr, sortAttrs
-from bikeshed.h.parser.parser import _INLINE_MODE_TABLE, _getInlineMode
+from bikeshed.h.parser.parser import _INLINE_MODE_TABLE, _getInlineMode, parseInlineNodes
 from bikeshed.h.parser.stream import ParseConfig, Stream
 from bikeshed.h.parser.treebuilder import buildDocument
 
@@ -270,6 +270,72 @@ class TestInlineAndBlockParsing(unittest.TestCase):
         self.assertIn("LINE 2:1:", buf.getvalue())
         self.assertIsInstance(fallbackSet, frozenset)
         self.assertIsNotNone(fallbackRe.search("\n"))
+
+    def test_line_stop_emdash_scanLineIndent_and_tagstack_counters(self) -> None:
+        # Exercise `--\n` backtracking under stopAtNewline=True (including non-matching `--\n\n`,
+        # triple dashes `---\n`, failed `[` before `--\n`, and start-of-line `--\n`).
+        cfg = ParseConfig(markdownInline=True)
+        for src, expected in [
+            ("foo--\nbar\n", "foo—\u200bbar"),
+            ("foo---\nbar\n", "foo---"),
+            ("foo--\n   \n", "foo--"),
+            ("foo--\n\nbar\n", "foo—\u200bbar"),
+            ("[foo--\nbar\n", "[foo—\u200bbar"),
+            ("--\nbar\n", "—\u200bbar"),
+        ]:
+            s = Stream(src, config=cfg)
+            nodes, _ = parseInlineNodes(s, 0, stopAtNewline=True)
+            self.assertEqual("".join(str(n) for n in nodes), expected, src)
+
+        # Verify scanLineIndent matches prefixCountAt across pure-space, pure-tab, and mixed lines.
+        samples = [
+            "plain",
+            "    one",
+            "      one-plus-two",
+            "\t\ttwo-tabs",
+            "\t    tab-then-four",
+            "  \tshort-space-then-tab",
+            "    \t\tfour-then-two-tabs",
+            "\t  \ttab-space-tab",
+            "   ",
+        ]
+        for line in samples:
+            s = Stream(line, config=cfg)
+            cStart, count = scanLineIndent(line, 0, len(line), 4)
+            self.assertEqual(count, prefixCountAt(s, 0, 4), line)
+            self.assertEqual(cStart, len(line) - len(line.lstrip(" \t")), line)
+
+        # Verify IndentChecker.checkLine flags wrong indent char and tab-after-space without false positives.
+        checker = IndentChecker(indentChar=" ", opaqueTags=frozenset({"pre"}))
+        sInd = Stream("    ok\n\tbadtab\n  \tmixed\n\t \tboth\n", config=cfg)
+        for pos in (0, 7, 15, 24):
+            checker.checkLine(sInd, pos)
+        self.assertEqual(
+            checker.issues,
+            [
+                (2, "Line starts with tabs, but document is space-indented"),
+                (3, "Line's indent contains tabs after spaces."),
+                (4, "Line starts with tabs, but document is space-indented"),
+                (4, "Line's indent contains tabs after spaces."),
+            ],
+        )
+
+        # Verify fast-path <tag>/</tag>/|var| keeps TagStack counters and hasEmphDelim exact.
+        # pylint: disable=protected-access
+        sPlain = Stream(
+            "<div><p>|x| and <span>ok</span></p></div>",
+            config=ParseConfig(algorithm=True, markdownInline=True),
+        )
+        nodes, _ = parseInlineNodes(sPlain, 0, stopAtNewline=True)
+        self.assertEqual(sPlain.openEls.tags, [])
+        self.assertEqual(sPlain.openEls._containerCount, 0)
+        self.assertEqual(sPlain.openEls._pCount, 0)
+        self.assertFalse(sPlain.openEls.hasEmphDelim)
+        self.assertIn('<var bs-line-number="1:9" bs-autolink-syntax="|x|">x</var>', strFromNodes(nodes))
+
+        sEmph = Stream("hello *world*", config=ParseConfig(markdownInline=True))
+        parseInlineNodes(sEmph, 0, stopAtNewline=True)
+        self.assertTrue(sEmph.openEls.hasEmphDelim)
 
 
 if __name__ == "__main__":
