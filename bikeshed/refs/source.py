@@ -478,7 +478,7 @@ def filterByStatus(source: RefSource, refs: t.Sequence[t.Ref], status: str) -> l
 # Initially we just do a search on the raw text,
 # but after enough queries in a group, we pay the
 # tax of indexing to make future queries faster.
-QUERY_INDEX_SWITCHOVER = 2
+QUERY_INDEX_SWITCHOVER = 5
 
 # Each entry is separated by a line containing just a single -
 ENTRY_SEPARATOR = "\n-\n"

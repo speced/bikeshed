@@ -16,18 +16,19 @@ if t.TYPE_CHECKING:
     SpecDataT: t.TypeAlias = dict[str, str]
 
 
-class RefCacheKeyT(t.NamedTuple):
-    linkType: str
-    text: str
-    spec: str | None
-    status: str | None
-    statusHint: str
-    linkFor: str | tuple[str, ...] | None
-    explicitFor: bool
-    linkForHint: str | None
+RefCacheKeyT: t.TypeAlias = tuple[
+    str,
+    str,
+    str | None,
+    str | None,
+    str,
+    str | tuple[str, ...] | None,
+    bool,
+    str | None,
+]
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(slots=True)
 class CachedRef:
     ref: Ref | None
     error: str | None = None
@@ -408,14 +409,15 @@ class ReferenceManager:
         # Otherwise, it pops out debug messages for the user,
         # and might return an error message as a str.
 
-        text = h.unfixTypography(text)
+        if not text.isascii():
+            text = h.unfixTypography(text)
         if linkType in config.lowercaseTypes:
             text = text.lower()
         if spec is not None:
             spec = spec.lower()
         if statusHint is None:
             statusHint = self.defaultStatus
-        if status not in config.linkStatuses and status is not None:
+        if status is not None and status not in config.linkStatuses:
             if error:
                 m.die(
                     f"Unknown spec status '{status}'. Status must be {config.englishFromList(config.linkStatuses)}.",
@@ -423,18 +425,19 @@ class ReferenceManager:
                 )
             return None
 
-        key = RefCacheKeyT(
-            linkType=linkType,
-            text=text,
-            spec=spec,
-            status=status,
-            statusHint=statusHint,
-            linkFor=tuple(linkFor) if isinstance(linkFor, list) else linkFor,
-            explicitFor=explicitFor,
-            linkForHint=linkForHint,
+        key: RefCacheKeyT = (
+            linkType,
+            text,
+            spec,
+            status,
+            statusHint,
+            tuple(linkFor) if isinstance(linkFor, list) else linkFor,
+            explicitFor,
+            linkForHint,
         )
-        if key not in self.cachedRefs:
-            self.cachedRefs[key] = self._getRef(
+        cached = self.cachedRefs.get(key)
+        if cached is None:
+            cached = self._getRef(
                 linkType=linkType,
                 text=text,
                 spec=spec,
@@ -444,7 +447,7 @@ class ReferenceManager:
                 explicitFor=explicitFor,
                 linkForHint=linkForHint,
             )
-        cached = self.cachedRefs[key]
+            self.cachedRefs[key] = cached
         if error and cached.error:
             m.linkerror(cached.error, el=el)
         if cached.ref:
