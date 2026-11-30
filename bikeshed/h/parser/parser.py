@@ -58,6 +58,7 @@ _EMPH_NODE_START_RE = re.compile(r"[&<`'\[|\\*]|--\n|—\n|~~~|\{\{|\{\^")
 _EMPH_LINE_STOP_RE = re.compile(r"[\n&<`'\[|\\*]|--\n|—\n|~~~|\{\{|\{\^")
 _EMPH_POSSIBLE_NODE_START_RE = re.compile(f"[{re.escape(POSSIBLE_NODE_START_CHARS + '*')}]")
 _RAW_HTML_START_RE = re.compile(r"[&<]")
+_SPECIAL_START_TAGS = frozenset(("l", "bs-macro", "title", "pre", "script", "style", "xmp"))
 emdashRe = re.compile(r"(?:(?<!-)(—|--))\n\s*(?=\S)")
 
 # Lookup table keyed by `(inOpaque, inProd, inEmph, stopLine)` -> `(startSet, scanRe)`.
@@ -930,12 +931,15 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
     if startTag is not None:
         if isinstance(startTag, (SelfClosedTag, list)):
             return Ok(startTag, i)
+        tag = startTag.tag
         if s.config.rawHtml:
-            if startTag.tag in elements.RAW_ELEMENTS:
-                text, i, _ = html.parseRawElementToEnd(s, i, startTag.tag)
+            if tag in elements.RAW_ELEMENTS:
+                text, i, _ = html.parseRawElementToEnd(s, i, tag)
                 return Ok(RawElement.fromStream(s, start, i, startTag, text), i)
             return Ok(startTag, i)
-        if startTag.tag == "l":
+        if tag not in _SPECIAL_START_TAGS:
+            return Ok(startTag, i)
+        if tag == "l":
             nodes, i, _ = parseLToEnd(s, i, startTag)
             if nodes is not None:
                 return Ok(nodes, i)
