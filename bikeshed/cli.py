@@ -699,28 +699,37 @@ def handleUpdate(options: argparse.Namespace) -> None:
 
 
 def handleSpec(options: argparse.Namespace, extras: list[str]) -> None:
+    import gc
+
     from . import metadata
     from .Spec import Spec
 
-    with Spec(
-        inputFilename=options.infile,
-        debug=options.debug,
-        debugPrint=options.debugPrint,
-        token=options.ghToken,
-        lineNumbers=options.lineNumbers,
-    ) as doc:
-        if not doc.valid:
-            m.die("Spec is in an invalid state; exitting.")
-            return
-        doc.mdCommandLine = metadata.fromCommandLine(extras)
-        if options.errorLevel:
-            doc.mdCommandLine.addData("Die On", options.errorLevel)
-        if options.errorTiming:
-            doc.mdCommandLine.addData("Die When", options.errorTiming)
-        if options.byos:
-            doc.mdCommandLine.addData("Group", "byos")
-        doc.preprocess()
-        doc.finish(outputFilename=options.outfile)
+    # Avoid ~50ms of cyclic GC pauses during one-shot builds; `Spec.__exit__` breaks DOM/Spec cycles.
+    gcWasEnabled = gc.isenabled()
+    gc.disable()
+    try:
+        with Spec(
+            inputFilename=options.infile,
+            debug=options.debug,
+            debugPrint=options.debugPrint,
+            token=options.ghToken,
+            lineNumbers=options.lineNumbers,
+        ) as doc:
+            if not doc.valid:
+                m.die("Spec is in an invalid state; exitting.")
+                return
+            doc.mdCommandLine = metadata.fromCommandLine(extras)
+            if options.errorLevel:
+                doc.mdCommandLine.addData("Die On", options.errorLevel)
+            if options.errorTiming:
+                doc.mdCommandLine.addData("Die When", options.errorTiming)
+            if options.byos:
+                doc.mdCommandLine.addData("Group", "byos")
+            doc.preprocess()
+            doc.finish(outputFilename=options.outfile)
+    finally:
+        if gcWasEnabled:
+            gc.enable()
 
 
 def handleEchidna(options: argparse.Namespace, extras: list[str]) -> None:

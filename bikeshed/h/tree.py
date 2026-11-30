@@ -1297,26 +1297,51 @@ class Element:
         refcounting reclaims the DOM immediately without cyclic GC pauses.
         """
         idx = self.index
+        if idx is not None and idx.root is self:
+            # Fast path: DocumentIndex.byTag already holds every Element in flat buckets.
+            for bucket in idx.byTag.values():
+                for node in bucket:
+                    if node.children:
+                        node.children.clear()
+                    node.parent = None
+                    node._firstChildEl = None
+                    node._lastChildEl = None
+                    node._prevEl = None
+                    node._nextEl = None
+                    node.index = None
+            idx.dispose()
+            if self.children:
+                self.children.clear()
+            self.parent = None
+            self._firstChildEl = None
+            self._lastChildEl = None
+            self._prevEl = None
+            self._nextEl = None
+            self.index = None
+            return
+
         if idx is not None:
             idx.dispose()
         stack = [self]
+        pop = stack.pop
+        append = stack.append
         while stack:
-            node = stack.pop()
-            children = node.children
-            if children:
-                for c in children:
-                    if isinstance(c, Element):
-                        stack.append(c)
-                children.clear()
+            node = pop()
+            child = node._firstChildEl
+            while child is not None:
+                append(child)
+                nxt = child._nextEl
+                child._prevEl = None
+                child._nextEl = None
+                child = nxt
+            if node.children:
+                node.children.clear()
             node.parent = None
             node._firstChildEl = None
             node._lastChildEl = None
-            node._prevEl = None
-            node._nextEl = None
             node.index = None
-            node.attrs = None
-            node.rareBs = None
-            node.classes = None
+        self._prevEl = None
+        self._nextEl = None
 
     def __repr__(self) -> str:
         return f"<Element {self._tag}>"

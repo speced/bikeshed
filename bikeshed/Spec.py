@@ -309,6 +309,7 @@ class Spec:
         # Build the document
         with self.timer.phase("assembleDocument: buildDocument"):
             self.document, self.head, self.body = h.buildDocument(self.nodes)
+            _disposeNodes(self.nodes)
         if self.debugPrint == "boilerplate":
             print(h.printNodeTree(self.document))  # noqa: T201
         with self.timer.phase("assembleDocument: transformDataBlocks"):
@@ -458,8 +459,14 @@ class Spec:
         doc = getattr(self, "document", None)
         if doc is not None:
             doc.dispose()
+        grammars = getattr(self, "highlightGrammars", None)
+        if grammars is not None:
+            grammars.doc = None
+        nodes = getattr(self, "nodes", None)
+        if nodes:
+            _disposeNodes(nodes)
+        self._widl = None
         for attr in (
-            "nodes",
             "pendingIdlBlocks",
             "pendingCddlEls",
             "cachedLinksFromHref",
@@ -635,6 +642,18 @@ def defaultOutputFilename(inputFilename: str) -> str:
         return inputFilename[0:-9] + ".html"
     else:
         return "-"
+
+
+def _disposeNodes(nodes: list[h.ParserNode]) -> None:
+    """Break `StartTag <-> EndTag` cycles so parsed nodes are reclaimed immediately by refcounting."""
+    startTagCls = h.StartTag
+    endTagCls = h.EndTag
+    for node in nodes:
+        if isinstance(node, startTagCls):
+            node.endTag = None
+        elif isinstance(node, endTagCls):
+            node.startTag = None
+    nodes.clear()
 
 
 def findImplicitInputFile() -> str | None:
