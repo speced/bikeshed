@@ -9,8 +9,9 @@ import requests
 import tenacity
 from alive_progress import alive_it
 
-from .. import config, refs, t
+from .. import config, t
 from .. import messages as m
+from ..refs import source as refSource
 
 if t.TYPE_CHECKING:
     AnchorsT: t.TypeAlias = defaultdict[str, list["AnchorT"]]
@@ -105,8 +106,8 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
     methods = extractMethodData(anchors)
     fors = extractForsData(anchors)
 
+    writtenPaths: set[str] = set()
     if not dryRun:
-        writtenPaths = set()
         try:
             p = os.path.join(path, "specs.json")
             writtenPaths.add(p)
@@ -134,6 +135,9 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
             writtenPaths.add(p)
             with open(p, "w", encoding="utf-8") as f:
                 f.write(json.dumps(methods, ensure_ascii=False, indent=2, sort_keys=True))
+            idxPath = os.path.join(path, "methods.idx")
+            refSource.buildJsonObjectIndex(p, idxPath)
+            writtenPaths.add(idxPath)
         except Exception as e:
             m.die(f"Couldn't save methods database to disk.\n{e}")
             return None
@@ -142,6 +146,9 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
             writtenPaths.add(p)
             with open(p, "w", encoding="utf-8") as f:
                 f.write(json.dumps(fors, ensure_ascii=False, indent=2, sort_keys=True))
+            idxPath = os.path.join(path, "fors.idx")
+            refSource.buildJsonObjectIndex(p, idxPath)
+            writtenPaths.add(idxPath)
         except Exception as e:
             m.die(f"Couldn't save fors database to disk.\n{e}")
             return None
@@ -437,8 +444,10 @@ def extractForsData(anchors: AnchorsT) -> ForsT:
 
 def writeAnchorsFile(anchors: AnchorsT, path: str) -> set[str]:
     """
-    Keys may be duplicated.
+    Write all anchor entries to a single grouped `anchors.data` file paired with
+    its precomputed binary index `anchors.idx`.
 
+    Entry format (keys may have multiple contiguous entries):
     key
     displayKey
     type
@@ -452,36 +461,22 @@ def writeAnchorsFile(anchors: AnchorsT, path: str) -> set[str]:
     for* (one per line, unknown #)
     - (by itself, ends the segment)
     """
-    writtenPaths = set()
-    groupedEntries: defaultdict[str, dict[str, list[AnchorT]]] = defaultdict(dict)
-    for key, entries in anchors.items():
-        group = refs.groupFromKey(key)
-        groupedEntries[group][key] = entries
-    for group, group_anchors in groupedEntries.items():
-        p = os.path.join(path, "anchors", f"anchors-{group}.data")
-        writtenPaths.add(p)
-        with open(p, "w", encoding="utf-8") as fh:
-            for key, entries in sorted(group_anchors.items(), key=lambda x: x[0]):
-                for e in sorted(entries, key=lambda x: x["url"]):
-                    refKey, displayKey = config.adjustKey(key, e.get("type", ""))
-                    fh.write(refKey + "\n")
-                    fh.write(displayKey + "\n")
-                    for field in [
-                        "type",
-                        "spec",
-                        "shortname",
-                        "level",
-                        "status",
-                        "url",
-                    ]:
-                        fh.write(str(e.get(field, "")) + "\n")
-                    for field in ["export", "normative"]:
-                        if e.get(field, False):
-                            fh.write("1\n")
-                        else:
-                            fh.write("\n")
-                    for forValue in e.get("for", []):
-                        if forValue:  # skip empty strings
-                            fh.write(forValue + "\n")
-                    fh.write("-" + "\n")
-    return writtenPaths
+    anchorsByKey: defaultdict[str, list[str]] = defaultdict(list)
+    for key, entries in sorted(anchors.items(), key=lambda x: x[0]):
+        for e in sorted(entries, key=lambda x: x["url"]):
+            refKey, displayKey = config.adjustKey(key, e.get("type", ""))
+            lines = [
+                refKey,
+                displayKey,
+                *(str(e.get(field, "")) for field in ("type", "spec", "shortname", "level", "status", "url")),
+                "1" if e.get("export", False) else "",
+                "1" if e.get("normative", False) else "",
+                *(forValue for forValue in e.get("for", []) if forValue),
+                "-",
+                "",
+            ]
+            anchorsByKey[refKey].append("\n".join(lines))
+    dataPath = os.path.join(path, "anchors.data")
+    idxPath = os.path.join(path, "anchors.idx")
+    refSource.writeIndexedAnchors(anchorsByKey, dataPath, idxPath)
+    return {dataPath, idxPath}

@@ -532,6 +532,224 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
         finally:
             rs.close()
 
+    def test_build_anchor_index_and_update_pipeline(self) -> None:
+        from unittest import mock  # noqa: PLC0415
+
+        from bikeshed.update import main as updateMain  # noqa: PLC0415
+        from bikeshed.update import manifest as manifestMod  # noqa: PLC0415
+        from bikeshed.update import updateCrossRefs, updateManifest  # noqa: PLC0415
+        from bikeshed.update.mode import UpdateMode  # noqa: PLC0415
+
+        class DirRequester(retrieve.DataFileRequester):
+            def __init__(self, rootDir: str, fallback: retrieve.DataFileRequester | None = None) -> None:
+                super().__init__(fileType="readonly", fallback=fallback)
+                self._rootDir = rootDir
+
+            def _buildPath(self, segs: t.Sequence[str], fileType: str | None = None) -> str:
+                del fileType
+                return os.path.join(self._rootDir, *segs)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # writeAnchorsFile groups entries by adjusted refKey (lowercasing dfn keys, preserving interface case)
+            # and handles literal "-" keys/displayText cleanly.
+            sampleAnchors: t.Any = defaultdict(
+                list,
+                {
+                    "FooBar": [
+                        {
+                            "status": "current",
+                            "type": "dfn",
+                            "spec": "spec-1",
+                            "shortname": "spec",
+                            "level": 1,
+                            "export": True,
+                            "normative": True,
+                            "url": "https://example.com/#foobar-dfn",
+                            "for": ["Ctx"],
+                        },
+                        {
+                            "status": "current",
+                            "type": "interface",
+                            "spec": "spec-1",
+                            "shortname": "spec",
+                            "level": 1,
+                            "export": True,
+                            "normative": True,
+                            "url": "https://example.com/#FooBar-iface",
+                            "for": [],
+                        },
+                    ],
+                    "foobar": [
+                        {
+                            "status": "snapshot",
+                            "type": "dfn",
+                            "spec": "spec-1",
+                            "shortname": "spec",
+                            "level": 1,
+                            "export": True,
+                            "normative": False,
+                            "url": "https://example.com/#foobar-snap",
+                            "for": [],
+                        },
+                    ],
+                    "-": [
+                        {
+                            "status": "current",
+                            "type": "dfn",
+                            "spec": "spec-1",
+                            "shortname": "spec",
+                            "level": 1,
+                            "export": True,
+                            "normative": True,
+                            "url": "https://example.com/#dash",
+                            "for": [],
+                        },
+                    ],
+                },
+            )
+            written = updateCrossRefs.writeAnchorsFile(sampleAnchors, tmpdir)
+            dataPath = os.path.join(tmpdir, "anchors.data")
+            idxPath = os.path.join(tmpdir, "anchors.idx")
+            self.assertEqual(written, {dataPath, idxPath})
+
+            # Rebuilding anchors.idx from anchors.data produces byte-identical output
+            with open(idxPath, "rb") as fh:
+                origIdxBytes = fh.read()
+            rebuiltIdxPath = os.path.join(tmpdir, "rebuilt.idx")
+            self.assertEqual(refSource.buildAnchorIndex(dataPath, rebuiltIdxPath), (3, 4))
+            with open(rebuiltIdxPath, "rb") as fh:
+                self.assertEqual(fh.read(), origIdxBytes)
+            os.remove(rebuiltIdxPath)
+
+            store = refSource.IndexedAnchorStore(dataPath, idxPath)
+            try:
+                fooRefs = store.decodeRefs("foobar")
+                self.assertEqual(len(fooRefs), 2)
+                self.assertEqual({r.displayText for r in fooRefs}, {"FooBar", "foobar"})
+                self.assertEqual(len(store.decodeRefs("FooBar")), 1)
+                self.assertEqual(store.decodeRefs("-")[0].url, "https://example.com/#dash")
+            finally:
+                store.close()
+
+            # Non-contiguous keys are rejected by buildAnchorIndex
+            badAnchors = os.path.join(tmpdir, "bad.data")
+            with open(badAnchors, "w", encoding="utf-8") as fh:
+                fh.write("a\na\ndfn\ns\ns\n1\ncurrent\nu1\n1\n1\n-\n")
+                fh.write("b\nb\ndfn\ns\ns\n1\ncurrent\nu2\n1\n1\n-\n")
+                fh.write("a\na\ndfn\ns\ns\n1\ncurrent\nu3\n1\n1\n-\n")
+            with self.assertRaises(ValueError):
+                refSource.buildAnchorIndex(badAnchors, os.path.join(tmpdir, "bad.idx"))
+            os.remove(badAnchors)
+
+            # Missing anchors.idx next to anchors.data is rebuilt transparently by RefSource
+            os.remove(idxPath)
+            autoRs = refSource.RefSource("foreign", fileRequester=DirRequester(tmpdir))
+            try:
+                self.assertEqual(len(autoRs.fetchRefs("foobar")), 2)
+                self.assertTrue(os.path.isfile(idxPath))
+            finally:
+                autoRs.close()
+
+            # createManifest tracks anchors.data/fors.json/methods.json and excludes binary *.idx & legacy anchors/
+            forsPath = os.path.join(tmpdir, "fors.json")
+            methodsPath = os.path.join(tmpdir, "methods.json")
+            with open(forsPath, "w", encoding="utf-8") as fh:
+                json.dump({"Ctx": ["foo"]}, fh)
+            with open(methodsPath, "w", encoding="utf-8") as fh:
+                json.dump({}, fh)
+            legacyDir = os.path.join(tmpdir, "anchors")
+            os.makedirs(legacyDir)
+            legacyFile = os.path.join(legacyDir, "anchors-fo.data")
+            with open(legacyFile, "w", encoding="utf-8") as fh:
+                fh.write("legacy\n")
+
+            updateManifest.ensureLocalIndices(tmpdir, updatedRelPaths={"fors.json", "methods.json"})
+            self.assertTrue(os.path.isfile(os.path.join(tmpdir, "fors.idx")))
+            self.assertTrue(os.path.isfile(os.path.join(tmpdir, "methods.idx")))
+
+            mf = updateManifest.createManifest(tmpdir)
+            self.assertEqual(set(mf.entries.keys()), {"anchors.data", "fors.json", "methods.json"})
+
+            # cleanupFiles removes legacy anchors/ files and empty anchors/ directory while preserving indexed files
+            touched: dict[str, set[str] | None] = {
+                "anchors": {
+                    dataPath,
+                    idxPath,
+                    forsPath,
+                    os.path.join(tmpdir, "fors.idx"),
+                    methodsPath,
+                    os.path.join(tmpdir, "methods.idx"),
+                },
+                "biblio": None,
+                "caniuse": None,
+                "mdn": None,
+                "boilerplate": None,
+            }
+            updateMain.cleanupFiles(tmpdir, touchedPaths=touched)
+            self.assertFalse(os.path.exists(legacyFile))
+            self.assertFalse(os.path.exists(legacyDir))
+            self.assertTrue(os.path.isfile(idxPath))
+            self.assertTrue(os.path.isfile(os.path.join(tmpdir, "fors.idx")))
+            self.assertTrue(os.path.isfile(os.path.join(tmpdir, "methods.idx")))
+
+            # updateByManifest migrates from legacy anchors/ to anchors.data and builds local *.idx files
+            migDir = os.path.join(tmpdir, "migrate")
+            os.makedirs(os.path.join(migDir, "anchors"))
+            oldAnchorFile = os.path.join(migDir, "anchors", "anchors-fo.data")
+            with open(oldAnchorFile, "w", encoding="utf-8") as fh:
+                fh.write("old\n")
+            with open(dataPath, encoding="utf-8") as fh:
+                anchorsText = fh.read()
+
+            remoteDir = os.path.join(tmpdir, "remote")
+            os.makedirs(remoteDir)
+            remotePayloads = {
+                "anchors.data": anchorsText,
+                "fors.json": '{"Ctx": ["foo"]}',
+                "methods.json": '{"bar()": {"bar(x)": {"args": ["x"], "for": ["Ctx"], "shortname": "spec"}}}',
+            }
+            for rel, content in remotePayloads.items():
+                with open(os.path.join(remoteDir, rel), "w", encoding="utf-8") as fh:
+                    fh.write(content)
+            remoteManifest = manifestMod.Manifest.fromPath(
+                remoteDir,
+                allowedFiles=updateManifest.KNOWN_FILES,
+                allowedFolders=updateManifest.KNOWN_FOLDERS,
+            )
+
+            async def fakeUpdateFiles(localPrefix: str, newPaths: list[str]) -> tuple[list[str], list[str]]:
+                good: list[str] = []
+                for rel in newPaths:
+                    dst = updateManifest.localizePath(localPrefix, rel)
+                    with open(dst, "w", encoding="utf-8") as fh:
+                        fh.write(remotePayloads[rel])
+                    good.append(dst)
+                return good, []
+
+            fakeResp = mock.Mock()
+            fakeResp.text = str(remoteManifest)
+            with (
+                mock.patch.object(updateManifest.requests, "get", return_value=fakeResp),
+                mock.patch.object(updateManifest, "updateFiles", side_effect=fakeUpdateFiles),
+            ):
+                resManifest = updateManifest.updateByManifest(migDir, updateMode=UpdateMode.MANIFEST | UpdateMode.FORCE)
+            self.assertIsNotNone(resManifest)
+            self.assertFalse(os.path.exists(oldAnchorFile))
+            self.assertFalse(os.path.exists(os.path.join(migDir, "anchors")))
+            self.assertTrue(os.path.isfile(os.path.join(migDir, "anchors.idx")))
+            self.assertTrue(os.path.isfile(os.path.join(migDir, "fors.idx")))
+            self.assertTrue(os.path.isfile(os.path.join(migDir, "methods.idx")))
+
+            migRs = refSource.RefSource("foreign", fileRequester=DirRequester(migDir))
+            try:
+                self.assertTrue(migRs.initIndexedFors())
+                self.assertTrue(migRs.initIndexedMethods())
+                self.assertEqual(len(migRs.fetchRefs("foobar")), 2)
+                self.assertEqual(migRs.fetchFors("Ctx"), ["foo"])
+                self.assertEqual(refSource.getArgfulMethodVariants("bar()", migRs), ["bar(x)"])
+            finally:
+                migRs.close()
+
 
 class TestMetadataParsersJoinsAndIndent(unittest.TestCase):
     def test_scalar_parsers(self) -> None:

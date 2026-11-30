@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import os
 import sys
@@ -15,12 +16,15 @@ import tenacity
 from .. import messages as m
 from .. import t
 from ..bsresult import Err, Ok, Result, isErr, isOk
+from ..refs import source as refSource
 from .manifest import Manifest
 from .mode import UpdateMode
 
 # Manifest creation relies on these data structures.
 # Add to them whenever new types of data files are created.
+# Binary *.idx files are derived locally and intentionally excluded from manifests.
 KNOWN_FILES = [
+    "anchors.data",
     "biblio-keys.json",
     "biblio-numeric-suffixes.json",
     "fors.json",
@@ -32,7 +36,6 @@ KNOWN_FILES = [
     "wpt-tests.txt",
 ]
 KNOWN_FOLDERS = [
-    "anchors",
     "biblio",
     "boilerplate",
     "caniuse",
@@ -80,8 +83,10 @@ def updateByManifest(path: str, dryRun: bool = False, updateMode: UpdateMode = U
         m.warn(f"Couldn't find manifest from previous update run:\n  {e}")
 
     # Get the actual file data by regenerating the local manifest,
-    # to guard against mistakes or shenanigans
-    localManifest = Manifest.fromPath(path, allowedFiles=KNOWN_FILES, allowedFolders=KNOWN_FOLDERS)
+    # to guard against mistakes or shenanigans.
+    # Include legacy "anchors" folder so pre-migration remotes diff cleanly
+    # and post-migration remotes delete obsolete anchors/anchors-*.data files.
+    localManifest = Manifest.fromPath(path, allowedFiles=KNOWN_FILES, allowedFolders=[*KNOWN_FOLDERS, "anchors"])
     if oldManifest:
         localManifest.dt = oldManifest.dt
     else:
@@ -117,10 +122,14 @@ def updateByManifest(path: str, dryRun: bool = False, updateMode: UpdateMode = U
             # If the update isn't forced, allow it to be skipped
             # if the data is already sufficiently fresh.
             if localManifest.dt == remoteManifest.dt and localManifest.dt == dtZero():
+                if not dryRun:
+                    ensureLocalIndices(path)
                 m.say(f"Local data is already up-to-date with remote ({printDt(localManifest.dt)})")
                 return localManifest
             elif localManifest.dt > remoteManifest.dt:
                 # No need to update, local data is more recent.
+                if not dryRun:
+                    ensureLocalIndices(path)
                 m.say(
                     f"Local data is fresher ({printDt(localManifest.dt)}) than remote ({printDt(remoteManifest.dt)}), so nothing to update.",
                 )
@@ -147,10 +156,12 @@ def updateByManifest(path: str, dryRun: bool = False, updateMode: UpdateMode = U
             m.say("Deleted {} old data file{}.".format(len(deletedPaths), "s" if len(deletedPaths) > 1 else ""))
 
     newManifest = None
+    badPaths: list[str] = []
     if not dryRun:
         if newPaths:
             m.say(f"Updating {len(newPaths)} file{'s' if len(newPaths) > 1 else ''}...")
         _, badPaths = asyncio.run(updateFiles(path, newPaths))
+        ensureLocalIndices(path, updatedRelPaths=set(newPaths) - set(badPaths))
         newManifest = dataclasses.replace(remoteManifest)
         for badPath in badPaths:
             newManifest.entries[badPath] = None
@@ -172,6 +183,55 @@ def updateByManifest(path: str, dryRun: bool = False, updateMode: UpdateMode = U
             f"Done, but there {phrase} (of {len(newPaths)} total) in downloading or saving. Run `bikeshed update` again to retry.",
         )
         return newManifest
+
+
+def ensureLocalIndices(path: str, updatedRelPaths: t.Collection[str] = ()) -> None:
+    """
+    Ensure derived local `*.idx` files exist and are current for `anchors.data`,
+    `fors.json`, and `methods.json`.
+    """
+    updated = set(updatedRelPaths)
+
+    anchorsData = os.path.join(path, "anchors.data")
+    anchorsIdx = os.path.join(path, "anchors.idx")
+    if os.path.isfile(anchorsData):
+        if "anchors.data" in updated or not _isIndexCurrent(anchorsData, anchorsIdx, isAnchor=True):
+            m.say("Indexing anchors.data...")
+            refSource.buildAnchorIndex(anchorsData, anchorsIdx)
+        anchorsDir = os.path.join(path, "anchors")
+        if os.path.isdir(anchorsDir):
+            with contextlib.suppress(OSError):
+                os.rmdir(anchorsDir)
+    elif os.path.isfile(anchorsIdx):
+        os.remove(anchorsIdx)
+
+    for name in ("fors", "methods"):
+        jsonRel = f"{name}.json"
+        jsonPath = os.path.join(path, jsonRel)
+        idxPath = os.path.join(path, f"{name}.idx")
+        if os.path.isfile(jsonPath):
+            if jsonRel in updated or not _isIndexCurrent(jsonPath, idxPath, isAnchor=False):
+                m.say(f"Indexing {jsonRel}...")
+                refSource.buildJsonObjectIndex(jsonPath, idxPath)
+        elif os.path.isfile(idxPath):
+            os.remove(idxPath)
+
+
+def _isIndexCurrent(dataPath: str, idxPath: str, *, isAnchor: bool) -> bool:
+    if not os.path.isfile(idxPath):
+        return False
+    try:
+        if os.path.getmtime(idxPath) < os.path.getmtime(dataPath):
+            return False
+        store: refSource.IndexedAnchorStore | refSource.IndexedJsonStore = (
+            refSource.IndexedAnchorStore(dataPath, idxPath)
+            if isAnchor
+            else refSource.IndexedJsonStore(dataPath, idxPath)
+        )
+        store.close()
+    except (ValueError, OSError):
+        return False
+    return True
 
 
 async def updateFiles(localPrefix: str, newPaths: list[str]) -> tuple[list[str], list[str]]:

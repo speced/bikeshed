@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 
@@ -99,6 +100,10 @@ def fixupDataFiles(updateMode: UpdateMode = UpdateMode.NONE) -> None:
         try:
             for filename in os.listdir(readonlyPath()):
                 copyanything(readonlyPath(filename), livePath(filename))
+            if os.path.isfile(livePath("anchors.data")) and os.path.isdir(livePath("anchors")):
+                import shutil  # noqa: PLC0415
+
+                shutil.rmtree(livePath("anchors"), ignore_errors=True)
         except Exception as err:
             m.warn(
                 f"Bikeshed's datafile format has changed, but I couldn't copy the new files over from cache. Bikeshed might be unstable; try running `bikeshed update`.\n  {err}",
@@ -133,11 +138,18 @@ def updateReadonlyDataFiles() -> None:
     This is a debugging tool to help me quickly update the built-in data files,
     and will not be called as part of normal operation.
     """
+    from . import updateManifest
+
     try:
+        updateManifest.ensureLocalIndices(livePath())
         for filename in os.listdir(livePath()):
             if filename.startswith("readonly"):
                 continue
             copyanything(livePath(filename), readonlyPath(filename))
+        if os.path.isfile(readonlyPath("anchors.data")) and os.path.isdir(readonlyPath("anchors")):
+            import shutil  # noqa: PLC0415
+
+            shutil.rmtree(readonlyPath("anchors"), ignore_errors=True)
     except Exception as err:
         m.warn(f"Error copying over the datafiles:\n{err}")
         return
@@ -153,7 +165,9 @@ def cleanupFiles(root: str, touchedPaths: dict[str, set[str] | None], dryRun: bo
     # Folders that will have everything deleted that wasn't updated.
     deletableFolders = []
     if touchedPaths["anchors"] is not None:
-        deletableFiles.extend(["specs.json", "methods.json", "fors.json"])
+        deletableFiles.extend(
+            ["specs.json", "methods.json", "methods.idx", "fors.json", "fors.idx", "anchors.data", "anchors.idx"],
+        )
         deletableFolders.extend(["headings", "anchors"])
         paths.update(touchedPaths["anchors"])
     if touchedPaths["biblio"] is not None:
@@ -181,6 +195,11 @@ def cleanupFiles(root: str, touchedPaths: dict[str, set[str] | None], dryRun: bo
         if absPath not in paths:
             os.remove(absPath)
             oldPaths.append(relPath)
+    if "anchors" in deletableFolders:
+        anchorsDir = os.path.join(root, "anchors")
+        if os.path.isdir(anchorsDir):
+            with contextlib.suppress(OSError):
+                os.rmdir(anchorsDir)
     if oldPaths:
         m.say(f"Success! Deleted {len(oldPaths)} old files.")
     else:

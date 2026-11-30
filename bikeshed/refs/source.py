@@ -111,10 +111,25 @@ class RefSource:
         while requester is not None:
             dataPath = requester.path("anchors.data")
             idxPath = requester.path("anchors.idx")
-            if os.path.isfile(dataPath) and os.path.isfile(idxPath):
-                self._anchorStore = IndexedAnchorStore(dataPath, idxPath)
-                return self._anchorStore
-            if os.path.isdir(requester.path("anchors")):
+            if os.path.isfile(dataPath):
+                if os.path.isfile(idxPath):
+                    try:
+                        self._anchorStore = IndexedAnchorStore(dataPath, idxPath)
+                        return self._anchorStore
+                    except (ValueError, OSError):
+                        pass
+                # Missing or stale anchors.idx next to anchors.data: try rebuilding in place,
+                # otherwise fall back to decoding anchors.data directly (never shadow with older fallback).
+                try:
+                    buildAnchorIndex(dataPath, idxPath)
+                    self._anchorStore = IndexedAnchorStore(dataPath, idxPath)
+                    return self._anchorStore
+                except (ValueError, OSError):
+                    with open(dataPath, encoding="utf-8") as fh:
+                        self.refs.update(decodeAnchors(fh))
+                    self._allRefsLoaded = True
+                    return None
+            if _dirHasFiles(requester.path("anchors")):
                 # Legacy per-prefix anchor directory is present at this requester level;
                 # don't skip past it to an older fallback store.
                 return None
@@ -241,9 +256,9 @@ class RefSource:
     def loadRefsFromKey(self, key: str) -> list[t.Ref]:
         """Grabs the anchor data for `key`, lazily decoding and caching it before returning."""
         store = self._getAnchorStore()
+        if self._allRefsLoaded:
+            return self.refs.get(key, [])
         if store is not None:
-            if self._allRefsLoaded:
-                return []
             refs = store.decodeRefs(key)
             self.refs[key] = refs
             return refs
@@ -265,10 +280,11 @@ class RefSource:
             return list(self.refs.items())
 
         store = self._getAnchorStore()
+        if self._allRefsLoaded:
+            return [item for item in self.refs.items() if item[1]]
         if store is not None:
-            if not self._allRefsLoaded:
-                self.refs.update(store.decodeAll())
-                self._allRefsLoaded = True
+            self.refs.update(store.decodeAll())
+            self._allRefsLoaded = True
             return [item for item in self.refs.items() if item[1]]
 
         for file in self.dataFile.walkFiles("anchors"):
@@ -682,6 +698,16 @@ def groupFromKey(key: str, length: int = 2) -> str:
 GROUP_FROM_KEY_CACHE: dict[str, str] = {}
 
 
+def _dirHasFiles(dirPath: str) -> bool:
+    if not os.path.isdir(dirPath):
+        return False
+    try:
+        with os.scandir(dirPath) as entries:
+            return any(entry.is_file() for entry in entries)
+    except OSError:
+        return False
+
+
 def _buildHashTable(keyChunks: list[bytes]) -> tuple[int, list[int]]:
     """Build an open-addressing uint32 hash table with <= 50% load factor for `keyChunks`."""
     tableSize = 16
@@ -754,6 +780,9 @@ class IndexedAnchorStore:
         self._dataMmap: mmap.mmap | None = None
         try:
             with open(idxPath, "rb") as idxFile:
+                if os.fstat(idxFile.fileno()).st_size < _HEADER_STRUCT.size:
+                    msg = f"Truncated anchor index header in {idxPath}"
+                    raise ValueError(msg)
                 self._idxMmap = mmap.mmap(idxFile.fileno(), 0, access=mmap.ACCESS_READ)
             magic, version, numKeys, tableSize = _HEADER_STRUCT.unpack_from(self._idxMmap, 0)
             if magic != ANCHOR_INDEX_MAGIC or version != ANCHOR_INDEX_VERSION:
@@ -769,11 +798,18 @@ class IndexedAnchorStore:
             self._dataOffsetsBase = self._hashTableBase + tableSize * 4
             self._keyOffsetsBase = self._dataOffsetsBase + (numKeys + 1) * 4
             self._keyBlobBase = self._keyOffsetsBase + (numKeys + 1) * 4
+            if len(self._idxMmap) < self._keyBlobBase:
+                msg = f"Truncated anchor index tables in {idxPath}"
+                raise ValueError(msg)
 
-            if numKeys > 0:
-                with open(dataPath, "rb") as dataFile:
-                    if os.fstat(dataFile.fileno()).st_size > 0:
-                        self._dataMmap = mmap.mmap(dataFile.fileno(), 0, access=mmap.ACCESS_READ)
+            expectedDataSize: int = _U32_STRUCT.unpack_from(self._idxMmap, self._dataOffsetsBase + numKeys * 4)[0]
+            with open(dataPath, "rb") as dataFile:
+                actualDataSize = os.fstat(dataFile.fileno()).st_size
+                if actualDataSize != expectedDataSize:
+                    msg = f"Anchor index size mismatch for {dataPath}: expected {expectedDataSize} bytes, found {actualDataSize}"
+                    raise ValueError(msg)
+                if numKeys > 0 and actualDataSize > 0:
+                    self._dataMmap = mmap.mmap(dataFile.fileno(), 0, access=mmap.ACCESS_READ)
         except Exception:
             self.close()
             raise
@@ -879,6 +915,73 @@ def writeIndexedAnchors(anchorsByKey: t.Mapping[str, list[str]], dataPath: str, 
     dataOffsets.append(dataPos)
     keyOffsets.append(keyPos)
 
+    tableSize, hashTable = _buildHashTable(keyChunks)
+
+    with open(idxPath, "wb") as idxf:
+        idxf.write(_HEADER_STRUCT.pack(ANCHOR_INDEX_MAGIC, ANCHOR_INDEX_VERSION, numKeys, tableSize))
+        idxf.write(struct.pack(f"<{tableSize}I", *hashTable))
+        idxf.write(struct.pack(f"<{numKeys + 1}I", *dataOffsets))
+        idxf.write(struct.pack(f"<{numKeys + 1}I", *keyOffsets))
+        idxf.write(b"".join(keyChunks))
+
+    return numKeys, numEntries
+
+
+def buildAnchorIndex(dataPath: str, idxPath: str) -> tuple[int, int]:
+    """
+    Build a precomputed `BSAI` v1 binary hash index (`idxPath`) for an existing
+    single-file grouped `anchors.data` file (`dataPath`).
+
+    All entries for a given key must appear contiguously in `dataPath`.
+    Returns `(numKeys, numEntries)`.
+    """
+    with open(dataPath, "rb") as df:
+        raw = df.read()
+
+    dataOffsets: list[int] = []
+    keyOffsets: list[int] = []
+    keyChunks: list[bytes] = []
+    seenKeys: set[bytes] = set()
+    prevKey: bytes | None = None
+    keyPos = 0
+    numEntries = 0
+    pos = 0
+    n = len(raw)
+    find = raw.find
+
+    while pos < n:
+        nl = find(b"\n", pos)
+        if nl == -1:
+            msg = f"Malformed anchor entry in {dataPath} at byte {pos}: missing newline"
+            raise ValueError(msg)
+        keyBytes = raw[pos:nl]
+        if keyBytes != prevKey:
+            if keyBytes in seenKeys:
+                msg = f"Non-contiguous anchor key {keyBytes!r} in {dataPath} at byte {pos}"
+                raise ValueError(msg)
+            seenKeys.add(keyBytes)
+            dataOffsets.append(pos)
+            keyOffsets.append(keyPos)
+            keyChunks.append(keyBytes)
+            keyPos += len(keyBytes)
+            prevKey = keyBytes
+
+        p = nl
+        for _ in range(MINIMUM_ENTRY_LINES - 1):
+            p = find(b"\n", p + 1)
+            if p == -1:
+                msg = f"Truncated anchor entry in {dataPath} at byte {pos}"
+                raise ValueError(msg)
+        sep = find(b"\n-\n", p)
+        if sep == -1:
+            msg = f"Missing '-' terminator in {dataPath} at byte {pos}"
+            raise ValueError(msg)
+        pos = sep + 3
+        numEntries += 1
+
+    dataOffsets.append(n)
+    keyOffsets.append(keyPos)
+    numKeys = len(keyChunks)
     tableSize, hashTable = _buildHashTable(keyChunks)
 
     with open(idxPath, "wb") as idxf:
