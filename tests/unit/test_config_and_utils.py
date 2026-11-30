@@ -9,10 +9,11 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from unittest import mock
 
 from result import Err, Ok
 
-from bikeshed import bsresult, conditional, config, doctypes, h
+from bikeshed import bsresult, conditional, config, doctypes, h, repository
 from bikeshed import messages as m
 from bikeshed.config.BoolSet import BoolSet
 from bikeshed.h.dom import E
@@ -367,6 +368,81 @@ assert not leaked_spec, f"Spec leaked eager imports: {leaked_spec}"
 """
         proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)  # noqa: S603
         self.assertEqual(proc.returncode, 0, msg=proc.stderr or proc.stdout)
+
+
+class TestVcsHelpers(unittest.TestCase):
+    def test_non_repo_skips_subprocesses(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch("subprocess.check_output", side_effect=AssertionError("should not spawn subprocess")),
+        ):
+            self.assertIsNone(repository.findGitDirs(tmpdir))
+            self.assertIsNone(repository.findHgDir(tmpdir))
+            self.assertIsNone(repository.getVcsRevision(tmpdir))
+            self.assertIsNone(repository.getGithubRepositoryFromGitDir(tmpdir))
+
+    def test_git_loose_packed_detached_and_remotes_without_subprocess(self) -> None:
+        sha1 = "a" * 40
+        sha2 = "b" * 40
+        sha3 = "c" * 40
+        with tempfile.TemporaryDirectory() as tmpdir:
+            gitDir = os.path.join(tmpdir, ".git")
+            os.makedirs(os.path.join(gitDir, "refs", "heads"))
+            nested = os.path.join(tmpdir, "sub", "dir")
+            os.makedirs(nested)
+
+            with open(os.path.join(gitDir, "HEAD"), "w", encoding="utf-8") as fh:
+                fh.write("ref: refs/heads/main\n")
+            with open(os.path.join(gitDir, "refs", "heads", "main"), "w", encoding="utf-8") as fh:
+                fh.write(sha1 + "\n")
+            with open(os.path.join(gitDir, "config"), "w", encoding="utf-8") as fh:
+                fh.write('[core]\n\tbare = false\n[remote "origin"]\n\turl = git@github.com:speced/bikeshed.git\n')
+
+            with mock.patch("subprocess.check_output", side_effect=AssertionError("should not spawn subprocess")):
+                # Loose ref from nested subdir
+                self.assertEqual(repository.getVcsRevision(nested), sha1)
+                repo = repository.getGithubRepositoryFromGitDir(nested)
+                self.assertIsNotNone(repo)
+                assert repo is not None
+                self.assertEqual(repo.name, "speced/bikeshed")
+
+                # Packed ref when loose ref is absent
+                os.remove(os.path.join(gitDir, "refs", "heads", "main"))
+                with open(os.path.join(gitDir, "packed-refs"), "w", encoding="utf-8") as fh:
+                    fh.write(f"# pack-refs with: peeled\n{sha2} refs/heads/main\n")
+                self.assertEqual(repository.getVcsRevision(nested), sha2)
+
+                # Detached HEAD
+                with open(os.path.join(gitDir, "HEAD"), "w", encoding="utf-8") as fh:
+                    fh.write(sha3 + "\n")
+                self.assertEqual(repository.getVcsRevision(nested), sha3)
+
+    def test_git_worktree_pointer_and_commondir(self) -> None:
+        sha = "d" * 40
+        with tempfile.TemporaryDirectory() as tmpdir:
+            commonDir = os.path.join(tmpdir, "main-git")
+            wtGitDir = os.path.join(commonDir, "worktrees", "wt1")
+            wtWorkDir = os.path.join(tmpdir, "wt1")
+            os.makedirs(os.path.join(commonDir, "refs", "heads"))
+            os.makedirs(wtGitDir)
+            os.makedirs(wtWorkDir)
+
+            with open(os.path.join(wtWorkDir, ".git"), "w", encoding="utf-8") as fh:
+                fh.write(f"gitdir: {wtGitDir}\n")
+            with open(os.path.join(wtGitDir, "commondir"), "w", encoding="utf-8") as fh:
+                fh.write("../..\n")
+            with open(os.path.join(wtGitDir, "HEAD"), "w", encoding="utf-8") as fh:
+                fh.write("ref: refs/heads/feat\n")
+            with open(os.path.join(commonDir, "refs", "heads", "feat"), "w", encoding="utf-8") as fh:
+                fh.write(sha + "\n")
+            with open(os.path.join(commonDir, "config"), "w", encoding="utf-8") as fh:
+                fh.write('[remote "origin"]\n\turl = https://github.com/w3c/csswg-drafts\n')
+
+            with mock.patch("subprocess.check_output", side_effect=AssertionError("should not spawn subprocess")):
+                self.assertEqual(repository.getVcsRevision(wtWorkDir), sha)
+                repo = repository.getGithubRepositoryFromGitDir(wtWorkDir)
+                assert repo is not None
+                self.assertEqual(repo.name, "w3c/csswg-drafts")
 
 
 if __name__ == "__main__":

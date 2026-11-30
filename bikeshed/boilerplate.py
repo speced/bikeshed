@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import dataclasses
-import os
 import re
-import subprocess
 from collections import OrderedDict, defaultdict
 from datetime import datetime
 
-from . import conditional, config, dfnpanels, h, retrieve, t
+from . import conditional, config, dfnpanels, h, repository, retrieve, t
 from . import messages as m
 from . import refs as r
 from .translate import _t
+
+_BIKESHED_VERSION_CACHE: dict[tuple[str, str | None], str] = {}
 
 if t.TYPE_CHECKING:
     type MetadataValueT = t.NodeT | None
@@ -35,31 +35,34 @@ def addBikeshedVersion(doc: t.SpecT) -> None:
     # Adds a <meta> containing the current Bikeshed semver.
     if "generator" not in doc.md.boilerplate:
         return
-    try:
-        # Check that we're in the bikeshed repo
-        origin = subprocess.check_output(
-            "git remote -v",
-            cwd=config.scriptPath(),
-            stderr=subprocess.DEVNULL,
-            shell=True,
-        ).decode(encoding="utf-8")
-        if "bikeshed" not in origin:
-            # In a repo, but not bikeshed's;
-            # probably pip-installed into an environment's repo or something.
-            raise Exception
-        # Otherwise, success, this is a -e install,
-        # so we're in Bikeshed's repo.
-        bikeshedVersion = (
-            subprocess.check_output(
-                r"git log -1 --format='Bikeshed version %h, updated %cd'",
-                cwd=config.scriptPath(),
-                stderr=subprocess.DEVNULL,
-                shell=True,
-            )
-            .decode(encoding="utf-8")
-            .strip()
-        )
-    except Exception:
+    bikeshedVersion: str | None = None
+    scriptDir = config.scriptPath()
+    gitDirs = repository.findGitDirs(scriptDir)
+    if gitDirs is not None:
+        remotes = repository.getGitRemoteUrls(scriptDir, dirs=gitDirs)
+        if remotes and any("bikeshed" in url for urls in remotes.values() for url in urls):
+            # In Bikeshed's repo (-e install); cache by (gitDir, HEAD) to avoid repeated git calls.
+            headRev = repository.getGitHeadRevision(scriptDir, dirs=gitDirs)
+            cacheKey = (gitDirs[0], headRev)
+            bikeshedVersion = _BIKESHED_VERSION_CACHE.get(cacheKey)
+            if bikeshedVersion is None:
+                import subprocess  # noqa: PLC0415
+
+                try:
+                    bikeshedVersion = (
+                        subprocess.check_output(
+                            ["git", "log", "-1", "--format=Bikeshed version %h, updated %cd"],
+                            cwd=scriptDir,
+                            stderr=subprocess.DEVNULL,
+                        )
+                        .decode(encoding="utf-8")
+                        .strip()
+                    )
+                    if bikeshedVersion:
+                        _BIKESHED_VERSION_CACHE[cacheKey] = bikeshedVersion
+                except (subprocess.CalledProcessError, OSError):
+                    bikeshedVersion = None
+    if not bikeshedVersion:
         # Not in Bikeshed's repo, so instead grab from the datafile.
         bikeshedVersion = doc.dataFile.fetch("bikeshed-version.txt", fileType="readonly", str=True).strip()
     doc.head.appendChild(h.E.meta({"name": "generator", "content": bikeshedVersion}))
@@ -85,32 +88,7 @@ def addSpecVersion(doc: t.SpecT) -> None:
     if not doc.inputSource.hasDirectory():
         return
 
-    revision = None
-    source_dir = doc.inputSource.directory()
-    try:
-        # Check for a Git repo
-        with open(os.devnull, "wb") as fnull:
-            revision = (
-                subprocess.check_output("git rev-parse HEAD", stderr=fnull, shell=True, cwd=source_dir)
-                .decode(encoding="utf-8")
-                .strip()
-            )
-    except subprocess.CalledProcessError:
-        try:
-            # Check for an Hg repo
-            with open(os.devnull, "wb") as fnull:
-                revision = (
-                    subprocess.check_output(
-                        "hg parent --temp='{node}'",
-                        stderr=fnull,
-                        shell=True,
-                        cwd=source_dir,
-                    )
-                    .decode(encoding="utf-8")
-                    .strip()
-                )
-        except subprocess.CalledProcessError:
-            pass
+    revision = repository.getVcsRevision(doc.inputSource.directory())
     if revision:
         doc.head.appendChild(h.E.meta({"name": "revision", "content": revision}))
 

@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import os
 import re
-import subprocess
 from collections import Counter, OrderedDict, defaultdict
 from datetime import date, datetime, timedelta
 
@@ -633,26 +631,7 @@ def getSpecRepository(doc: t.SpecT) -> repository.Repository | None:
     Returns a "shortname" of the repo, and the full url.
     """
     if doc and doc.inputSource and doc.inputSource.hasDirectory():
-        source_dir = doc.inputSource.directory()
-        try:
-            with open(os.devnull, "wb") as fnull:
-                remotes = str(
-                    subprocess.check_output(["git", "remote", "-v"], stderr=fnull, cwd=source_dir),
-                    encoding="utf-8",
-                )
-            searches = [
-                r"origin\tgit@github\.([\w.-]+):([\w-]+)/([\w-]+)(?:\.git)? \(\w+\)",
-                r"origin\thttps://github\.([\w.-]+)/([\w-]+)/([\w-]+)(?:\.git)? \(\w+\)",
-                r"origin\thttps://github\.([\w.-]+)/([\w-]+)/([\w-]+)/? \(\w+\)",
-            ]
-            for search_re in searches:
-                search = re.search(search_re, remotes)
-                if search:
-                    return repository.GithubRepository(*search.groups())
-            return None
-        except subprocess.CalledProcessError:
-            # check_output will throw CalledProcessError when not in a git repo
-            return None
+        return repository.getGithubRepositoryFromGitDir(doc.inputSource.directory())
     return None
 
 
