@@ -665,7 +665,7 @@ def canonicalizeExpiryDate(base: date, expires: timedelta | datetime | date | No
         return expires.date()
     if isinstance(expires, date):
         return expires
-    from isodate import Duration  # noqa: PLC0415
+    from isodate import Duration
 
     if isinstance(expires, Duration):
         return t.cast(date, base + expires)

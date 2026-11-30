@@ -28,7 +28,7 @@ def update(
         path = config.scriptPath("spec-data")
     assert path is not None
 
-    from . import updateManifest  # noqa: PLC0415
+    from . import updateManifest
 
     if updateMode & UpdateMode.MANIFEST:
         newManifest = updateManifest.updateByManifest(path=path, dryRun=dryRun, updateMode=updateMode)
@@ -38,7 +38,7 @@ def update(
             m.say("Falling back to a manual update...")
 
     if updateMode & UpdateMode.MANUAL:
-        from . import (  # noqa: PLC0415
+        from . import (
             updateBackRefs,
             updateBiblio,
             updateBoilerplates,

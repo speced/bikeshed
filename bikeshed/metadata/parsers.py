@@ -74,7 +74,7 @@ def parseDateOrDuration(key: str, val: str, lineNum: str | int | None) -> date |
         return None
     try:
         if val.startswith("P"):
-            from isodate import parse_duration  # noqa: PLC0415
+            from isodate import parse_duration
 
             return t.cast(timedelta, parse_duration(val))
         return datetime.strptime(val, "%Y-%m-%d").date()

@@ -42,7 +42,7 @@ def addSyntaxHighlighting(doc: t.SpecT) -> None:
                         f"Highlighting '{lang}' uses the legacy slow highlighter. Recommend finding a TextMate grammar and using it with 'Highlight Grammar', or filing an issue on Bikeshed; see https://speced.github.io/bikeshed/#missing-languages.",
                         el=el,
                     )
-                from . import legacy  # noqa: PLC0415
+                from . import legacy
 
                 legacy.highlightEl(el, lang)
                 doc.extraJC.addLegacySyntaxHighlighting()

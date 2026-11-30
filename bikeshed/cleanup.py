@@ -224,7 +224,7 @@ def addImageSize(doc: t.SpecT) -> None:
             continue
         imgPath = localImg.sourceName
         try:
-            from PIL import Image  # noqa: PLC0415
+            from PIL import Image
 
             im = Image.open(imgPath)
             width, height = im.size

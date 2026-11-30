@@ -47,7 +47,7 @@ class Manifest:
 
     @staticmethod
     def fromString(text: str) -> Manifest | None:
-        import kdl  # noqa: PLC0415
+        import kdl
 
         try:
             doc = kdl.parse(text)
@@ -111,7 +111,7 @@ class Manifest:
         return manifest
 
     def __str__(self) -> str:
-        import kdl  # noqa: PLC0415
+        import kdl
 
         doc = kdl.Document(
             nodes=[

@@ -38,7 +38,7 @@ def markupIDL(doc: t.SpecT) -> None:
         el.get("type") == "idl" for el in h.findByTag(doc, "script", ordered=False)
     ):
         return
-    from .main import markupIDL as _markupIDL  # noqa: PLC0415
+    from .main import markupIDL as _markupIDL
 
     _markupIDL(doc)
 
@@ -46,7 +46,7 @@ def markupIDL(doc: t.SpecT) -> None:
 def processIDL(doc: t.SpecT) -> None:
     if not doc.pendingIdlBlocks:
         return
-    from .main import processIDL as _processIDL  # noqa: PLC0415
+    from .main import processIDL as _processIDL
 
     _processIDL(doc)
 

@@ -84,7 +84,7 @@ def inlineRemoteIssues(doc: t.SpecT) -> None:
 
     import logging  # noqa: PLC0415
 
-    import requests  # noqa: PLC0415
+    import requests
 
     logging.captureWarnings(True)
 

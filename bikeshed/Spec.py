@@ -365,7 +365,7 @@ class Spec:
             idl.markupIDL(self)
             self.pendingCddlEls.clear()
             if h.findByClass(self, "cddl", ordered=False):
-                from . import cddl  # noqa: PLC0415
+                from . import cddl
 
                 cddl.markupCDDL(self)
             admonitions.inlineRemoteIssues(self)
@@ -378,7 +378,7 @@ class Spec:
             dfns.processDfns(self)
             idl.processIDL(self)
             if self.pendingCddlEls:
-                from . import cddl  # noqa: PLC0415
+                from . import cddl
 
                 cddl.processCDDL(self)
             dfns.annotateDfns(self)

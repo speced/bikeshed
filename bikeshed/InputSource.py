@@ -157,8 +157,8 @@ class UrlInputSource(InputSource):
         return self.sourceName
 
     def _fetch(self) -> requests.Response:
-        import requests as _requests  # noqa: PLC0415
-        import tenacity  # noqa: PLC0415
+        import requests as _requests
+        import tenacity
 
         @tenacity.retry(
             reraise=True,

@@ -8,7 +8,7 @@ from .. import messages as m
 
 def __getattr__(name: str) -> t.Any:
     if name == "requests":
-        import requests  # noqa: PLC0415
+        import requests
 
         globals()["requests"] = requests
         return requests
@@ -26,7 +26,7 @@ def brokenLinks(doc: t.SpecT) -> None:
 
     import logging  # noqa: PLC0415
 
-    import requests  # noqa: PLC0415
+    import requests
 
     timeout = doc.md.linkCheckerTimeout
 
