@@ -17,6 +17,7 @@ from .indents import (
     lineLoc,
     nextLinePos,
     prefixCountAt,
+    scanLineIndent,
     skipHws,
 )
 from .lists import ListStop, blankEndsList, effectivePrevNodes, parseList, shouldStopForList
@@ -74,29 +75,9 @@ class BlockState:
     onMacroNodes: t.Callable[[list[ParserNode], bool], None] | None = None
 
 
-@dataclass(slots=True)
-class _PreparedLine:
-    """Resolved indentation and slice offsets for a non-blank, non-comment block line."""
-
-    lineStart: int
-    lineEnd: int
-    bodyStart: int
-    cStart: int
-    absIndent: int
-    relIndent: int
-    underIndented: bool
-    wasFirstLineTrimmed: bool
-
-
-@dataclass(slots=True)
-class _LinePrepResult:
-    """Outcome of preparing the next physical line in `parseBlocks()`."""
-
-    nextI: int
-    canStartParagraph: bool
-    listContinuesUntil: int
-    line: _PreparedLine | None = None
-    stop: bool = False
+_COMMENT_ONLY_LINE = object()
+_DIRECT_PARENT_CONTAINERS = frozenset(("ol", "ul", "dl", "div"))
+_NEWLINE_NODE = RawText(text="\n")
 
 
 def parseBlockStream(s: Stream, *, indentChecker: IndentChecker | None = None) -> list[ParserNode]:
@@ -110,7 +91,7 @@ def parseBlockStream(s: Stream, *, indentChecker: IndentChecker | None = None) -
         onMacroNodes=indentChecker.checkMacroNodes if indentChecker is not None else None,
     )
     nodes, _ = parseBlocks(s, 0, state, checkIndents=indentChecker is not None)
-    if s.config.markdownInline:
+    if s.config.markdownInline and s.openEls.hasEmphDelim:
         nodes = markdown.resolveEmphasis(nodes, state.blockElements)
     return nodes
 
@@ -131,19 +112,49 @@ def _reportUnderIndented(s: Stream, lineStart: int, lineEnd: int, minIndent: int
     )
 
 
+def _classifyLineNodes(nodes: list[ParserNode]) -> ParserNode | object | None:
+    """Return `None` if `nodes` is blank, `_COMMENT_ONLY_LINE` if a single comment/doctype, else the first non-ws node."""
+    # pylint: disable=unidiomatic-typecheck  # Exact concrete-node checks avoid isinstance() overhead on the hot path.
+    nLen = len(nodes)
+    firstIdx = -1
+    for idx in range(nLen):
+        node = nodes[idx]
+        if type(node) is RawText:
+            if node.text and not node.text.isspace():
+                firstIdx = idx
+                break
+        else:
+            firstIdx = idx
+            break
+    if firstIdx == -1:
+        return None
+    firstNode = nodes[firstIdx]
+    if type(firstNode) is Comment or type(firstNode) is Doctype:
+        for idx in range(nLen - 1, firstIdx, -1):
+            node = nodes[idx]
+            if type(node) is RawText:
+                if node.text and not node.text.isspace():
+                    return firstNode
+            else:
+                return firstNode
+        return _COMMENT_ONLY_LINE
+    return firstNode
+
+
 def stripWsNodes(nodes: list[ParserNode]) -> list[ParserNode]:
     """Return `nodes` with leading and trailing whitespace stripped from outer RawText nodes."""
+    # pylint: disable=unidiomatic-typecheck  # Exact concrete-node checks avoid isinstance() overhead on the hot path.
     if not nodes:
         return []
     first = nodes[0]
     last = nodes[-1]
-    firstNeedsStrip = isinstance(first, RawText) and (not first.text or first.text[0].isspace())
-    lastNeedsStrip = isinstance(last, RawText) and (not last.text or last.text[-1].isspace())
+    firstNeedsStrip = type(first) is RawText and (not first.text or first.text[0].isspace())
+    lastNeedsStrip = type(last) is RawText and (not last.text or last.text[-1].isspace())
     if not firstNeedsStrip and not lastNeedsStrip:
         return nodes
     res = list(nodes)
     if firstNeedsStrip:
-        while res and isinstance(res[0], RawText):
+        while res and type(res[0]) is RawText:
             trimmed = res[0].text.lstrip()
             if not trimmed:
                 res.pop(0)
@@ -152,7 +163,7 @@ def stripWsNodes(nodes: list[ParserNode]) -> list[ParserNode]:
                     res[0] = RawText(s=res[0].s, start=res[0].start, end=res[0].end, text=trimmed)
                 break
     if lastNeedsStrip:
-        while res and isinstance(res[-1], RawText):
+        while res and type(res[-1]) is RawText:
             trimmed = res[-1].text.rstrip()
             if not trimmed:
                 res.pop()
@@ -165,7 +176,8 @@ def stripWsNodes(nodes: list[ParserNode]) -> list[ParserNode]:
 
 def rstripNodes(nodes: list[ParserNode]) -> None:
     """Strip trailing whitespace in-place from the end of `nodes`."""
-    while nodes and isinstance(nodes[-1], RawText):
+    # pylint: disable=unidiomatic-typecheck  # Exact concrete-node checks avoid isinstance() overhead on the hot path.
+    while nodes and type(nodes[-1]) is RawText:
         trimmed = nodes[-1].text.rstrip()
         if not trimmed:
             nodes.pop()
@@ -189,6 +201,9 @@ def sliceFirstText(nodes: list[ParserNode], offset: int) -> list[ParserNode]:
 
 def isInlineStart(node: ParserNode, blockElements: set[str]) -> bool:
     """Return whether `node` is an inline tag (or non-tag) that can start a Markdown text line."""
+    # pylint: disable=unidiomatic-typecheck  # Exact concrete-node check skips isTag() on the dominant RawText path.
+    if type(node) is RawText:
+        return True
     return not isTag(node) or isInlineTag(node, blockElements)
 
 
@@ -391,6 +406,7 @@ def parseParagraph(
     checkIndents: bool,
 ) -> tuple[list[ParserNode], int, PendingLine | None]:
     """Build a `<p>` block starting with `firstStrippedNodes` and consume continuation lines."""
+    # pylint: disable=protected-access,unidiomatic-typecheck
     contentNodes: list[ParserNode] = list(firstStrippedNodes)
     prefixNodes: list[ParserNode]
     endTags: list[ParserNode] = [EndTag(tag="p")]
@@ -440,23 +456,31 @@ def parseParagraph(
     i = startAfterLine1
     chars = s.chars
     length = s.length
-    indent = s.config.indent
+    cfg = s.config
+    indent = cfg.indent
+    openEls = s.openEls
+    tags = openEls.tags
+    indentChecker = state.indentChecker if checkIndents else None
+    blockElements = state.blockElements
+    onMacroNodes = state.onMacroNodes
+    rawBlockStartChars = _RAW_BLOCK_START_CHARS
     pending: PendingLine | None = None
 
     while i < length:
-        if stopAtTagDepth is not None and len(s.openEls.tags) <= stopAtTagDepth:
+        if stopAtTagDepth is not None and len(tags) <= stopAtTagDepth:
             break
-        if checkIndents and state.indentChecker is not None and not s.inOpaqueElement():
-            state.indentChecker.checkLine(s, i)
-        lineEnd = findLineEnd(s, i)
-        lineCStart = skipHws(chars, i, lineEnd)
+        if indentChecker is not None and openEls._opaqueCount == 0:
+            indentChecker.checkLine(s, i)
+        nl = chars.find("\n", i)
+        lineEnd = length if nl == -1 else nl
+        lineCStart, absIndent = scanLineIndent(chars, i, lineEnd, indent)
         if lineCStart == lineEnd:
             break
-        if chars[lineCStart] == "<" and (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, lineCStart)) is not None:
+        firstCh = chars[lineCStart]
+        if firstCh == "<" and (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, lineCStart)) is not None:
             i = nextAfterComment
             continue
-        absIndent = 0 if lineCStart == i else prefixCountAt(s, i, indent)
-        if shouldStopForList(s, i, lineEnd, absIndent, stopAt):
+        if stopAt is not None and shouldStopForList(s, i, lineEnd, absIndent, stopAt, cStart=lineCStart):
             break
         underIndented = False
         cStart = lineCStart
@@ -465,9 +489,10 @@ def parseParagraph(
             # initialRelIndent == 0 and it's a plain text line (otherwise let parseBlocks handle it).
             if initialRelIndent > 0:
                 break
-            rawKind, _ = matchRawBlockStart(s, cStart, lineEnd, s.config)
-            if rawKind is not None:
-                break
+            if firstCh in rawBlockStartChars or firstCh >= "\x80":
+                rawKind, _ = matchRawBlockStart(s, cStart, lineEnd, cfg)
+                if rawKind is not None:
+                    break
             underIndented = True
             bodyStart = i
         else:
@@ -480,11 +505,17 @@ def parseParagraph(
                 consumed = consumeIndentAt(s, i, indent, minIndent)
                 assert consumed is not None
                 bodyStart = consumed
-            rawKind, _ = matchRawBlockStart(s, cStart, lineEnd, s.config)
-            if rawKind is not None:
-                break
+            if firstCh in rawBlockStartChars or firstCh >= "\x80":
+                rawKind, _ = matchRawBlockStart(s, cStart, lineEnd, cfg)
+                if rawKind is not None:
+                    break
 
-        if chars[cStart] == "<" and chars[cStart + 1 : cStart + 9].lower() == "bs-macro":
+        if (
+            firstCh == "<"
+            and cStart + 8 < length
+            and chars[cStart + 1] in ("b", "B")
+            and chars[cStart + 1 : cStart + 9].lower() == "bs-macro"
+        ):
             peek = html.peekHtmlTagAt(s, cStart, lineEnd)
             if peek is not None and not peek[0] and peek[1] == "bs-macro":
                 break
@@ -494,26 +525,46 @@ def parseParagraph(
             bodyStart,
             stopAtNewline=True,
             minIndent=minIndent,
-            onMacroNodes=state.onMacroNodes,
+            onMacroNodes=onMacroNodes,
         )
-        stripped = stripWsNodes(lineNodes)
-        if not stripped:
+        # Fast path: leading non-whitespace RawText is guaranteed non-blank, non-comment, and inline-start.
+        if (
+            lineNodes
+            and type(lineNodes[0]) is RawText
+            and (t0 := lineNodes[0].text)
+            and (("!" <= t0[0] <= "~") or not t0.isspace())
+        ):
+            if underIndented:
+                _reportUnderIndented(s, i, lineEnd, minIndent)
+            contentNodes.append(_NEWLINE_NODE)
+            contentNodes.extend(lineNodes)
+            i = nextI
+            continue
+        if lineNodes and (type(lineNodes[0]) is StartTag or type(lineNodes[0]) is EndTag):
+            classified: ParserNode | object | None = lineNodes[0]
+        else:
+            classified = _classifyLineNodes(lineNodes)
+        if classified is None:
             pending = PendingLine(kind="blank", lineNodes=lineNodes, nextI=nextI)
             break
-        if len(stripped) == 1 and isinstance(stripped[0], (Comment, Doctype)):
+        if classified is _COMMENT_ONLY_LINE:
             i = nextI
             continue
         if underIndented:
             _reportUnderIndented(s, i, lineEnd, minIndent)
-        if not isInlineStart(stripped[0], state.blockElements):
+        assert isinstance(classified, ParserNode)
+        if not isInlineStart(classified, blockElements):
             pending = PendingLine(kind="htmlblock", lineNodes=lineNodes, nextI=nextI)
             break
-        contentNodes.append(RawText(text="\n"))
+        contentNodes.append(_NEWLINE_NODE)
         contentNodes.extend(lineNodes)
         i = nextI
 
     rstripNodes(contentNodes)
-    return [*prefixNodes, *contentNodes, *endTags, RawText(text="\n")], i, pending
+    prefixNodes.extend(contentNodes)
+    prefixNodes.extend(endTags)
+    prefixNodes.append(_NEWLINE_NODE)
+    return prefixNodes, i, pending
 
 
 def matchFenceAt(s: Stream, contentStart: int, lineEnd: int) -> tuple[int, str, bool, bool] | None:
@@ -814,16 +865,21 @@ def parseBlockBsMacro(
     resolved = macros.resolveBsMacro(s, startTag, fallbackText, afterStart, openEls=s.openEls)
     expandedNodes: list[ParserNode] = []
     if resolved.stream is not None:
-        expandedNodes, _ = parseBlocks(
-            resolved.stream,
-            0,
-            state,
-            minTagDepth=minTagDepth,
-            inheritedPrevNodes=prevNodes,
-            checkIndents=checkIndents and resolved.kind == "fallback",
-        )
-        if resolved.stream.config.markdownInline and expandedNodes:
-            expandedNodes = markdown.resolveEmphasis(expandedNodes, state.blockElements)
+        prevHasEmph = resolved.stream.openEls.hasEmphDelim
+        resolved.stream.openEls.hasEmphDelim = False
+        try:
+            expandedNodes, _ = parseBlocks(
+                resolved.stream,
+                0,
+                state,
+                minTagDepth=minTagDepth,
+                inheritedPrevNodes=prevNodes,
+                checkIndents=checkIndents and resolved.kind == "fallback",
+            )
+            if resolved.stream.config.markdownInline and resolved.stream.openEls.hasEmphDelim and expandedNodes:
+                expandedNodes = markdown.resolveEmphasis(expandedNodes, state.blockElements)
+        finally:
+            resolved.stream.openEls.hasEmphDelim = prevHasEmph
         if resolved.kind == "macro" and state.onMacroNodes is not None and expandedNodes:
             state.onMacroNodes(expandedNodes, True)
 
@@ -890,146 +946,17 @@ def _makeListBodyParser(state: BlockState, *, checkIndents: bool) -> lists.Block
     return _recurse
 
 
-def _prepareBlockLine(
-    s: Stream,
-    lineStart: int,
-    nodes: list[ParserNode],
-    *,
-    state: BlockState,
-    minIndent: int,
-    wasFirstLineTrimmed: bool,
-    stopAt: ListStop | None,
-    canStartParagraph: bool,
-    listContinuesUntil: int,
-    checkIndents: bool,
-) -> _LinePrepResult:
-    """Prepare the physical line at `lineStart`: handle metadata spans, blanks, comments, list exits, and indent."""
-    chars = s.chars
-    length = s.length
-    indent = s.config.indent
-
-    if wasFirstLineTrimmed:
-        # First line of a list item: the list marker (and its leading indent) were already
-        # consumed by parseList(), so `lineStart` starts at the item's effective `minIndent`.
-        lineEnd = findLineEnd(s, lineStart)
-        bodyStart = lineStart
-        relIndent = prefixCountAt(s, bodyStart, indent)
-        absIndent = minIndent + relIndent
-        cStart = skipHws(chars, bodyStart, lineEnd)
-        if cStart == lineEnd:
-            # Empty remainder on a list item's opening line (e.g. `*\n`).
-            if bodyStart < lineEnd:
-                nodes.append(RawText.fromStream(s, bodyStart, lineEnd))
-            nodes.append(RawText(text="\n"))
-            return _LinePrepResult(
-                nextI=nextLinePos(lineEnd, length),
-                canStartParagraph=True,
-                listContinuesUntil=listContinuesUntil,
-            )
-        if chars[cStart] == "<" and (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, cStart)) is not None:
-            return _LinePrepResult(
-                nextI=nextAfterComment,
-                canStartParagraph=canStartParagraph,
-                listContinuesUntil=listContinuesUntil,
-            )
-        return _LinePrepResult(
-            nextI=lineStart,
-            canStartParagraph=canStartParagraph,
-            listContinuesUntil=listContinuesUntil,
-            line=_PreparedLine(
-                lineStart=lineStart,
-                lineEnd=lineEnd,
-                bodyStart=bodyStart,
-                cStart=cStart,
-                absIndent=absIndent,
-                relIndent=relIndent,
-                underIndented=False,
-                wasFirstLineTrimmed=True,
-            ),
-        )
-
-    if s.metadataSpans and (metaEnd := s.metadataSpans.get(lineStart)) is not None:
-        nodes.append(RawText(text="\n"))
-        nextI = metaEnd + 1 if metaEnd < length and chars[metaEnd] == "\n" else metaEnd
-        return _LinePrepResult(nextI=nextI, canStartParagraph=True, listContinuesUntil=listContinuesUntil)
-
-    if checkIndents and state.indentChecker is not None:
-        state.indentChecker.checkLine(s, lineStart)
-    lineEnd = findLineEnd(s, lineStart)
-    lineCStart = skipHws(chars, lineStart, lineEnd)
-    if lineCStart == lineEnd:
-        if stopAt is not None and lineStart >= listContinuesUntil:
-            endsList, nextContentPos = blankEndsList(s, lineEnd, stopAt)
-            if endsList:
-                return _LinePrepResult(
-                    nextI=lineStart,
-                    canStartParagraph=canStartParagraph,
-                    listContinuesUntil=listContinuesUntil,
-                    stop=True,
-                )
-            listContinuesUntil = nextContentPos
-        if lineStart < lineEnd:
-            nodes.append(RawText.fromStream(s, lineStart, lineEnd))
-        nodes.append(RawText(text="\n"))
-        return _LinePrepResult(
-            nextI=nextLinePos(lineEnd, length),
-            canStartParagraph=True,
-            listContinuesUntil=listContinuesUntil,
-        )
-
-    if chars[lineCStart] == "<" and (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, lineCStart)) is not None:
-        return _LinePrepResult(
-            nextI=nextAfterComment,
-            canStartParagraph=canStartParagraph,
-            listContinuesUntil=listContinuesUntil,
-        )
-
-    absIndent = 0 if lineCStart == lineStart else prefixCountAt(s, lineStart, indent)
-    if shouldStopForList(s, lineStart, lineEnd, absIndent, stopAt):
-        return _LinePrepResult(
-            nextI=lineStart,
-            canStartParagraph=canStartParagraph,
-            listContinuesUntil=listContinuesUntil,
-            stop=True,
-        )
-
-    underIndented = False
-    cStart = lineCStart
-    if absIndent < minIndent:
-        underIndented = True
-        bodyStart = lineStart
-        relIndent = 0
-    elif minIndent == 0:
-        bodyStart = lineStart
-        relIndent = absIndent
-    else:
-        consumed = consumeIndentAt(s, lineStart, indent, minIndent)
-        assert consumed is not None
-        bodyStart = consumed
-        relIndent = absIndent - minIndent
-
-    return _LinePrepResult(
-        nextI=lineStart,
-        canStartParagraph=canStartParagraph,
-        listContinuesUntil=listContinuesUntil,
-        line=_PreparedLine(
-            lineStart=lineStart,
-            lineEnd=lineEnd,
-            bodyStart=bodyStart,
-            cStart=cStart,
-            absIndent=absIndent,
-            relIndent=relIndent,
-            underIndented=underIndented,
-            wasFirstLineTrimmed=False,
-        ),
-    )
-
-
 def _parseInlineBlockLine(
     s: Stream,
-    line: _PreparedLine,
     nodes: list[ParserNode],
     *,
+    lineStart: int,
+    lineEnd: int,
+    bodyStart: int,
+    cStart: int,
+    relIndent: int,
+    underIndented: bool,
+    wasFirstLineTrimmed: bool,
     state: BlockState,
     minIndent: int,
     stopAt: ListStop | None,
@@ -1038,97 +965,164 @@ def _parseInlineBlockLine(
     checkIndents: bool,
 ) -> tuple[int, bool, PendingLine | None]:
     """Parse a non-opener logical line in inline/HTML mode and resolve Setext headings, paragraphs, or bare text."""
-    preLineTagDepth = len(s.openEls.tags)
-    preLineTopP = s.openEls.tags[-1] if s.openEls.tags and s.openEls.tags[-1].startTag.tag == "p" else None
-    preLineHasBuriedP = preLineTopP is None and s.openEls.inTagContext("p")
-    preLineParentContext = s.openEls.directParentContext()
+    # pylint: disable=protected-access,unidiomatic-typecheck
+    openEls = s.openEls
+    tags = openEls.tags
+    preLineTagDepth = len(tags)
+    preLineTopP = tags[-1] if preLineTagDepth and tags[-1].startTag.tag == "p" else None
+    preLineHasBuriedP = preLineTopP is None and openEls._pCount > 0
+    blockParents = openEls._blockParents
+    if blockParents and blockParents[-1][0] >= preLineTagDepth:
+        preLineParentContext: tuple[str | None, str | None] = (blockParents[-1][1], None)
+    elif preLineTagDepth == 0:
+        preLineParentContext = (None, None)
+    else:
+        pTag = tags[preLineTagDepth - 1].startTag.tag
+        gpTag = (
+            tags[preLineTagDepth - 2].startTag.tag
+            if preLineTagDepth >= 2 and not (blockParents and blockParents[-1][0] >= preLineTagDepth - 1)
+            else None
+        )
+        preLineParentContext = (pTag, gpTag)
+
     # When a line will be wrapped in a Markdown `<p>` or Setext heading, push a temporary
     # `"p"` block parent so inline tags on line 1 (e.g. `<b>`, `<dfn>`) don't trigger
     # duplicate direct-child errors on an enclosing `<ul>`/`<ol>`/`<dl>` alongside `<p>`.
-    firstCh = s.chars[line.cStart]
-    willWrapLine = (
-        canStartParagraph
-        and not (firstCh == "<" and isBlockHtmlStart(s, line.cStart, line.lineEnd, state.blockElements))
-        and not (firstCh in ("`", "~") and isFencedCodeStart(s, line.cStart, line.lineEnd))
-        and not (firstCh == "[" and macros.isMacroStart(s, line.cStart + 1))
-    )
+    # This can only affect verification when an HTML `ol`/`ul`/`dl`/`div` container is open.
+    chars = s.chars
+    hasContainer = openEls._containerCount > 0
+    willWrapLine = False
+    if canStartParagraph and hasContainer:
+        firstCh = chars[cStart]
+        willWrapLine = (
+            not (firstCh == "<" and isBlockHtmlStart(s, cStart, lineEnd, state.blockElements))
+            and not (firstCh in ("`", "~") and isFencedCodeStart(s, cStart, lineEnd))
+            and not (firstCh == "[" and macros.isMacroStart(s, cStart + 1))
+        )
     if willWrapLine:
-        s.openEls.pushBlockParent("p", tagDepth=preLineTagDepth)
-    try:
+        openEls.pushBlockParent("p", tagDepth=preLineTagDepth)
+        try:
+            lineNodes, nextI = parseInlineNodes(
+                s,
+                bodyStart,
+                stopAtNewline=True,
+                minIndent=minIndent,
+                onMacroNodes=state.onMacroNodes,
+                atLineStart=wasFirstLineTrimmed,
+            )
+        finally:
+            openEls.popBlockParent()
+    else:
         lineNodes, nextI = parseInlineNodes(
             s,
-            line.bodyStart,
+            bodyStart,
             stopAtNewline=True,
             minIndent=minIndent,
             onMacroNodes=state.onMacroNodes,
-            atLineStart=line.wasFirstLineTrimmed,
+            atLineStart=wasFirstLineTrimmed,
         )
-    finally:
-        if willWrapLine:
-            s.openEls.popBlockParent()
 
-    stripped = stripWsNodes(lineNodes)
-    if not stripped:
-        # e.g. <pre class=metadata> stripped to empty, or empty optional macro.
-        nodes.extend(lineNodes)
-        if not s.inOpaqueElement():
-            nodes.append(RawText(text="\n"))
-        return nextI, True, None
-    if len(stripped) == 1 and isinstance(stripped[0], (Comment, Doctype)):
-        return nextI, canStartParagraph, None
-    if line.underIndented:
-        # Deferred until after inline parsing so stripped metadata blocks or empty optional
-        # macros inside a list item do not falsely trigger under-indentation errors.
-        _reportUnderIndented(s, line.lineStart, line.lineEnd, minIndent)
-    if not isInlineStart(stripped[0], state.blockElements):
-        nodes.extend(lineNodes)
-        if not s.inOpaqueElement():
-            nodes.append(RawText(text="\n"))
-        return nextI, False, None
+    # Fast path: leading non-whitespace RawText is guaranteed non-blank, non-comment, and inline-start.
+    if (
+        lineNodes
+        and type(lineNodes[0]) is RawText
+        and (t0 := lineNodes[0].text)
+        and (("!" <= t0[0] <= "~") or not t0.isspace())
+    ):
+        if underIndented:
+            _reportUnderIndented(s, lineStart, lineEnd, minIndent)
+    else:
+        if lineNodes and (type(lineNodes[0]) is StartTag or type(lineNodes[0]) is EndTag):
+            classified: ParserNode | object | None = lineNodes[0]
+        else:
+            classified = _classifyLineNodes(lineNodes)
+        if classified is None:
+            # e.g. <pre class=metadata> stripped to empty, or empty optional macro.
+            nodes.extend(lineNodes)
+            if openEls._opaqueCount == 0:
+                nodes.append(_NEWLINE_NODE)
+            return nextI, True, None
+        if classified is _COMMENT_ONLY_LINE:
+            return nextI, canStartParagraph, None
+        if underIndented:
+            # Deferred until after inline parsing so stripped metadata blocks or empty optional
+            # macros inside a list item do not falsely trigger under-indentation errors.
+            _reportUnderIndented(s, lineStart, lineEnd, minIndent)
+        assert isinstance(classified, ParserNode)
+        if not isInlineStart(classified, state.blockElements):
+            nodes.extend(lineNodes)
+            if openEls._opaqueCount == 0:
+                nodes.append(_NEWLINE_NODE)
+            return nextI, False, None
 
-    # Plain text line: check Setext heading first, then paragraph vs bare text.
-    if (setext := peekSetextUnderline(s, nextI, minIndent, stopAt)) is not None:
+    # Plain text line: check Setext heading first (skipping peek when next line can't start with =/-/</hws),
+    # then paragraph vs bare text.
+    if (
+        nextI < s.length
+        and chars[nextI] in ("=", "-", "<", " ", "\t")
+        and (setext := peekSetextUnderline(s, nextI, minIndent, stopAt)) is not None
+    ):
         headingTag, afterUnderline = setext
         preLineTagDepth, preLineParentContext = _autoClosePreLineParagraph(
             s,
             headingTag,
-            line.lineStart,
+            lineStart,
             preLineTopP=preLineTopP,
             preLineHasBuriedP=preLineHasBuriedP,
             preLineTagDepth=preLineTagDepth,
             preLineParentContext=preLineParentContext,
         )
-        s.openEls.verifyDirectParent(headingTag, lineLoc(s, s.line(line.lineStart)), parentContext=preLineParentContext)
+        lineNum = s.line(lineStart)
+        if preLineParentContext[0] in _DIRECT_PARENT_CONTAINERS:
+            openEls.verifyDirectParent(headingTag, lineLoc(s, lineNum), parentContext=preLineParentContext)
         # Skip/validate any intervening comment/doctype lines and check indent on underline.
         scanI = nextI
         while scanI < afterUnderline:
-            if checkIndents and state.indentChecker is not None and not s.inOpaqueElement():
+            if checkIndents and state.indentChecker is not None and openEls._opaqueCount == 0:
                 state.indentChecker.checkLine(s, scanI)
             if (afterC := html.trySkipCommentOrDoctypeLine(s, scanI)) is not None:
                 scanI = afterC
                 continue
             break
-        nodes.extend(buildMultiLineHeading(s.line(line.lineStart), headingTag, stripped))
+        nodes.extend(buildMultiLineHeading(lineNum, headingTag, stripWsNodes(lineNodes)))
         return afterUnderline, False, None
 
     if canStartParagraph:
         preLineTagDepth, preLineParentContext = _autoClosePreLineParagraph(
             s,
             "p",
-            line.lineStart,
+            lineStart,
             preLineTopP=preLineTopP,
             preLineHasBuriedP=preLineHasBuriedP,
             preLineTagDepth=preLineTagDepth,
             preLineParentContext=preLineParentContext,
         )
-        s.openEls.verifyDirectParent("p", lineLoc(s, s.line(line.lineStart)), parentContext=preLineParentContext)
-        s.openEls.pushBlockParent("p", tagDepth=preLineTagDepth)
-        try:
+        lineNum = s.line(lineStart)
+        if preLineParentContext[0] in _DIRECT_PARENT_CONTAINERS:
+            openEls.verifyDirectParent("p", lineLoc(s, lineNum), parentContext=preLineParentContext)
+        if hasContainer:
+            openEls.pushBlockParent("p", tagDepth=preLineTagDepth)
+            try:
+                paraNodes, afterParaI, pending = parseParagraph(
+                    s,
+                    lineNum,
+                    stripWsNodes(lineNodes),
+                    initialRelIndent=relIndent,
+                    startAfterLine1=nextI,
+                    state=state,
+                    minIndent=minIndent,
+                    stopAt=stopAt,
+                    stopAtTagDepth=stopAtTagDepth,
+                    checkIndents=checkIndents,
+                )
+            finally:
+                openEls.popBlockParent()
+        else:
             paraNodes, afterParaI, pending = parseParagraph(
                 s,
-                s.line(line.lineStart),
-                stripped,
-                initialRelIndent=line.relIndent,
+                lineNum,
+                stripWsNodes(lineNodes),
+                initialRelIndent=relIndent,
                 startAfterLine1=nextI,
                 state=state,
                 minIndent=minIndent,
@@ -1136,14 +1130,12 @@ def _parseInlineBlockLine(
                 stopAtTagDepth=stopAtTagDepth,
                 checkIndents=checkIndents,
             )
-        finally:
-            s.openEls.popBlockParent()
         nodes.extend(paraNodes)
         return afterParaI, False, pending
 
     nodes.extend(lineNodes)
-    if not s.inOpaqueElement():
-        nodes.append(RawText(text="\n"))
+    if openEls._opaqueCount == 0:
+        nodes.append(_NEWLINE_NODE)
     return nextI, False, None
 
 
@@ -1162,9 +1154,19 @@ def parseBlocks(
     checkIndents: bool = False,
 ) -> tuple[list[ParserNode], int]:
     """Parse block-level Markdown + HTML/inline Bikeshed markup from `s` starting at `start`."""
+    # pylint: disable=protected-access
     nodes: list[ParserNode] = []
     i = start
+    chars = s.chars
     length = s.length
+    cfg = s.config
+    indent = cfg.indent
+    openEls = s.openEls
+    tags = openEls.tags
+    metadataSpans = s.metadataSpans
+    indentChecker = state.indentChecker if checkIndents else None
+    onMacroNodes = state.onMacroNodes
+    rawBlockStartChars = _RAW_BLOCK_START_CHARS
     canStartParagraph = initialCanStartParagraph
     pending: PendingLine | None = None
     # Tracks the first non-blank line after a verified non-ending blank run inside a list to avoid O(K^2) lookahead.
@@ -1176,17 +1178,17 @@ def parseBlocks(
             pending = None
             i = p.nextI
             nodes.extend(p.lineNodes)
-            if not s.inOpaqueElement():
-                nodes.append(RawText(text="\n"))
+            if openEls._opaqueCount == 0:
+                nodes.append(_NEWLINE_NODE)
             canStartParagraph = p.kind == "blank"
-            if stopAtTagDepth is not None and len(s.openEls.tags) <= stopAtTagDepth:
+            if stopAtTagDepth is not None and len(tags) <= stopAtTagDepth:
                 break
             continue
 
-        if stopAtTagDepth is not None and len(s.openEls.tags) <= stopAtTagDepth:
+        if stopAtTagDepth is not None and len(tags) <= stopAtTagDepth:
             break
 
-        if s.inOpaqueElement():
+        if openEls._opaqueCount > 0:
             # An unclosed opaque element (e.g., opened inside a blockquote) must not
             # trigger Markdown block constructs until its closing tag is encountered.
             firstLineTrimmed = False
@@ -1195,121 +1197,175 @@ def parseBlocks(
                 i,
                 stopAtNewline=True,
                 minIndent=minIndent,
-                onMacroNodes=state.onMacroNodes,
+                onMacroNodes=onMacroNodes,
             )
             nodes.extend(lineNodes)
-            if not s.inOpaqueElement():
-                nodes.append(RawText(text="\n"))
+            if openEls._opaqueCount == 0:
+                nodes.append(_NEWLINE_NODE)
             canStartParagraph = False
             continue
 
         wasFirstLineTrimmed = firstLineTrimmed
         firstLineTrimmed = False
-        prep = _prepareBlockLine(
-            s,
-            i,
-            nodes,
-            state=state,
-            minIndent=minIndent,
-            wasFirstLineTrimmed=wasFirstLineTrimmed,
-            stopAt=stopAt,
-            canStartParagraph=canStartParagraph,
-            listContinuesUntil=listContinuesUntil,
-            checkIndents=checkIndents,
-        )
-        listContinuesUntil = prep.listContinuesUntil
-        canStartParagraph = prep.canStartParagraph
-        if prep.stop:
-            break
-        if prep.line is None:
-            i = prep.nextI
-            continue
-        line = prep.line
+        lineStart = i
 
-        rawKind, rawMatch = matchRawBlockStart(s, line.cStart, line.lineEnd, s.config)
-        if line.underIndented and rawKind is not None:
-            _reportUnderIndented(s, line.lineStart, line.lineEnd, minIndent)
-        if rawKind == "heading":
-            assert rawMatch is not None
-            headingLineNum = s.line(line.lineStart)
-            headingTag = f"h{len(rawMatch.group(1)) + 1}"
-            s.openEls.autoCloseStartAt(s, headingTag, line.lineStart)
-            s.openEls.verifyDirectParent(headingTag, lineLoc(s, headingLineNum))
-            s.openEls.pushBlockParent(headingTag)
-            try:
-                headingContent, i = parseInlineNodes(
+        if wasFirstLineTrimmed:
+            # First line of a list item: the list marker (and its leading indent) were already
+            # consumed by parseList(), so `lineStart` starts at the item's effective `minIndent`.
+            nl = chars.find("\n", lineStart)
+            lineEnd = length if nl == -1 else nl
+            bodyStart = lineStart
+            cStart, relIndent = scanLineIndent(chars, bodyStart, lineEnd, indent)
+            absIndent = minIndent + relIndent
+            if cStart == lineEnd:
+                # Empty remainder on a list item's opening line (e.g. `*\n`).
+                if bodyStart < lineEnd:
+                    nodes.append(RawText.fromStream(s, bodyStart, lineEnd))
+                nodes.append(_NEWLINE_NODE)
+                canStartParagraph = True
+                i = lineEnd + 1 if lineEnd < length else length
+                continue
+            if chars[cStart] == "<" and (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, cStart)) is not None:
+                i = nextAfterComment
+                continue
+            underIndented = False
+        else:
+            if metadataSpans and (metaEnd := metadataSpans.get(lineStart)) is not None:
+                nodes.append(_NEWLINE_NODE)
+                canStartParagraph = True
+                i = metaEnd + 1 if metaEnd < length and chars[metaEnd] == "\n" else metaEnd
+                continue
+            if indentChecker is not None:
+                indentChecker.checkLine(s, lineStart)
+            nl = chars.find("\n", lineStart)
+            lineEnd = length if nl == -1 else nl
+            cStart, absIndent = scanLineIndent(chars, lineStart, lineEnd, indent)
+            if cStart == lineEnd:
+                if stopAt is not None and lineStart >= listContinuesUntil:
+                    endsList, nextContentPos = blankEndsList(s, lineEnd, stopAt)
+                    if endsList:
+                        break
+                    listContinuesUntil = nextContentPos
+                if lineStart < lineEnd:
+                    nodes.append(RawText.fromStream(s, lineStart, lineEnd))
+                nodes.append(_NEWLINE_NODE)
+                canStartParagraph = True
+                i = lineEnd + 1 if lineEnd < length else length
+                continue
+            if chars[cStart] == "<" and (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, cStart)) is not None:
+                i = nextAfterComment
+                continue
+            if stopAt is not None and shouldStopForList(s, lineStart, lineEnd, absIndent, stopAt, cStart=cStart):
+                break
+            if absIndent < minIndent:
+                underIndented = True
+                bodyStart = lineStart
+                relIndent = 0
+            elif minIndent == 0:
+                underIndented = False
+                bodyStart = lineStart
+                relIndent = absIndent
+            else:
+                underIndented = False
+                consumed = consumeIndentAt(s, lineStart, indent, minIndent)
+                assert consumed is not None
+                bodyStart = consumed
+                relIndent = absIndent - minIndent
+
+        firstCh = chars[cStart]
+        if firstCh in rawBlockStartChars or firstCh >= "\x80":
+            rawKind, rawMatch = matchRawBlockStart(s, cStart, lineEnd, cfg)
+        else:
+            rawKind, rawMatch = None, None
+        if rawKind is not None:
+            if underIndented:
+                _reportUnderIndented(s, lineStart, lineEnd, minIndent)
+            if rawKind == "heading":
+                assert rawMatch is not None
+                headingLineNum = s.line(lineStart)
+                headingTag = f"h{len(rawMatch.group(1)) + 1}"
+                openEls.autoCloseStartAt(s, headingTag, lineStart)
+                openEls.verifyDirectParent(headingTag, lineLoc(s, headingLineNum))
+                openEls.pushBlockParent(headingTag)
+                try:
+                    headingContent, i = parseInlineNodes(
+                        s,
+                        rawMatch.end(),
+                        stopAtNewline=True,
+                        minIndent=minIndent,
+                        onMacroNodes=onMacroNodes,
+                    )
+                finally:
+                    openEls.popBlockParent()
+                nodes.extend(buildSingleLineHeading(headingLineNum, rawMatch.group(1), headingContent))
+                canStartParagraph = False
+                continue
+            if rawKind in ("rule", "dash-line"):
+                openEls.autoCloseStartAt(s, "hr", lineStart)
+                openEls.verifyDirectParent("hr", lineLoc(s, s.line(lineStart)))
+                nodes.append(SelfClosedTag.fromElement(Element.newEmpty("hr")))
+                nodes.append(RawText(text="\n"))
+                canStartParagraph = False
+                i = lineEnd + 1 if lineEnd < length else length
+                continue
+            if rawKind == "equals-line":
+                # Orphan `===` with no preceding text line is emitted bare.
+                nodes.append(RawText.fromStream(s, bodyStart, lineEnd))
+                nodes.append(RawText(text="\n"))
+                canStartParagraph = False
+                i = lineEnd + 1 if lineEnd < length else length
+                continue
+            if rawKind in ("bulleted", "numbered", "dt", "dd"):
+                assert rawMatch is not None
+                listNodes, i = parseList(
                     s,
-                    rawMatch.end(),
-                    stopAtNewline=True,
-                    minIndent=minIndent,
-                    onMacroNodes=state.onMacroNodes,
+                    rawKind,
+                    rawMatch,
+                    lineStart,
+                    baseIndent=absIndent,
+                    minTagDepth=minTagDepth,
+                    prevNodes=effectivePrevNodes(nodes, inheritedPrevNodes),
+                    indentChecker=indentChecker,
+                    onMacroNodes=onMacroNodes,
+                    outerStopAt=stopAt,
+                    parseSubBlocks=_makeListBodyParser(state, checkIndents=checkIndents),
                 )
-            finally:
-                s.openEls.popBlockParent()
-            nodes.extend(buildSingleLineHeading(headingLineNum, rawMatch.group(1), headingContent))
-            canStartParagraph = False
-            continue
-        if rawKind in ("rule", "dash-line"):
-            s.openEls.autoCloseStartAt(s, "hr", line.lineStart)
-            s.openEls.verifyDirectParent("hr", lineLoc(s, s.line(line.lineStart)))
-            nodes.append(SelfClosedTag.fromElement(Element.newEmpty("hr")))
-            nodes.append(RawText(text="\n"))
-            canStartParagraph = False
-            i = nextLinePos(line.lineEnd, length)
-            continue
-        if rawKind == "equals-line":
-            # Orphan `===` with no preceding text line is emitted bare.
-            nodes.append(RawText.fromStream(s, line.bodyStart, line.lineEnd))
-            nodes.append(RawText(text="\n"))
-            canStartParagraph = False
-            i = nextLinePos(line.lineEnd, length)
-            continue
-        if rawKind in ("bulleted", "numbered", "dt", "dd"):
-            assert rawMatch is not None
-            listNodes, i = parseList(
-                s,
-                rawKind,
-                rawMatch,
-                line.lineStart,
-                baseIndent=line.absIndent,
-                minTagDepth=minTagDepth,
-                prevNodes=effectivePrevNodes(nodes, inheritedPrevNodes),
-                indentChecker=state.indentChecker if checkIndents else None,
-                onMacroNodes=state.onMacroNodes,
-                outerStopAt=stopAt,
-                parseSubBlocks=_makeListBodyParser(state, checkIndents=checkIndents),
-            )
-            nodes.extend(listNodes)
-            canStartParagraph = False
-            continue
-        if rawKind == "blockquote":
-            bqNodes, i = parseBlockquote(
-                s,
-                line.lineStart,
-                line.cStart,
-                line.lineEnd,
-                bqAbsIndent=line.absIndent,
-                state=state,
-                stopAt=stopAt,
-                checkIndents=checkIndents,
-            )
-            nodes.extend(bqNodes)
-            canStartParagraph = False
-            continue
+                nodes.extend(listNodes)
+                canStartParagraph = False
+                continue
+            if rawKind == "blockquote":
+                bqNodes, i = parseBlockquote(
+                    s,
+                    lineStart,
+                    cStart,
+                    lineEnd,
+                    bqAbsIndent=absIndent,
+                    state=state,
+                    stopAt=stopAt,
+                    checkIndents=checkIndents,
+                )
+                nodes.extend(bqNodes)
+                canStartParagraph = False
+                continue
 
-        if s.chars[line.cStart] == "<" and s.chars[line.cStart + 1 : line.cStart + 9].lower() == "bs-macro":
-            peek = html.peekHtmlTagAt(s, line.cStart, line.lineEnd)
+        if (
+            firstCh == "<"
+            and cStart + 8 < length
+            and chars[cStart + 1] in ("b", "B")
+            and chars[cStart + 1 : cStart + 9].lower() == "bs-macro"
+        ):
+            peek = html.peekHtmlTagAt(s, cStart, lineEnd)
             if peek is not None and not peek[0] and peek[1] == "bs-macro":
                 macroNodes, i, producedContent = parseBlockBsMacro(
                     s,
-                    line.lineStart,
-                    line.cStart,
-                    line.lineEnd,
+                    lineStart,
+                    cStart,
+                    lineEnd,
                     state=state,
                     minIndent=minIndent,
                     minTagDepth=minTagDepth,
                     prevNodes=effectivePrevNodes(nodes, inheritedPrevNodes),
-                    underIndented=line.underIndented,
+                    underIndented=underIndented,
                     checkIndents=checkIndents,
                 )
                 nodes.extend(macroNodes)
@@ -1318,8 +1374,14 @@ def parseBlocks(
 
         i, canStartParagraph, pending = _parseInlineBlockLine(
             s,
-            line,
             nodes,
+            lineStart=lineStart,
+            lineEnd=lineEnd,
+            bodyStart=bodyStart,
+            cStart=cStart,
+            relIndent=relIndent,
+            underIndented=underIndented,
+            wasFirstLineTrimmed=wasFirstLineTrimmed,
             state=state,
             minIndent=minIndent,
             stopAt=stopAt,

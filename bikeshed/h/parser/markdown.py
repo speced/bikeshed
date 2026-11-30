@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -78,6 +77,7 @@ def parseEmphasisRun(s: Stream, start: int) -> ResultT[RawText]:
     canClose = not beforeIsWs and (not beforeIsPunct or afterIsWs or afterIsPunct)
     if not canOpen and not canClose:
         return Ok(RawText.fromStream(s, start, end), end)
+    s.openEls.hasEmphDelim = True
     return Ok(EmphDelim.fromDelim(s, start, end, canOpen=canOpen, canClose=canClose), end)
 
 
@@ -296,10 +296,7 @@ def _autoCloseEmphFramesForEnd(
 def resolveEmphasis(nodes: list[ParserNode], blockElements: t.Collection[str] = ()) -> list[ParserNode]:
     """Resolve `EmphDelim` nodes in `nodes` into balanced `<em>`/`<strong>` tags using CommonMark rules scoped per HTML element."""
     # pylint: disable=unidiomatic-typecheck  # Exact concrete-node checks avoid isinstance() overhead on the hot path.
-    delimIndices = [idx for idx, node in enumerate(nodes) if type(node) is EmphDelim]
-    if not delimIndices:
-        return nodes
-
+    delimIndices: list[int] = []
     openTagsAfter: dict[int, list[StartTag]] = {}
     closeTagsBefore: dict[int, list[EndTag]] = {}
     remaining: dict[int, tuple[int, int]] = {}
@@ -311,9 +308,8 @@ def resolveEmphasis(nodes: list[ParserNode], blockElements: t.Collection[str] = 
     autoCloseStartTags = _AUTO_CLOSE_START_TAGS
     autoCloseEndTags = _AUTO_CLOSE_END_TAGS
     autoClosableTags = _AUTO_CLOSABLE_TAGS
-    lastDelimIdx = delimIndices[-1]
 
-    for idx, node in enumerate(itertools.islice(nodes, lastDelimIdx + 1)):
+    for idx, node in enumerate(nodes):
         if type(node) is RawText:
             if not delimsByDepth or depth not in delimsByDepth:
                 continue
@@ -372,6 +368,7 @@ def resolveEmphasis(nodes: list[ParserNode], blockElements: t.Collection[str] = 
                 _resolveDelimFrame(delimsByDepth.pop(depth), openTagsAfter, closeTagsBefore, remaining)
             trailingNewline = False
         elif type(node) is EmphDelim:
+            delimIndices.append(idx)
             count = len(node.text)
             entry = _DelimEntry(
                 pos=0,
@@ -415,6 +412,9 @@ def resolveEmphasis(nodes: list[ParserNode], blockElements: t.Collection[str] = 
             if delimsByDepth and depth in delimsByDepth and not _isInlineEmphTag(node, blockElements):
                 _resolveDelimFrame(delimsByDepth.pop(depth), openTagsAfter, closeTagsBefore, remaining)
             trailingNewline = False
+
+    if not delimIndices:
+        return nodes
 
     if delimsByDepth:
         for depth in sorted(delimsByDepth, reverse=True):
