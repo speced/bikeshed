@@ -140,20 +140,16 @@ class ReferenceManager:
         initSpecs()
 
         def initMethods() -> None:
+            if self.foreignRefs.initIndexedMethods():
+                return
             for arglessSig, argfulls in json.loads(self.dataFile.fetch("methods.json", str=True)).items():
-                variants = source.MethodVariants(arglessSig, {})
-                self.foreignRefs.methods[arglessSig] = variants
-                for argfullSig, data in argfulls.items():
-                    variants.variants[argfullSig] = source.MethodVariant(
-                        argfullSig,
-                        data["args"],
-                        data["for"],
-                        data["shortname"],
-                    )
+                self.foreignRefs.methods[arglessSig] = source.decodeMethodVariants(arglessSig, argfulls)
 
         initMethods()
 
         def initFors() -> None:
+            if self.foreignRefs.initIndexedFors():
+                return
             self.foreignRefs.fors.update(json.loads(self.dataFile.fetch("fors.json", str=True)))
 
         initFors()
@@ -603,7 +599,7 @@ class ReferenceManager:
                 else:
                     methodName = lf
                     interfaceName = None
-                methodSignatures = self.foreignRefs.methods.get(methodName, None)
+                methodSignatures = self.foreignRefs.fetchMethod(methodName)
                 if methodSignatures is None:
                     # Nope, foo() is just wrong entirely.
                     # Jump out and fail in a normal way

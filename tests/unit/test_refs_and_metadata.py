@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import datetime
 import io
+import json
 import os
 import tempfile
 import unittest
 from collections import defaultdict
 
-from bikeshed import config, doctypes, metadata, retrieve
+from bikeshed import config, doctypes, metadata, retrieve, t
 from bikeshed import messages as m
 from bikeshed.metadata import joins, parsers
 from bikeshed.refs import Ref
@@ -402,6 +403,132 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
             self.assertTrue(displayRefs)
             self.assertEqual(rs.fetchRefs("definitely-not-a-real-anchor-xyz"), [])
             self.assertIsNotNone(rs._anchorStore)  # pylint: disable=protected-access
+        finally:
+            rs.close()
+
+    def test_indexed_json_store_fors_methods_and_fallback(self) -> None:
+        class DirRequester(retrieve.DataFileRequester):
+            def __init__(self, rootDir: str, fallback: retrieve.DataFileRequester | None = None) -> None:
+                super().__init__(fileType="readonly", fallback=fallback)
+                self._rootDir = rootDir
+
+            def _buildPath(self, segs: t.Sequence[str], fileType: str | None = None) -> str:
+                del fileType
+                return os.path.join(self._rootDir, *segs)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # Pretty-printed JSON with non-ASCII keys, escaped quotes, and empty value
+            forsPath = os.path.join(tmpdir, "fors.json")
+            forsIdx = os.path.join(tmpdir, "fors.idx")
+            forsData = {
+                "Document": ["createElement", "body"],
+                "café": ["espresso"],
+                'quote"key': ["val"],
+                "/": [],
+            }
+            with open(forsPath, "w", encoding="utf-8") as fh:
+                json.dump(forsData, fh, indent=2, ensure_ascii=False)
+            self.assertEqual(refSource.buildJsonObjectIndex(forsPath, forsIdx), 4)
+
+            store = refSource.IndexedJsonStore(forsPath, forsIdx)
+            try:
+                for k, v in forsData.items():
+                    self.assertEqual(store.get(k), v)
+                self.assertIsNone(store.get("missing"))
+            finally:
+                store.close()
+                store.close()  # Idempotent
+
+            # Empty JSON object
+            emptyJson = os.path.join(tmpdir, "empty.json")
+            emptyIdx = os.path.join(tmpdir, "empty.idx")
+            with open(emptyJson, "w", encoding="utf-8") as fh:
+                fh.write("{}")
+            self.assertEqual(refSource.buildJsonObjectIndex(emptyJson, emptyIdx), 0)
+            emptyStore = refSource.IndexedJsonStore(emptyJson, emptyIdx)
+            try:
+                self.assertIsNone(emptyStore.get("anything"))
+            finally:
+                emptyStore.close()
+
+            # Duplicate key matches json.loads last-wins behavior
+            dupJson = os.path.join(tmpdir, "dup.json")
+            dupIdx = os.path.join(tmpdir, "dup.idx")
+            with open(dupJson, "w", encoding="utf-8") as fh:
+                fh.write('{"a": [1], "a": [2]}')
+            self.assertEqual(refSource.buildJsonObjectIndex(dupJson, dupIdx), 1)
+            dupStore = refSource.IndexedJsonStore(dupJson, dupIdx)
+            try:
+                self.assertEqual(dupStore.get("a"), [2])
+            finally:
+                dupStore.close()
+
+            # Stale index (size mismatch after editing JSON) falls back cleanly in RefSource
+            methodsPath = os.path.join(tmpdir, "methods.json")
+            methodsIdx = os.path.join(tmpdir, "methods.idx")
+            methodsData = {
+                "foo()": {
+                    "foo(bar)": {"args": ["bar"], "for": ["Interface"], "shortname": "spec"},
+                },
+            }
+            with open(methodsPath, "w", encoding="utf-8") as fh:
+                json.dump(methodsData, fh, indent=2)
+            self.assertEqual(refSource.buildJsonObjectIndex(methodsPath, methodsIdx), 1)
+
+            # Mutate JSON files to invalidate the cached dataSize in *.idx
+            forsData["Document"] = ["updatedTerm"]
+            with open(forsPath, "w", encoding="utf-8") as fh:
+                json.dump(forsData, fh, indent=2, ensure_ascii=False)
+            methodsData["foo()"]["foo(bar, baz)"] = {"args": ["bar", "baz"], "for": ["Interface"], "shortname": "spec"}
+            with open(methodsPath, "w", encoding="utf-8") as fh:
+                json.dump(methodsData, fh, indent=2)
+
+            with self.assertRaises(ValueError):
+                refSource.IndexedJsonStore(forsPath, forsIdx)
+
+            staleRs = refSource.RefSource("foreign", fileRequester=DirRequester(tmpdir))
+            try:
+                self.assertTrue(staleRs.initIndexedFors())
+                self.assertTrue(staleRs.initIndexedMethods())
+                self.assertEqual(staleRs.fetchFors("Document"), ["updatedTerm"])
+                mv = staleRs.fetchMethod("foo()")
+                self.assertIsNotNone(mv)
+                assert mv is not None
+                self.assertEqual(sorted(mv.variants.keys()), ["foo(bar)", "foo(bar, baz)"])
+            finally:
+                staleRs.close()
+
+            # Unindexed higher-priority directory must not fall through to an indexed fallback
+            overrideDir = os.path.join(tmpdir, "override")
+            os.makedirs(overrideDir)
+            with open(os.path.join(overrideDir, "fors.json"), "w", encoding="utf-8") as fh:
+                fh.write('{"Override": ["x"]}')
+            with open(os.path.join(overrideDir, "methods.json"), "w", encoding="utf-8") as fh:
+                fh.write("{}")
+            roReq = retrieve.DataFileRequester(fileType="readonly")
+            shadowRs = refSource.RefSource("foreign", fileRequester=DirRequester(overrideDir, fallback=roReq))
+            try:
+                self.assertFalse(shadowRs.initIndexedFors())
+                self.assertFalse(shadowRs.initIndexedMethods())
+            finally:
+                shadowRs.close()
+
+        # Verify RefSource works end-to-end against readonly fors.idx and methods.idx
+        roReq = retrieve.DataFileRequester(fileType="readonly")
+        rs = refSource.RefSource("foreign", fileRequester=roReq)
+        try:
+            self.assertTrue(rs.initIndexedFors())
+            self.assertTrue(rs.initIndexedMethods())
+            # Lazy: mmap stores remain unopened until first lookup
+            self.assertIsNone(rs._forsStore)  # pylint: disable=protected-access
+            self.assertIsNone(rs._methodsStore)  # pylint: disable=protected-access
+            self.assertTrue(rs.fetchFors("Document"))
+            self.assertEqual(rs.fetchFors("definitely-not-a-real-for-xyz"), [])
+            self.assertIsNotNone(rs._forsStore)  # pylint: disable=protected-access
+            variants = refSource.getArgfulMethodVariants("appendChild()", rs)
+            self.assertTrue(variants)
+            self.assertIsNone(rs.fetchMethod("definitelyNotAMethod()"))
+            self.assertIsNotNone(rs._methodsStore)  # pylint: disable=protected-access
         finally:
             rs.close()
 
