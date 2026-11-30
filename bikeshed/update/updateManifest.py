@@ -216,6 +216,15 @@ def ensureLocalIndices(path: str, updatedRelPaths: t.Collection[str] = ()) -> No
         elif os.path.isfile(idxPath):
             os.remove(idxPath)
 
+    doctypesKdl = os.path.join(path, "boilerplate", "doctypes.kdl")
+    doctypesJson = os.path.join(path, "doctypes.json")
+    if os.path.isfile(doctypesKdl):
+        from ..doctypes import DoctypeManager  # noqa: PLC0415
+
+        DoctypeManager.fromKdlFile(doctypesKdl, cachePath=doctypesJson)
+    elif os.path.isfile(doctypesJson):
+        os.remove(doctypesJson)
+
 
 def _isIndexCurrent(dataPath: str, idxPath: str, *, isAnchor: bool) -> bool:
     if not os.path.isfile(idxPath):

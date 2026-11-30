@@ -712,6 +712,12 @@ def fetchLanguages(dataFile: retrieve.DataFileRequester) -> dict[str, language.L
 
 
 def fetchDoctypes(dataFile: retrieve.DataFileRequester) -> doctypes.DoctypeManager:
+    requester: retrieve.DataFileRequester | None = dataFile
+    while requester is not None:
+        kdlPath = requester.path("boilerplate", "doctypes.kdl")
+        if os.path.isfile(kdlPath):
+            return doctypes.DoctypeManager.fromKdlFile(kdlPath, cachePath=requester.path("doctypes.json"))
+        requester = requester.fallback
     return doctypes.DoctypeManager.fromKdlStr(dataFile.fetch("boilerplate", "doctypes.kdl", str=True))
 
 

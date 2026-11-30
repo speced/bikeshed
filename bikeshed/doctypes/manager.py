@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+import contextlib
 import dataclasses
-
-import kdl
+import hashlib
+import json
+import os
 
 from .. import t
 from . import utils
+
+if t.TYPE_CHECKING:
+    import kdl
+
+DOCTYPES_CACHE_VERSION = 1
 
 
 @dataclasses.dataclass
@@ -25,8 +32,10 @@ class DoctypeManager:
 
     @staticmethod
     def fromKdlStr(data: str) -> DoctypeManager:
+        import kdl as kdlMod
+
         self = DoctypeManager()
-        kdlDoc = kdl.parse(data)
+        kdlDoc = kdlMod.parse(data)
 
         for node in kdlDoc.getAll("status"):
             status = Status.fromKdlNode(node)
@@ -37,6 +46,69 @@ class DoctypeManager:
             self.orgs[org.name] = org
 
         return self
+
+    def toJsonDict(self, *, sourceHash: str | None = None) -> dict[str, t.Any]:
+        data: dict[str, t.Any] = {
+            "version": DOCTYPES_CACHE_VERSION,
+            "genericStatuses": [[s.name, s.longName, s.requires, s.groupTypes] for s in self.genericStatuses.values()],
+            "orgs": [
+                [
+                    o.name,
+                    [[g.name, g.privSec, g.requires, g.type] for g in o.groups.values()],
+                    [[s.name, s.longName, s.requires, s.groupTypes] for s in o.statuses.values()],
+                ]
+                for o in self.orgs.values()
+            ],
+        }
+        if sourceHash is not None:
+            data["sourceHash"] = sourceHash
+        return data
+
+    @staticmethod
+    def fromJsonDict(data: t.Mapping[str, t.Any]) -> DoctypeManager:
+        if data.get("version") != DOCTYPES_CACHE_VERSION:
+            msg = f"Unsupported doctypes cache version: {data.get('version')!r}"
+            raise ValueError(msg)
+        self = DoctypeManager()
+        for name, longName, requires, groupTypes in data["genericStatuses"]:
+            status = Status(name, longName, NIL_ORG, list(requires), list(groupTypes))
+            self.genericStatuses[name] = status
+        for orgName, groupsRaw, statusesRaw in data["orgs"]:
+            org = Org(orgName)
+            for gName, privSec, requires, groupType in groupsRaw:
+                org.groups[gName] = Group(gName, privSec, org, list(requires), groupType)
+            for sName, longName, requires, groupTypes in statusesRaw:
+                org.statuses[sName] = Status(sName, longName, org, list(requires), list(groupTypes))
+            self.orgs[orgName] = org
+        return self
+
+    @staticmethod
+    def fromKdlFile(kdlPath: str, cachePath: str | None = None) -> DoctypeManager:
+        """
+        Load doctypes from `kdlPath`, using and automatically maintaining a companion
+        JSON cache at `cachePath` keyed by the SHA-256 hash of `kdlPath`.
+        """
+        with open(kdlPath, "rb") as fh:
+            kdlBytes = fh.read()
+        sourceHash = hashlib.sha256(kdlBytes).hexdigest()
+
+        if cachePath is not None and os.path.isfile(cachePath):
+            try:
+                with open(cachePath, encoding="utf-8") as fh:
+                    cached = json.loads(fh.read())
+                if (
+                    isinstance(cached, dict)
+                    and cached.get("version") == DOCTYPES_CACHE_VERSION
+                    and cached.get("sourceHash") == sourceHash
+                ):
+                    return DoctypeManager.fromJsonDict(cached)
+            except (ValueError, KeyError, TypeError, OSError):
+                pass
+
+        mgr = DoctypeManager.fromKdlStr(kdlBytes.decode("utf-8"))
+        if cachePath is not None:
+            _writeDoctypesCache(cachePath, mgr.toJsonDict(sourceHash=sourceHash))
+        return mgr
 
     def getStatuses(self, name: str) -> list[Status]:
         statuses = []
@@ -188,3 +260,14 @@ class Status:
 
 
 NIL_STATUS = Status("(not provided)", "", org=NIL_ORG)
+
+
+def _writeDoctypesCache(cachePath: str, payload: dict[str, t.Any]) -> None:
+    tmpPath = f"{cachePath}.{os.getpid()}.{id(payload)}.tmp"
+    try:
+        with open(tmpPath, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(payload, separators=(",", ":"), ensure_ascii=False))
+        os.replace(tmpPath, cachePath)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.remove(tmpPath)

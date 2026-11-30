@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import io
+import json
 import os
 import re
 import subprocess
@@ -13,7 +14,7 @@ from unittest import mock
 
 from result import Err, Ok
 
-from bikeshed import bsresult, conditional, config, doctypes, h, repository
+from bikeshed import bsresult, conditional, config, doctypes, h, repository, retrieve, t
 from bikeshed import messages as m
 from bikeshed.config.BoolSet import BoolSet
 from bikeshed.h.dom import E
@@ -359,15 +360,103 @@ assert SpecFromSubmod is SpecFromPkg, "bikeshed.Spec should resolve to the Spec 
 assert bikeshed.Spec is SpecFromPkg
 
 spec_forbidden = {
-    "requests", "aiohttp", "aiofiles", "PIL", "pygments",
+    "requests", "aiohttp", "aiofiles", "kdl", "PIL", "pygments",
     "widlparser", "cddlparser", "isodate", "tenacity", "alive_progress",
     "attr", "bikeshed.update.updateManifest", "bikeshed.test",
 }
 leaked_spec = sorted(m for m in spec_forbidden if m in sys.modules)
 assert not leaked_spec, f"Spec leaked eager imports: {leaked_spec}"
+
+from bikeshed import retrieve
+from bikeshed.Spec import fetchDoctypes
+mgr = fetchDoctypes(retrieve.DataFileRequester(fileType="readonly"))
+assert "W3C" in mgr.orgs
+assert "kdl" not in sys.modules, "fetchDoctypes should use cached doctypes.json without importing kdl"
 """
         proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)  # noqa: S603
         self.assertEqual(proc.returncode, 0, msg=proc.stderr or proc.stdout)
+
+    def test_doctypes_json_cache_and_invalidation(self) -> None:
+        from bikeshed.Spec import fetchDoctypes  # noqa: PLC0415
+
+        class DirRequester(retrieve.DataFileRequester):
+            def __init__(self, rootDir: str, fallback: retrieve.DataFileRequester | None = None) -> None:
+                super().__init__(fileType="readonly", fallback=fallback)
+                self._rootDir = rootDir
+
+            def _buildPath(self, segs: t.Sequence[str], fileType: str | None = None) -> str:
+                del fileType
+                return os.path.join(self._rootDir, *segs)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bpDir = os.path.join(tmpdir, "boilerplate")
+            os.makedirs(bpDir)
+            kdlPath = os.path.join(bpDir, "doctypes.kdl")
+            cachePath = os.path.join(tmpdir, "doctypes.json")
+
+            kdlV1 = """
+status "LS" "Living Standard"
+org "W3C" {
+    group "CSSWG" priv-sec=true type="wg" {
+        requires "ED"
+    }
+    status "ED" "Editor's Draft" {
+        group-types "wg"
+    }
+}
+"""
+            with open(kdlPath, "w", encoding="utf-8") as fh:
+                fh.write(kdlV1)
+
+            req = DirRequester(tmpdir, fallback=retrieve.DataFileRequester(fileType="readonly"))
+            mgr1 = fetchDoctypes(req)
+            self.assertTrue(os.path.isfile(cachePath))
+            self.assertIn("LS", mgr1.genericStatuses)
+            self.assertIs(mgr1.genericStatuses["LS"].org, doctypes.NIL_ORG)
+            self.assertIs(mgr1.orgs["W3C"].groups["CSSWG"].org, mgr1.orgs["W3C"])
+            self.assertEqual(mgr1.orgs["W3C"].groups["CSSWG"].type, "wg")
+
+            # Second load must use the JSON cache without invoking KDL parsing
+            with mock.patch.object(
+                doctypes.DoctypeManager,
+                "fromKdlStr",
+                side_effect=AssertionError("should have used doctypes.json cache"),
+            ):
+                mgrCached = fetchDoctypes(req)
+            self.assertEqual(mgrCached.toJsonDict(), mgr1.toJsonDict())
+
+            # Modifying doctypes.kdl with the SAME byte length and SAME mtime still invalidates via sourceHash
+            st = os.stat(kdlPath)
+            kdlV2 = kdlV1.replace('"CSSWG"', '"SVGWG"')
+            self.assertEqual(len(kdlV2), len(kdlV1))
+            with open(kdlPath, "w", encoding="utf-8") as fh:
+                fh.write(kdlV2)
+            os.utime(kdlPath, (st.st_atime, st.st_mtime))
+
+            mgr2 = fetchDoctypes(req)
+            self.assertIn("SVGWG", mgr2.orgs["W3C"].groups)
+            self.assertNotIn("CSSWG", mgr2.orgs["W3C"].groups)
+
+            # Corrupt JSON or mismatched cache version triggers clean recomputation
+            with open(cachePath, "w", encoding="utf-8") as fh:
+                fh.write("{not valid json")
+            mgr3 = fetchDoctypes(req)
+            self.assertIn("SVGWG", mgr3.orgs["W3C"].groups)
+
+            with open(cachePath, encoding="utf-8") as fh:
+                badVer = json.loads(fh.read())
+            badVer["version"] = 999
+            with open(cachePath, "w", encoding="utf-8") as fh:
+                json.dump(badVer, fh)
+            mgr4 = fetchDoctypes(req)
+            self.assertIn("SVGWG", mgr4.orgs["W3C"].groups)
+            with open(cachePath, encoding="utf-8") as fh:
+                self.assertEqual(json.loads(fh.read())["version"], 1)
+
+        # Readonly doctypes.json matches readonly doctypes.kdl
+        roReq = retrieve.DataFileRequester(fileType="readonly")
+        roKdl = roReq.fetch("boilerplate", "doctypes.kdl", str=True)
+        self.assertEqual(fetchDoctypes(roReq).toJsonDict(), doctypes.DoctypeManager.fromKdlStr(roKdl).toJsonDict())
 
 
 class TestVcsHelpers(unittest.TestCase):
