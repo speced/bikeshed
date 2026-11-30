@@ -48,7 +48,7 @@ from . import messages as m
 if t.TYPE_CHECKING:
     import types
 
-    import widlparser
+    from .idl.parser import IDLParser
 
 
 @dataclasses.dataclass
@@ -150,7 +150,7 @@ class Spec:
         defaultMacro: t.Callable[[], str] = lambda: "???"
         self.macros: t.DefaultDict[str, str] = defaultdict(defaultMacro)
 
-        self._widl: widlparser.Parser | None = None
+        self._widl: IDLParser | None = None
         self.pendingIdlBlocks: list[tuple[t.ElementT, list[t.ElementT]]] = []
         self.pendingCddlEls: list[t.ElementT] = []
 
@@ -252,13 +252,13 @@ class Spec:
         return self._widl is not None
 
     @property
-    def widl(self) -> widlparser.Parser:
+    def widl(self) -> IDLParser:
         if self._widl is None:
             self._widl = idl.getParser()
         return self._widl
 
     @widl.setter
-    def widl(self, val: widlparser.Parser) -> None:
+    def widl(self, val: IDLParser) -> None:
         self._widl = val
 
     def preprocess(self) -> Spec:

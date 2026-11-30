@@ -9,13 +9,11 @@ import tempfile
 import textwrap
 import unittest
 
-import widlparser
-
 from bikeshed import InputSource, Spec, config, dfns, h, railroadparser, retrieve, test
 from bikeshed import messages as m
 from bikeshed.h.dom import E
 from bikeshed.h.tree import DocumentIndex, Element
-from bikeshed.idl.methods import find_webidl_methods
+from bikeshed.idl.parser import IDLParser
 from bikeshed.lint.accidental2119 import accidental2119
 
 MINIMAL_SPEC = """<pre class='metadata'>
@@ -327,7 +325,7 @@ class TestRailroadParser(unittest.TestCase):
 
 class TestWebIdlMethods(unittest.TestCase):
     def test_find_webidl_methods(self) -> None:
-        parser = widlparser.Parser()
+        parser = IDLParser()
         parser.parse(
             """
             interface Foo {
@@ -341,22 +339,22 @@ class TestWebIdlMethods(unittest.TestCase):
             """,
         )
         # Qualified interface + exact arg names
-        m1 = find_webidl_methods(parser, "Foo/bar(a, b)")
+        m1 = parser.findMethods("Foo/bar(a, b)")
         self.assertEqual(len(m1), 1)
         self.assertEqual(m1[0].name, "bar")
 
         # Empty parens on method with only non-empty overload falls back to all overloads of that method
-        mBaz = find_webidl_methods(parser, "Foo/baz()")
+        mBaz = parser.findMethods("Foo/baz()")
         self.assertEqual(len(mBaz), 1)
         self.assertEqual(mBaz[0].name, "baz")
 
         # Unqualified method matches across interfaces
-        mAllBaz = find_webidl_methods(parser, "baz()")
+        mAllBaz = parser.findMethods("baz()")
         self.assertEqual(len(mAllBaz), 2)
 
         # Unknown interface / method returns empty
-        self.assertEqual(find_webidl_methods(parser, "Missing/bar()"), [])
-        self.assertEqual(find_webidl_methods(parser, "doesNotExist()"), [])
+        self.assertEqual(parser.findMethods("Missing/bar()"), [])
+        self.assertEqual(parser.findMethods("doesNotExist()"), [])
 
 
 class TestDetermineDfnType(unittest.TestCase):

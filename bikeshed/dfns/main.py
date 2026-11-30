@@ -134,9 +134,9 @@ def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
                     primaryDfnText = match.group(1) + "()"
                     el.set("data-lt", primaryDfnText)
                 elif dfnType in config.idlTypes:
-                    # IDL methodish construct, ask the widlparser what it should have.
+                    # IDL methodish construct, ask the WebIDL parser what it should have.
                     # If the method isn't in any IDL, this tries its best to normalize it anyway.
-                    names = list(doc.widl.normalized_method_names(primaryDfnText, el.get("data-dfn-for")))
+                    names = list(doc.widl.normalizedMethodNames(primaryDfnText, el.get("data-dfn-for")))
                     primaryDfnText = names[0]
                     el.set("data-lt", "|".join(names))
                 else:
@@ -151,7 +151,7 @@ def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
             parentFor = parent.get("data-dfn-for")
             if parent.get("data-dfn-type") in config.functionishTypes and parentFor is not None:
                 dfnFor = ", ".join(
-                    parentFor + "/" + name for name in doc.widl.normalized_method_names(parent.textContent(), parentFor)
+                    parentFor + "/" + name for name in doc.widl.normalizedMethodNames(parent.textContent(), parentFor)
                 )
             elif el.treeAttr("data-dfn-for") is None:
                 m.die(

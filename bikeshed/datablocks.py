@@ -11,8 +11,6 @@ from . import messages as m
 from .highlight import grammarmanager
 
 if t.TYPE_CHECKING:
-    import widlparser
-
     InfoTreeT: t.TypeAlias = list[defaultdict[str, list[str]]]
 
     class TransformFuncT(t.Protocol):
@@ -1355,9 +1353,9 @@ def formatArgumentdefTables(doc: t.SpecT) -> None:
         forMethod = table.get("data-dfn-for", "")
         if not forMethod:
             continue
-        methods = idl.find_webidl_methods(doc.widl, forMethod)
+        methods = doc.widl.findMethods(forMethod)
         if len(methods) > 1:
-            methodOptions = "\n".join("  " + method.full_name for method in methods if method.full_name)
+            methodOptions = "\n".join("  " + method.fullName for method in methods if method.fullName)
             m.die(
                 f"Multiple methods matching the argument signature '{forMethod}'. Switch to one of the following to disambiguate:\n{methodOptions}",
                 el=table,
@@ -1375,15 +1373,14 @@ def formatArgumentdefTables(doc: t.SpecT) -> None:
                 argCell, typeCell, nullCell, optCell, _ = tds
             except ValueError:
                 m.die(
-                    f"In the argumentdef table for '{method.full_name}', row {i} is misformatted, with {len(tds)} cells instead of 5.",
+                    f"In the argumentdef table for '{method.fullName}', row {i} is misformatted, with {len(tds)} cells instead of 5.",
                     el=table,
                 )
                 continue
             argName = argCell.textContent().strip()
-            arg: widlparser.Argument = t.cast("widlparser.Argument", method.find_argument(argName))
-            if arg:
+            arg = method.findArgument(argName)
+            if arg is not None:
                 typeCell.appendChild(idl.nodesFromType(arg.type))
-                # print(h.printNodeTree(idl.nodesFromType(arg.type)))
                 if str(arg.type).strip().endswith("?"):
                     nullCell.appendChild(h.E.span({"class": "yes"}, "✔"))
                 else:
@@ -1394,7 +1391,7 @@ def formatArgumentdefTables(doc: t.SpecT) -> None:
                     optCell.appendChild(h.E.span({"class": "no"}, "✘"))
             else:
                 m.die(
-                    f"Can't find the '{argName}' argument of method '{method.full_name}' in the argumentdef block.",
+                    f"Can't find the '{argName}' argument of method '{method.fullName}' in the argumentdef block.",
                     el=table,
                 )
                 continue

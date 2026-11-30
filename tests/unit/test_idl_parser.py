@@ -1,0 +1,458 @@
+from __future__ import annotations
+
+import io
+import unittest
+
+from bikeshed import InputSource, Spec, h, retrieve
+from bikeshed import messages as m
+from bikeshed.idl import ast
+from bikeshed.idl.markers import IDLUI, DebugIDLBuilder, IDLBuilder
+from bikeshed.idl.parser import IDLParser
+from bikeshed.idl.productions import nodesFromType
+from bikeshed.idl.tokenizer import (
+    TOK_EOF,
+    TOK_FLOAT,
+    TOK_IDENT,
+    TOK_INT,
+    TOK_KEYWORD,
+    TOK_OTHER,
+    TOK_PUNCT,
+    TOK_STRING,
+    TokenStream,
+)
+
+
+class _CaptureUI:
+    def __init__(self) -> None:
+        self.errors: list[tuple[int | None, str]] = []
+        self.notes: list[tuple[int | None, str]] = []
+
+    def error(self, detail: str, lineNum: int | None = None) -> None:
+        self.errors.append((lineNum, detail))
+
+    def warn(self, msg: str) -> None:
+        self.errors.append((None, msg))
+
+    def note(self, detail: str, lineNum: int | None = None) -> None:
+        self.notes.append((lineNum, detail))
+
+
+class TestIdlTokenizer(unittest.TestCase):
+    def test_token_kinds_precedence_and_comments(self) -> None:
+        src = '// line comment\n/* multi\nline */interface _or -Infinity -foo 1.5 .5 1e-3 0xFF 07 08 -42 "hi" ... . @ ;'
+        stream = TokenStream(src)
+        got = [(stream.kinds[i], stream.texts[i]) for i in range(stream.n)]
+        self.assertEqual(
+            got,
+            [
+                (TOK_KEYWORD, "interface"),
+                (TOK_IDENT, "_or"),
+                (TOK_KEYWORD, "-Infinity"),
+                (TOK_IDENT, "-foo"),
+                (TOK_FLOAT, "1.5"),
+                (TOK_FLOAT, ".5"),
+                (TOK_FLOAT, "1e-3"),
+                (TOK_INT, "0xFF"),
+                (TOK_INT, "07"),
+                (TOK_INT, "0"),
+                (TOK_INT, "8"),
+                (TOK_INT, "-42"),
+                (TOK_STRING, '"hi"'),
+                (TOK_PUNCT, "..."),
+                (TOK_PUNCT, "."),
+                (TOK_OTHER, "@"),
+                (TOK_PUNCT, ";"),
+            ],
+        )
+        self.assertEqual(stream.kinds[stream.n], TOK_EOF)
+        self.assertEqual(stream.lineAt(0), 3)
+        self.assertEqual(stream.slice(0, 2), "interface _or")
+
+    def test_unclosed_block_comment_falls_back_to_other(self) -> None:
+        stream = TokenStream("/* unclosed")
+        self.assertEqual(
+            [(stream.kinds[i], stream.texts[i]) for i in range(stream.n)],
+            [(TOK_OTHER, "/"), (TOK_OTHER, "*"), (TOK_IDENT, "unclosed")],
+        )
+
+
+class TestIdlParserConstructs(unittest.TestCase):
+    def test_all_top_level_and_member_constructs(self) -> None:
+        src = """
+        [
+          NoArgs,
+          ArgList(long a, optional DOMString b = "hi"),
+          Ident=Foo,
+          IdentList=(A, B, C),
+          LegacyFactoryFunction=MakeIt(long x),
+          TypePair(DOMString, long),
+          StrAttr="hello",
+          IntAttr=42,
+          DecAttr=3.14,
+          IntList=(1, 2, 3),
+          Unknown = { weird + tokens },
+        ]
+        interface Everything : Base {
+          constructor(long a, optional DOMString b = []);
+          const boolean? FLAG = true;
+          const double INF = -Infinity;
+          stringifier;
+          stringifier attribute DOMString strAttr;
+          stringifier DOMString toString();
+          static readonly attribute unsigned long long count;
+          static unrestricted double compute(any[] arr, (DOMString or long)?[] u);
+          inherit attribute [EnforceRange] short? _or;
+          attribute long async;
+          attribute long required;
+          undefined includes(long interface, optional object o = {});
+          getter setter DOMString (unsigned long idx);
+          deleter undefined (DOMString name);
+          iterable<DOMString, [AllowShared] ArrayBuffer?>;
+          legacyiterable<DOMString>;
+          async_iterable<USVString, long>(optional D opts);
+          readonly maplike<ByteString, record<USVString, FrozenArray<ObservableArray<Error>>>>;
+          readonly setlike<Float16Array?>;
+        };
+        partial interface mixin Mix : MixBase {
+          const long MC = 1;
+          readonly attribute DOMString ma;
+          undefined mm();
+        };
+        Everything includes Mix;
+        [Exposed=Window] Everything implements LegacyMixin;
+        partial namespace NS {
+          readonly attribute DOMString v;
+          const long C = 1;
+          undefined run();
+        };
+        dictionary D : BaseDict {
+          required [Clamp] unsigned long req = 0;
+          DOMString opt = "x";
+        };
+        enum E { "", "a", "b", };
+        typedef [Clamp] sequence<bigint> BigSeq;
+        callback MyCb = Promise<any> (optional unsigned long x = NaN);
+        callback interface EventListener {
+          undefined handleEvent(Event event);
+        };
+        const unsigned short LEGACY_TOP_CONST = 0x10;
+        """
+        ui = _CaptureUI()
+        parser = IDLParser(src, ui=ui)
+        self.assertEqual(ui.errors, [])
+        self.assertEqual(ui.notes, [])
+
+        self.assertEqual(len(parser.constructs), 11)
+        iface = parser.constructs[0]
+        assert isinstance(iface, ast.Interface)
+        self.assertEqual(iface.name, "Everything")
+        self.assertEqual(iface.inheritance.base if iface.inheritance else None, "Base")
+        assert iface.extendedAttributes is not None
+        self.assertEqual(len(iface.extendedAttributes.attributes), 11)
+        self.assertEqual(
+            [ea.kind for ea in iface.extendedAttributes.attributes],
+            [
+                ast.EXT_NO_ARGS,
+                ast.EXT_ARG_LIST,
+                ast.EXT_IDENT,
+                ast.EXT_IDENT_LIST,
+                ast.EXT_NAMED_ARG_LIST,
+                ast.EXT_TYPE_PAIR,
+                ast.EXT_STRING,
+                ast.EXT_INT,
+                ast.EXT_DECIMAL,
+                ast.EXT_INT_LIST,
+                ast.EXT_UNKNOWN,
+            ],
+        )
+        # Constructor extended attribute is exposed in constructors and searchable on interface
+        self.assertEqual(len(iface.constructors), 1)
+        self.assertEqual(iface.constructors[0].normalName, "MakeIt(x)")
+
+        # Escaped `_or` identifier strips leading underscore for logical name
+        orAttr = iface.findMember("or")
+        assert isinstance(orAttr, ast.Attribute)
+        self.assertEqual(orAttr.type.unattributedText, "short?")
+
+        # Attribute/operation/argument keyword names work
+        self.assertIsNotNone(iface.findMember("async"))
+        self.assertIsNotNone(iface.findMember("required"))
+        incOp = iface.findMethod("includes")
+        assert isinstance(incOp, ast.Operation)
+        self.assertEqual(incOp.methodName, "includes(interface, o)")
+        self.assertEqual(incOp.methodNames, ["includes(interface, o)", "includes(interface)"])
+
+        # Unnamed special operations derive __<first-special>__ names
+        getterOp = iface.findMethod("__getter__")
+        assert isinstance(getterOp, ast.Operation)
+        self.assertEqual(getterOp.methodName, "__getter__(idx)")
+
+        # Mixin, includes, implements, namespace, dictionary, enum, typedef, callbacks, top-level const
+        mix = parser.constructs[1]
+        assert isinstance(mix, ast.Interface)
+        self.assertTrue(mix.isMixin)
+        self.assertTrue(mix.partial)
+        self.assertEqual(mix.idlType, "interface")
+
+        self.assertIsInstance(parser.constructs[2], ast.IncludesStatement)
+        self.assertIsInstance(parser.constructs[3], ast.ImplementsStatement)
+        self.assertIsInstance(parser.constructs[4], ast.Namespace)
+        dct = parser.constructs[5]
+        assert isinstance(dct, ast.Dictionary)
+        self.assertTrue(dct.hasRequiredMembers(parser.symbolTable))
+
+        en = parser.constructs[6]
+        assert isinstance(en, ast.Enum)
+        self.assertEqual(len(en.valueToks), 3)
+
+        self.assertIsInstance(parser.constructs[7], ast.Typedef)
+        cbFn = parser.constructs[8]
+        assert isinstance(cbFn, ast.Callback)
+        self.assertIsNone(cbFn.interface)
+        cbArg = cbFn.findArgument("x")
+        assert cbArg is not None
+        self.assertEqual(cbArg.name, "x")
+
+        cbIface = parser.constructs[9]
+        assert isinstance(cbIface, ast.Callback)
+        self.assertIsNotNone(cbIface.interface)
+        self.assertIsNotNone(cbIface.findMethod("handleEvent"))
+
+        self.assertIsInstance(parser.constructs[10], ast.Const)
+
+        # Symbol table holds named top-level types
+        for sym in ("Everything", "Mix", "NS", "D", "E", "BigSeq", "MyCb", "EventListener"):
+            self.assertIn(sym, parser.symbolTable)
+
+
+class TestIdlQueriesAndNormalization(unittest.TestCase):
+    def test_find_findAll_findMethods_and_normalizedMethodNames(self) -> None:
+        parser = IDLParser(
+            """
+            Foo includes Bar;
+            interface Foo {
+              undefined op(long a, optional DOMString b, optional boolean c);
+              undefined varop(long first, DOMString... rest);
+            };
+            interface Bar {
+              undefined op(long x);
+            };
+            """,
+        )
+        argB = parser.find("Foo/op/b")
+        argA = parser.find("Foo.op.a")
+        opFound = parser.find("Foo/op(a, b)")
+        assert argB is not None and argA is not None and opFound is not None
+        self.assertEqual(argB.name, "b")
+        self.assertEqual(argA.name, "a")
+        self.assertEqual(opFound.name, "op")
+        self.assertEqual(len(parser.findAll("Foo")), 2)
+
+        # Typed arglist normalization (standalone, doesn't even require matching IDL)
+        self.assertEqual(
+            parser.normalizedMethodNames("doThing(long x, optional DOMString y)"),
+            ["doThing(x, y)", "doThing(x)"],
+        )
+        # Lookup against parsed interface
+        self.assertEqual(
+            parser.normalizedMethodNames("op(a)", "Foo"),
+            ["op(a, b, c)", "op(a, b)", "op(a)"],
+        )
+        self.assertEqual(
+            parser.normalizedMethodNames("varop(first, rest)", "Foo"),
+            ["varop(first, ...rest)"],
+        )
+        # Unknown method fallback normalizes whitespace
+        self.assertEqual(parser.normalizedMethodNames("missing( a , b )", "NoSuch"), ["missing(a, b)"])
+
+        # findMethods skips `IncludesStatement` named Foo and resolves method on `Interface` Foo
+        found = parser.findMethods("Foo/op(long a, DOMString b)")
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].fullName, "Foo/op(a, b, c)")
+
+
+class TestIdlErrorRecoveryAndValidation(unittest.TestCase):
+    def test_syntax_errors_missing_semicolons_and_variadic_error(self) -> None:
+        ui = _CaptureUI()
+        parser = IDLParser(
+            """interface Good {
+  attribute long ok;
+  bad member tokens;
+  undefined variadicErr(long... first, long second);
+  attribute long missingSemi extra;
+}
+??? top level junk;
+interface After {
+  undefined fine();
+};
+""",
+            ui=ui,
+        )
+        # Recovered both interfaces and all valid members
+        self.assertEqual([c.idlType for c in parser.constructs], ["interface", "unknown", "interface"])
+        good = parser.constructs[0]
+        assert isinstance(good, ast.Interface)
+        self.assertIsNotNone(good.findMember("ok"))
+        self.assertIsNotNone(good.findMethod("variadicErr"))
+        after = parser.constructs[2]
+        assert isinstance(after, ast.Interface)
+        self.assertIsNotNone(after.findMethod("fine"))
+
+        msgs = [detail for _, detail in ui.errors]
+        self.assertTrue(any('skipped: "bad member tokens"' in msg for msg in msgs))
+        self.assertTrue(any('expected ";"' in msg for msg in msgs))
+        self.assertTrue(any('not allowed to follow variadic argument "first"' in msg for msg in msgs))
+        self.assertTrue(any('skipped: "??? top level junk"' in msg for msg in msgs))
+
+    def test_legacy_ignored_syntax_emits_notes_and_preserves_text(self) -> None:
+        src = """interface Legacy : A, B, C {
+  attribute DOMString a getraises(DOMException);
+  attribute DOMString b inherits getter;
+  undefined f(in DOMString x, optional out long y = 1) raises(DOMException);
+};
+"""
+        ui = _CaptureUI()
+        parser = IDLParser(src, ui=ui)
+        self.assertEqual(ui.errors, [])
+        self.assertEqual(len(ui.notes), 6)
+
+        container = h.Element("pre")
+        IDLBuilder().buildInto(container, parser)
+        self.assertEqual(container.textContent(), src)
+
+    def test_dictionary_required_argument_validation_and_cycle_safety(self) -> None:
+        bsText = """<pre class=metadata>
+Title: Dict Validation Test
+Group: test
+Shortname: dict-val
+Level: 1
+Status: LS
+ED: http://example.com/dict-val
+Abstract: Testing deferred dictionary validation.
+Editor: Example Editor
+Date: 1970-01-01
+</pre>
+
+<pre class=idl>
+interface EarlyUser {
+  undefined badDirect(ForwardOptDict d);
+  undefined okOptional(optional ForwardOptDict d);
+  undefined okFollowed(ForwardOptDict d, long x);
+  undefined okInherited(SubReqDict d);
+  undefined badCycle(CycleA d);
+};
+</pre>
+
+<pre class=idl>
+dictionary ForwardOptDict { long a; };
+dictionary BaseReqDict { required long req; };
+dictionary SubReqDict : BaseReqDict { long extra; };
+dictionary CycleA : CycleB { long a; };
+dictionary CycleB : CycleA { long b; };
+</pre>
+"""
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            doc = Spec(
+                inputSource=InputSource.StringInputSource(bsText, sourceName="<dict-test>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            )
+            doc.preprocess()
+            doc.close()
+        out = buf.getvalue()
+        # Both badDirect and badCycle should fail; okOptional, okFollowed, okInherited should not
+        self.assertEqual(out.count("without required members must be marked optional"), 2)
+
+
+class TestIdlBuildersAndProductions(unittest.TestCase):
+    def test_idl_builder_putforwards_legacywindowalias_deprecated_ctor_and_comments(self) -> None:
+        src = """
+// Header comment
+[LegacyWindowAlias=(AliasA, AliasB), Constructor(long bad)]
+interface Host {
+  [PutForwards=value] readonly attribute Target? prop;
+  stringifier;
+};
+partial interface Host {
+  undefined extra();
+};
+"""
+        parser = IDLParser(src)
+        container = h.Element("pre")
+        builder = IDLBuilder()
+        builder.buildInto(container, parser)
+
+        # Lossless text preservation (aside from leading whitespace stripping)
+        self.assertEqual(container.textContent(), src.lstrip())
+        # Deprecated [Constructor] recorded an error
+        self.assertEqual(len(builder.errors), 1)
+        self.assertIn("[Constructor] extended attribute (on Host) is deprecated", builder.errors[0])
+
+        # [PutForwards=value] links to Target/value (nullable suffix stripped)
+        links = h.findByTag(container, "a")
+        putForwardsLinks = [a for a in links if a.textContent() == "value"]
+        self.assertEqual(len(putForwardsLinks), 1)
+        self.assertEqual(putForwardsLinks[0].get("data-link-type"), "attribute")
+        self.assertEqual(putForwardsLinks[0].get("bs-link-for"), "Target")
+
+        # [LegacyWindowAlias] emits <idl bs-idl-type=interface> for both AliasA and AliasB
+        aliasEls = [el for el in builder.idlElements if el.textContent() in ("AliasA", "AliasB")]
+        self.assertEqual(len(aliasEls), 2)
+        self.assertTrue(all(el.get("bs-idl-type") == "interface" for el in aliasEls))
+
+        # `partial interface Host` emits <a> link instead of <idl>
+        partialHostLinks = [a for a in links if a.textContent() == "Host"]
+        self.assertEqual(len(partialHostLinks), 1)
+        self.assertEqual(partialHostLinks[0].get("data-link-type"), "interface")
+
+    def test_debug_builder_wraps_constructs_types_keywords_and_preserves_text(self) -> None:
+        src = "interface Foo {\n  readonly attribute unsigned long? count;\n  undefined go((DOMString or ArrayBuffer) x);\n};\n"
+        parser = IDLParser(src)
+        container = h.Element("pre")
+        DebugIDLBuilder().buildInto(container, parser)
+        self.assertEqual(container.textContent(), src)
+        html = h.innerHTML(container)
+        self.assertIn("<construct-interface>", html)
+        self.assertIn('<primitive for="attribute" idltype="unsigned long">', html)
+        self.assertIn('<string for="argument" idltype="DOMString">', html)
+        self.assertIn('<buffer for="argument" idltype="ArrayBuffer">', html)
+        self.assertIn('<keyword idltype="argument">or</keyword>', html)
+
+    def test_nodesFromType_covers_all_type_shapes(self) -> None:
+        parser = IDLParser(
+            """
+            interface T {
+              undefined f(
+                any[] a1,
+                unsigned long? a2,
+                sequence<DOMString> a3,
+                Promise<Bar> a4,
+                record<USVString, [AllowShared] ArrayBuffer?> a5,
+                ([Clamp] short or [Exposed=(Window, Worker)] boolean or [Custom=Val] octet) a6
+              );
+            };
+            """,
+        )
+        op = parser.find("T/f")
+        assert isinstance(op, ast.Operation) and op.arguments is not None
+        rendered = [h.outerHTML(nodesFromType(arg.type)) for arg in op.arguments]
+        self.assertIn(">any[]</a>", rendered[0])
+        self.assertIn(">unsigned long</a>?", rendered[1])
+        self.assertIn(">sequence</a>&lt;", rendered[2])
+        self.assertIn(">Promise</a>&lt;", rendered[3])
+        self.assertIn(">record</a>&lt;", rendered[4])
+        self.assertIn(">AllowShared</a>", rendered[4])
+        self.assertIn(">Clamp</a>", rendered[5])
+        self.assertIn(">Window</a>, ", rendered[5])
+        self.assertIn(">Custom</a>=Val", rendered[5])
+
+    def test_idlui_direct_and_legacy_message_formatting(self) -> None:
+        ui = IDLUI(lineStart=10, parseContext="test.bs", buffered=True)
+        ui.error("bad token", 3)
+        ui.note("legacy", 4)
+        ui.warn("IDL SYNTAX ERROR LINE: 5 - expected ';'\n")
+        self.assertEqual(len(ui.messages), 3)
+        self.assertEqual(ui.messages[0][1].lineNum, "13 of test.bs")
+        self.assertEqual(ui.messages[1][1].lineNum, "14 of test.bs")
+        self.assertEqual(ui.messages[2][1].lineNum, "15 of test.bs")

@@ -4,7 +4,6 @@ from .. import h, t
 
 if t.TYPE_CHECKING:
     from .main import (
-        IDLParser,
         combineIdlLinkingTexts,
         getParser,
         markupIDLBlock,
@@ -12,11 +11,11 @@ if t.TYPE_CHECKING:
     )
     from .markers import IDLUI, DebugIDLBuilder, IDLBuilder, IDLSilent, IDLTreeBuilder
     from .merge import mergeMarkup
-    from .methods import find_webidl_methods
+    from .parser import IDLParser
     from .productions import nodesFromType
 
 _EXPORTS: dict[str, str] = {
-    "IDLParser": "main",
+    "IDLParser": "parser",
     "combineIdlLinkingTexts": "main",
     "getParser": "main",
     "markupIDLBlock": "main",
@@ -27,7 +26,6 @@ _EXPORTS: dict[str, str] = {
     "IDLSilent": "markers",
     "IDLTreeBuilder": "markers",
     "mergeMarkup": "merge",
-    "find_webidl_methods": "methods",
     "nodesFromType": "productions",
 }
 

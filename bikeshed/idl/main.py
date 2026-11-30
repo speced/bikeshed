@@ -1,24 +1,11 @@
 from __future__ import annotations
 
-import re
-
-import widlparser
-
 from .. import config, dfns, h, t
 from .. import messages as m
+from . import ast
 from .markers import IDLUI, DebugIDLBuilder, IDLBuilder, IDLSilent, IDLTreeBuilder
 from .merge import mergeMarkup
-
-
-class IDLParser(widlparser.parser.Parser):
-    """`widlparser.Parser` subclass that can defer symbol lookups during single-pass parsing."""
-
-    deferSymbolLookup: bool = False
-
-    def get_type(self, name: str) -> widlparser.Construct | None:
-        if self.deferSymbolLookup:
-            return None
-        return super().get_type(name)
+from .parser import IDLParser
 
 
 def markupIDL(doc: t.SpecT) -> None:
@@ -38,28 +25,22 @@ def markupIDL(doc: t.SpecT) -> None:
         return
 
     assert isinstance(doc.widl, IDLParser)
-    # Single parse pass into doc.widl, deferring symbol lookups (which widlparser
-    # only uses during parsing to validate required dictionary arguments) until
-    # every block's symbols are registered.
-    doc.widl.deferSymbolLookup = True
-    parsedBlocks: list[tuple[t.ElementT, IDLUI, t.ElementT | None, list[widlparser.Construct]]] = []
+    # Single parse pass into doc.widl; required-dictionary-argument validation runs
+    # after every block's symbols are registered in doc.widl.symbolTable.
+    parsedBlocks: list[tuple[t.ElementT, IDLUI, t.ElementT | None, list[ast.Construct]]] = []
     for el in idlEls:
         if h.isNormative(doc, el):
             extraneousXmp = checkForExtraneousXmp(el)
             text = el.textContent()
             ui = IDLUI.fromEl(el, buffered=True)
-            doc.widl.ui = ui
-            startIdx = len(doc.widl.constructs)
-            doc.widl.parse(text)
-            parsedBlocks.append((el, ui, extraneousXmp, doc.widl.constructs[startIdx:]))
+            blockConstructs = doc.widl.parse(text, ui=ui)
+            parsedBlocks.append((el, ui, extraneousXmp, blockConstructs))
         el.addClass("highlight")
-    doc.widl.ui = IDLSilent()
-    doc.widl.deferSymbolLookup = False
     doc.extraJC.addIDLHighlighting()
 
     # Build DOM markup directly from the already-parsed constructs and run the
     # deferred required-dictionary-argument check against the full symbol table.
-    symbolTable = doc.widl.symbol_table
+    symbolTable = doc.widl.symbolTable
     for el, ui, extraneousXmp, blockConstructs in parsedBlocks:
         if extraneousXmp is not None:
             m.warn("Instead of nesting an <xmp> inside of <pre>, just use an <xmp> directly.", el=extraneousXmp)
@@ -123,11 +104,14 @@ def markupIDLBlock(
             continue
         forceDfn = False
         ref = None
-        idlText: str
+        idlText = ""
+        rawFor = el.get("bs-idl-for")
+        linkFors: list[str | None] = (
+            t.cast("list[str | None]", config.splitForValues(rawFor)) if rawFor else [None]
+        ) or [None]
         for idlText in (el.get("bs-lt") or "").split("|"):
-            if idlType == "interface" and idlText in forcedInterfaces:
+            if forcedInterfaces and idlType == "interface" and idlText in forcedInterfaces:
                 forceDfn = True
-            linkFors = t.cast("list[str|None]", config.splitForValues(el.get("bs-idl-for", ""))) or [None]
             for linkFor in linkFors:
                 ref = doc.refs.getRef(
                     text=idlText,
@@ -153,7 +137,6 @@ def markupIDLBlock(
         else:
             # Copy over the auto-generated linking text to the manual dfn.
             dfn = ref.el
-            # How in the hell does this work, the url is not a selector???
             assert dfn is not None
             lts = combineIdlLinkingTexts(el.get("bs-lt"), dfn.get("data-lt"))
             dfn.set("data-lt", lts)
@@ -181,11 +164,8 @@ def combineIdlLinkingTexts(t1: str | None, t2: str | None) -> str:
 
 
 def normalizeIdlWhitespace(text: str) -> str:
-    # Remove all whitespace...
-    text = re.sub(r"\s+", "", text)
-    # Then add whitespace after commas
-    text = re.sub(r",", ", ", text)
-    return text
+    # Remove all whitespace, then add a single space after commas.
+    return "".join(text.split()).replace(",", ", ")
 
 
 def getParser() -> IDLParser:
