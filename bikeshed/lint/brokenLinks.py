@@ -1,12 +1,19 @@
 from __future__ import annotations
 
-import logging
 import time
-
-import requests
 
 from .. import h, t
 from .. import messages as m
+
+
+def __getattr__(name: str) -> t.Any:
+    if name == "requests":
+        import requests  # noqa: PLC0415
+
+        globals()["requests"] = requests
+        return requests
+    msg = f"module {__name__!r} has no attribute {name!r}"
+    raise AttributeError(msg)
 
 
 def brokenLinks(doc: t.SpecT) -> None:
@@ -16,6 +23,10 @@ def brokenLinks(doc: t.SpecT) -> None:
     """
     if not doc.md.complainAbout["broken-links"]:
         return
+
+    import logging  # noqa: PLC0415
+
+    import requests  # noqa: PLC0415
 
     timeout = doc.md.linkCheckerTimeout
 

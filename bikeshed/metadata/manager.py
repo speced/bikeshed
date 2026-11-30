@@ -8,8 +8,6 @@ import subprocess
 from collections import Counter, OrderedDict, defaultdict
 from datetime import date, datetime, timedelta
 
-from isodate import Duration
-
 from .. import config, h, repository, t
 from .. import messages as m
 from ..translate import _t
@@ -663,12 +661,14 @@ def canonicalizeExpiryDate(base: date, expires: timedelta | datetime | date | No
         return None
     if isinstance(expires, timedelta):
         return base + expires
-    if isinstance(expires, Duration):
-        return t.cast(date, base + expires)
     if isinstance(expires, datetime):
         return expires.date()
     if isinstance(expires, date):
         return expires
+    from isodate import Duration  # noqa: PLC0415
+
+    if isinstance(expires, Duration):
+        return t.cast(date, base + expires)
     m.die(f"Unexpected expiry type: canonicalizeExpiryDate({base}, {expires})")
     return None
 

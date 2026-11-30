@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import widlparser  # pylint: disable=unused-import
-
 from .. import messages as m
 from .. import t
 
@@ -17,6 +15,8 @@ def missingExposed(doc: t.SpecT) -> None:
     Partials never need to declare [Exposed], I think?
     """
     if not doc.md.complainAbout["missing-exposed"]:
+        return
+    if not doc.hasWidl:
         return
 
     for construct in doc.widl.constructs:

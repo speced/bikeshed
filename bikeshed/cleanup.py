@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import re
 
-from PIL import Image
-
 from . import config, h, t
 from . import messages as m
 
@@ -226,6 +224,8 @@ def addImageSize(doc: t.SpecT) -> None:
             continue
         imgPath = localImg.sourceName
         try:
+            from PIL import Image  # noqa: PLC0415
+
             im = Image.open(imgPath)
             width, height = im.size
         except FileNotFoundError:

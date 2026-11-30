@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 import json
-import logging
 import re
 from collections import namedtuple
-
-import requests
 
 from . import config, h, printjson, repository, t
 from . import messages as m
@@ -84,6 +81,10 @@ def inlineRemoteIssues(doc: t.SpecT) -> None:
         inlineIssues.append(GitHubIssue(user, repo, num, el=el))
     if not inlineIssues:
         return
+
+    import logging  # noqa: PLC0415
+
+    import requests  # noqa: PLC0415
 
     logging.captureWarnings(True)
 

@@ -1,36 +1,12 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 
-from . import config, constants, printjson, t, template, test, update
+from . import config, constants
 from . import messages as m
-
-
-class _OrFlagAction(argparse.Action):
-    """Argparse action that bitwise-ORs `const` into an `enum.Flag` destination."""
-
-    def __init__(
-        self,
-        option_strings: t.Sequence[str],
-        dest: str,
-        const: t.Any,
-        default: t.Any = None,
-        help: str | None = None,
-    ) -> None:
-        super().__init__(option_strings=option_strings, dest=dest, nargs=0, const=const, default=default, help=help)
-
-    def __call__(
-        self,
-        parser: argparse.ArgumentParser,
-        namespace: argparse.Namespace,
-        values: t.Any,
-        option_string: str | None = None,
-    ) -> None:
-        current = getattr(namespace, self.dest, None)
-        setattr(namespace, self.dest, self.const if current is None else current | self.const)
+from .update.mode import UpdateMode
 
 
 def main() -> None:
@@ -299,18 +275,18 @@ def main() -> None:
         "--skip-manifest",
         dest="updateMode",
         action="store_const",
-        const=update.UpdateMode.MANUAL,
+        const=UpdateMode.MANUAL,
         help="Forces Bikeshed to do a full update manually, rather than using the manifest to get the preprocessed update (which can be several minutes old).",
     )
     updateModeGroup.add_argument(
         "--force-manifest",
         dest="updateMode",
         action="store_const",
-        const=update.UpdateMode.MANIFEST | update.UpdateMode.FORCE,
+        const=UpdateMode.MANIFEST | UpdateMode.FORCE,
         help="Force a manifest-based update even if local manifest data is more recent than the remote manifest.",
     )
     updateModeGroup.set_defaults(
-        updateMode=update.UpdateMode.BOTH,
+        updateMode=UpdateMode.BOTH,
     )
     updateParser.add_argument("--anchors", action="store_true", help="Download crossref anchor data.")
     updateParser.add_argument("--backrefs", action="store_true", help="Download link backref data.")
@@ -425,33 +401,33 @@ def main() -> None:
     )
     testParser.add_argument(
         "--unit",
-        dest="groups",
-        action=_OrFlagAction,
-        const=test.TestGroup.UNIT,
+        dest="groupNames",
+        action="append_const",
+        const="UNIT",
         help="Include the Python unit tests in tests/unit/.",
     )
     testParser.add_argument(
         "--manual",
-        dest="groups",
-        action=_OrFlagAction,
-        const=test.TestGroup.MANUAL,
+        dest="groupNames",
+        action="append_const",
+        const="MANUAL",
         help="Include the manually-written spec tests in tests/manual/.",
     )
     testParser.add_argument(
         "--integration",
-        dest="groups",
-        action=_OrFlagAction,
-        const=test.TestGroup.INTEGRATION,
+        dest="groupNames",
+        action="append_const",
+        const="INTEGRATION",
         help="Include the real-world spec tests in tests/github/.",
     )
     testParser.add_argument(
         "--all",
-        dest="groups",
-        action=_OrFlagAction,
-        const=test.TestGroup.ALL,
+        dest="groupNames",
+        action="append_const",
+        const="ALL",
         help="Run all test groups (unit, manual, and integration).",
     )
-    testParser.set_defaults(groups=test.TestGroup.NONE)
+    testParser.set_defaults(groupNames=[])
     testParser.add_argument(
         "--filter",
         "--file",
@@ -668,7 +644,9 @@ def main() -> None:
     m.printOpener()
 
     if options.subparserName in ("spec", "echnida", "watch", "serve", "refs"):
-        updateMode = update.UpdateMode.NONE if options.skipUpdate else update.UpdateMode.BOTH
+        from . import update
+
+        updateMode = UpdateMode.NONE if options.skipUpdate else UpdateMode.BOTH
         update.fixupDataFiles(updateMode=updateMode)
     if options.subparserName == "update":
         handleUpdate(options)
@@ -703,6 +681,8 @@ def main() -> None:
 
 
 def handleUpdate(options: argparse.Namespace) -> None:
+    from . import update
+
     update.update(
         anchors=options.anchors,
         backrefs=options.backrefs,
@@ -823,10 +803,16 @@ def handleDebug(options: argparse.Namespace, extras: list[str]) -> None:
             doc.preprocess()
             exec(f"print({options.code})")
     elif options.refreshData:
+        from . import update
+
         m.state.printOn = "everything"
         update.updateReadonlyDataFiles()
         m.warn("Don't forget to bump the version number!")
     elif options.printMetadata:
+        import json
+
+        from . import printjson
+
         with Spec(inputFilename=options.infile) as doc:
             doc.mdCommandLine = metadata.fromCommandLine(extras)
             doc.preprocess()
@@ -840,7 +826,9 @@ def handleDebug(options: argparse.Namespace, extras: list[str]) -> None:
 
 
 def handleRefs(options: argparse.Namespace, extras: list[str]) -> None:
-    from . import datablocks, metadata
+    import json
+
+    from . import datablocks, metadata, printjson
     from .refs import ReferenceManager
     from .Spec import Spec
 
@@ -911,8 +899,12 @@ def handleOutline(options: argparse.Namespace) -> None:
 
 
 def handleTest(options: argparse.Namespace, extras: list[str]) -> None:
-    from . import metadata
+    from . import metadata, test
 
+    groups = test.TestGroup.NONE
+    for name in options.groupNames:
+        groups |= test.TestGroup[name]
+    options.groups = groups
     filters = test.TestFilter.fromOptions(options)
     if options.rebase and not (filters.groups & test.TestGroup.SPECS):
         m.die("--rebase cannot be used with only --unit.")
@@ -933,6 +925,8 @@ def handleProfile(options: argparse.Namespace, extras: list[str]) -> None:
 
 
 def handleTemplate(options: argparse.Namespace) -> None:
+    from . import template
+
     if not options.outfile:
         ret = template.getTemplate(options.variant)
         if ret:
@@ -945,6 +939,8 @@ def handleTemplate(options: argparse.Namespace) -> None:
 
 
 def handleWpt(options: argparse.Namespace) -> None:
+    from . import template
+
     if options.template:
         if not options.outfile:
             ret = template.getTemplate("wpt")

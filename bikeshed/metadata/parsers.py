@@ -7,8 +7,6 @@ import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
-from isodate import parse_duration
-
 from .. import config, constants, h, highlight, repository, t
 from .. import messages as m
 
@@ -76,6 +74,8 @@ def parseDateOrDuration(key: str, val: str, lineNum: str | int | None) -> date |
         return None
     try:
         if val.startswith("P"):
+            from isodate import parse_duration  # noqa: PLC0415
+
             return t.cast(timedelta, parse_duration(val))
         return datetime.strptime(val, "%Y-%m-%d").date()
     except ValueError:

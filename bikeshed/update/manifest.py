@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import os
+import re
 from datetime import datetime, timezone
-
-import kdl
 
 from .. import messages as m
 from .. import t
@@ -13,6 +11,8 @@ from .. import t
 if t.TYPE_CHECKING:
     ManifestRelPath: t.TypeAlias = str
     ManifestFileHash: t.TypeAlias = str | None
+
+_MANIFEST_HEADER_RE = re.compile(r'^manifest\s+updated=\(date-time\)"([^"]+)"\s+version=(\d+(?:\.\d+)?)\s*\{\s*$')
 
 
 @dataclasses.dataclass
@@ -23,7 +23,32 @@ class Manifest:
     version: int = 1
 
     @staticmethod
+    def headerFromFile(path: str) -> Manifest | None:
+        """Fast-path parser that reads only the manifest header (updated/version) without importing KDL."""
+        with open(path, encoding="utf-8") as fh:
+            firstLine = fh.readline()
+            match = _MANIFEST_HEADER_RE.match(firstLine)
+            if match:
+                try:
+                    dt = datetime.fromisoformat(match.group(1))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    verStr = match.group(2)
+                    if "." in verStr:
+                        verFloat = float(verStr)
+                        if verFloat.is_integer():
+                            return Manifest(dt=dt, version=int(verFloat))
+                    else:
+                        return Manifest(dt=dt, version=int(verStr))
+                except ValueError:
+                    pass
+            fh.seek(0)
+            return Manifest.fromString(fh.read())
+
+    @staticmethod
     def fromString(text: str) -> Manifest | None:
+        import kdl  # noqa: PLC0415
+
         try:
             doc = kdl.parse(text)
         except kdl.errors.ParseError:
@@ -86,6 +111,8 @@ class Manifest:
         return manifest
 
     def __str__(self) -> str:
+        import kdl  # noqa: PLC0415
+
         doc = kdl.Document(
             nodes=[
                 kdl.Node(
@@ -124,6 +151,8 @@ def keyManifest(entry: tuple[str, t.Any]) -> tuple[int, int | str, str]:
 
 
 def hashFile(fh: t.TextIO) -> str:
+    import hashlib  # noqa: PLC0415
+
     return hashlib.md5(fh.read().encode("ascii", "xmlcharrefreplace")).hexdigest()
 
 

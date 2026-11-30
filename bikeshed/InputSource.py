@@ -1,20 +1,20 @@
 from __future__ import annotations
 
+import dataclasses
 import datetime
-import email.utils
 import errno
 import os
 import sys
-import tarfile
 import urllib.parse
 from abc import abstractmethod
 
-import attr
-import requests
-import tenacity
-
 from . import config, t
 from . import messages as m
+
+if t.TYPE_CHECKING:
+    import tarfile
+
+    import requests
 
 
 def normalizeNewlines(text: str) -> str:
@@ -23,10 +23,13 @@ def normalizeNewlines(text: str) -> str:
     return text
 
 
-@attr.s(auto_attribs=True)
+@dataclasses.dataclass
 class InputContent:
-    content: str = attr.ib(converter=normalizeNewlines)
+    content: str
     date: datetime.date | None
+
+    def __post_init__(self) -> None:
+        self.content = normalizeNewlines(self.content)
 
     @property
     def lines(self) -> list[str]:
@@ -38,8 +41,11 @@ def inputFromName(sourceName: str, **kwargs: t.Any) -> InputSource:
         return StdinInputSource(sourceName)
     if sourceName.startswith("https:"):
         return UrlInputSource(sourceName)
-    if not sourceName.endswith((".bs", ".src.html")) and os.path.exists(sourceName) and tarfile.is_tarfile(sourceName):
-        return TarInputSource(sourceName, **kwargs)
+    if not sourceName.endswith((".bs", ".src.html")) and os.path.exists(sourceName):
+        import tarfile as _tarfile  # noqa: PLC0415
+
+        if _tarfile.is_tarfile(sourceName):
+            return TarInputSource(sourceName, **kwargs)
     return FileInputSource(sourceName, **kwargs)
 
 
@@ -150,25 +156,33 @@ class UrlInputSource(InputSource):
     def __str__(self) -> str:
         return self.sourceName
 
-    @tenacity.retry(
-        reraise=True,
-        stop=tenacity.stop_after_attempt(3),
-        wait=tenacity.wait_random(1, 2),
-    )
     def _fetch(self) -> requests.Response:
-        response = requests.get(self.sourceName, timeout=10)
-        if response.status_code == 404:
-            # This matches the OSErrors expected by older uses of
-            # FileInputSource. It skips the retry, since the server has given us
-            # a concrete, expected answer.
-            raise FileNotFoundError(errno.ENOENT, response.text, self.sourceName)
-        response.raise_for_status()
-        return response
+        import requests as _requests  # noqa: PLC0415
+        import tenacity  # noqa: PLC0415
+
+        @tenacity.retry(
+            reraise=True,
+            stop=tenacity.stop_after_attempt(3),
+            wait=tenacity.wait_random(1, 2),
+        )
+        def _doFetch() -> requests.Response:
+            response = _requests.get(self.sourceName, timeout=10)
+            if response.status_code == 404:
+                # This matches the OSErrors expected by older uses of
+                # FileInputSource. It skips the retry, since the server has given us
+                # a concrete, expected answer.
+                raise FileNotFoundError(errno.ENOENT, response.text, self.sourceName)
+            response.raise_for_status()
+            return response
+
+        return _doFetch()
 
     def read(self) -> InputContent:
         response = self._fetch()
         date = None
         if "Date" in response.headers:
+            import email.utils  # noqa: PLC0415
+
             # Use the response's Date header, although servers don't always set
             # this according to the last change to the file.
             date = email.utils.parsedate_to_datetime(response.headers["Date"]).date()
@@ -284,8 +298,10 @@ class TarInputSource(InputSource):
 
     def _openTarFile(self) -> tarfile.TarFile:
         """Open the tar file so archive members can be read."""
+        import tarfile as _tarfile  # noqa: PLC0415
+
         # The same file gets opened numerous times in a single build, but it doesn't seem to be very
         # costly, and it's easier than trying to manually manage the TarFile resource lifetime.
 
         # "r:" specifies the tar file must be uncompressed.
-        return tarfile.open(self.sourceName, mode="r:", encoding="utf-8")
+        return _tarfile.open(self.sourceName, mode="r:", encoding="utf-8")

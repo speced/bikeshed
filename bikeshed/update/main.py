@@ -1,25 +1,11 @@
 from __future__ import annotations
 
 import errno
-import http
 import os
-import shutil
 
 from .. import config, t
 from .. import messages as m
-from . import (
-    manifest,
-    updateBackRefs,
-    updateBiblio,
-    updateBoilerplates,
-    updateCanIUse,
-    updateCrossRefs,
-    updateLanguages,
-    updateLinkDefaults,
-    updateManifest,
-    updateMdn,
-    updateWpt,
-)
+from . import manifest
 from .mode import UpdateMode
 
 
@@ -42,6 +28,8 @@ def update(
         path = config.scriptPath("spec-data")
     assert path is not None
 
+    from . import updateManifest  # noqa: PLC0415
+
     if updateMode & UpdateMode.MANIFEST:
         newManifest = updateManifest.updateByManifest(path=path, dryRun=dryRun, updateMode=updateMode)
         if newManifest:
@@ -50,6 +38,18 @@ def update(
             m.say("Falling back to a manual update...")
 
     if updateMode & UpdateMode.MANUAL:
+        from . import (  # noqa: PLC0415
+            updateBackRefs,
+            updateBiblio,
+            updateBoilerplates,
+            updateCanIUse,
+            updateCrossRefs,
+            updateLanguages,
+            updateLinkDefaults,
+            updateMdn,
+            updateWpt,
+        )
+
         # fmt: off
         # If all are False, update everything
         if anchors == backrefs == biblio == boilerplate == caniuse == linkDefaults == mdn == languages == wpt == False:  # noqa: E712
@@ -84,13 +84,11 @@ def fixupDataFiles(updateMode: UpdateMode = UpdateMode.NONE) -> None:
     using the legacy files with the new code is quite bad!
     """
     try:
-        with open(livePath("manifest.txt"), encoding="utf-8") as fh:
-            liveManifest = manifest.Manifest.fromString(fh.read())
+        liveManifest = manifest.Manifest.headerFromFile(livePath("manifest.txt"))
     except:  # pylint: disable=bare-except
         liveManifest = None
     try:
-        with open(readonlyPath("manifest.txt"), encoding="utf-8") as fh:
-            readonlyManifest = manifest.Manifest.fromString(fh.read())
+        readonlyManifest = manifest.Manifest.headerFromFile(readonlyPath("manifest.txt"))
     except:  # pylint: disable=bare-except
         readonlyManifest = None
 
@@ -190,6 +188,8 @@ def cleanupFiles(root: str, touchedPaths: dict[str, set[str] | None], dryRun: bo
 
 
 def copyanything(src: str, dst: str) -> None:
+    import shutil  # noqa: PLC0415
+
     try:
         shutil.rmtree(dst, ignore_errors=True)
         shutil.copytree(src, dst)
@@ -216,6 +216,8 @@ def getDatafilePaths(basePath: str) -> t.Generator[tuple[str, str], None, None]:
 
 
 def probablyHaveInternet() -> bool:
+    import http.client  # noqa: PLC0415
+
     conn = http.client.HTTPSConnection("8.8.8.8", timeout=1)
     try:
         conn.request("HEAD", "/")

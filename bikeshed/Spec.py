@@ -19,7 +19,6 @@ from . import (
     biblio,
     boilerplate,
     caniuse,
-    cddl,
     cleanup,
     conditional,
     constants,
@@ -151,7 +150,7 @@ class Spec:
         defaultMacro: t.Callable[[], str] = lambda: "???"
         self.macros: t.DefaultDict[str, str] = defaultdict(defaultMacro)
 
-        self.widl: widlparser.Parser = idl.getParser()
+        self._widl: widlparser.Parser | None = None
         self.pendingIdlBlocks: list[tuple[t.ElementT, list[t.ElementT]]] = []
         self.pendingCddlEls: list[t.ElementT] = []
 
@@ -247,6 +246,20 @@ class Spec:
 
     def recordDependencies(self, *inputSources: InputSource.InputSource) -> None:
         self.transitiveDependencies.update(inputSources)
+
+    @property
+    def hasWidl(self) -> bool:
+        return self._widl is not None
+
+    @property
+    def widl(self) -> widlparser.Parser:
+        if self._widl is None:
+            self._widl = idl.getParser()
+        return self._widl
+
+    @widl.setter
+    def widl(self, val: widlparser.Parser) -> None:
+        self._widl = val
 
     def preprocess(self) -> Spec:
         self.transitiveDependencies.clear()
@@ -350,7 +363,11 @@ class Spec:
             admonitions.processIssuesAndExamples(self)
         with self.timer.phase("processDocument: IDL & CDDL markup"):
             idl.markupIDL(self)
-            cddl.markupCDDL(self)
+            self.pendingCddlEls.clear()
+            if h.findByClass(self, "cddl", ordered=False):
+                from . import cddl  # noqa: PLC0415
+
+                cddl.markupCDDL(self)
             admonitions.inlineRemoteIssues(self)
             cleanup.addImageSize(self)
 
@@ -360,7 +377,10 @@ class Spec:
         with self.timer.phase("processDocument: dfns"):
             dfns.processDfns(self)
             idl.processIDL(self)
-            cddl.processCDDL(self)
+            if self.pendingCddlEls:
+                from . import cddl  # noqa: PLC0415
+
+                cddl.processCDDL(self)
             dfns.annotateDfns(self)
         with self.timer.phase("processDocument: def tables"):
             datablocks.formatArgumentdefTables(self)

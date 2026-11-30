@@ -20,7 +20,7 @@ import re
 import sys
 import time
 
-from . import InputSource, constants, metadata, synthetic, t, test
+from . import InputSource, constants, metadata, synthetic, t
 from . import messages as m
 from .Spec import PhaseRecord, PhaseTimer, Spec, defaultOutputFilename
 
@@ -1413,6 +1413,8 @@ def profileSynthetic(
 
 def profileTest(options: argparse.Namespace) -> ProfileAnalysis:
     """Profile running Bikeshed's test suite with the configured test filters."""
+    from . import test  # noqa: PLC0415
+
     filters = test.TestFilter.fromOptions(options)
     timer = PhaseTimer(enabled=True)
 
@@ -1490,6 +1492,8 @@ def handleProfileCli(options: argparse.Namespace, extras: list[str], cliMain: t.
     elif isCommandMode:
         analysis = profileCommand(options.command, options, cliMain)
     elif isTestMode:
+        from . import test  # noqa: PLC0415
+
         # Profiling tests
         # Adapt test options
         options.groups = test.TestGroup.NONE

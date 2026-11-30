@@ -4,8 +4,11 @@ import dataclasses
 import io
 import os
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 
 from result import Err, Ok
 
@@ -302,6 +305,68 @@ class TestConditionals(unittest.TestCase):
         self.assertFalse(kept.hasAttr("bs-include-if"))
         # Missing attributes on <if-wrapper> logged an error
         self.assertIn("<if-wrapper>", buf.getvalue())
+
+
+class TestLazyImportsAndManifestHeader(unittest.TestCase):
+    def test_manifest_header_fast_path_and_fallback(self) -> None:
+        from bikeshed.update.manifest import Manifest  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            intPath = os.path.join(tmpdir, "int.txt")
+            with open(intPath, "w", encoding="utf-8") as fh:
+                fh.write('manifest updated=(date-time)"2026-11-30T01:40:22.451755+00:00" version=2 {\n')
+                fh.write('\tfile hash="abc" path=foo.json\n}\n')
+            mInt = Manifest.headerFromFile(intPath)
+            assert mInt is not None
+            self.assertEqual(mInt.version, 2)
+            self.assertEqual(mInt.dt, datetime(2026, 11, 30, 1, 40, 22, 451755, tzinfo=timezone.utc))
+
+            floatPath = os.path.join(tmpdir, "float.txt")
+            with open(floatPath, "w", encoding="utf-8") as fh:
+                fh.write('manifest updated=(date-time)"2026-06-09T21:26:36.177360+00:00" version=1.0 {\n}\n')
+            mFloat = Manifest.headerFromFile(floatPath)
+            assert mFloat is not None
+            self.assertEqual(mFloat.version, 1)
+
+            reorderedPath = os.path.join(tmpdir, "reordered.txt")
+            with open(reorderedPath, "w", encoding="utf-8") as fh:
+                fh.write('manifest version=3 updated=(date-time)"2026-06-09T21:26:36+00:00" {\n')
+                fh.write('\tfile hash="abc" path=foo.json\n}\n')
+            mReordered = Manifest.headerFromFile(reorderedPath)
+            assert mReordered is not None
+            self.assertEqual(mReordered.version, 3)
+            self.assertEqual(mReordered.entries, {"foo.json": "abc"})
+
+    def test_cli_and_spec_imports_stay_lazy(self) -> None:
+        # Subprocess ensures a clean sys.modules without earlier test imports.
+        code = """
+import sys
+import bikeshed
+import bikeshed.cli
+
+cli_forbidden = {
+    "requests", "aiohttp", "aiofiles", "kdl", "PIL", "pygments",
+    "widlparser", "cddlparser", "isodate", "tenacity", "alive_progress",
+    "attr", "bikeshed.Spec", "bikeshed.test",
+}
+leaked_cli = sorted(m for m in cli_forbidden if m in sys.modules)
+assert not leaked_cli, f"CLI leaked eager imports: {leaked_cli}"
+
+from bikeshed.Spec import Spec as SpecFromSubmod
+from bikeshed import Spec as SpecFromPkg
+assert SpecFromSubmod is SpecFromPkg, "bikeshed.Spec should resolve to the Spec class"
+assert bikeshed.Spec is SpecFromPkg
+
+spec_forbidden = {
+    "requests", "aiohttp", "aiofiles", "PIL", "pygments",
+    "widlparser", "cddlparser", "isodate", "tenacity", "alive_progress",
+    "attr", "bikeshed.update.updateManifest", "bikeshed.test",
+}
+leaked_spec = sorted(m for m in spec_forbidden if m in sys.modules)
+assert not leaked_spec, f"Spec leaked eager imports: {leaked_spec}"
+"""
+        proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)  # noqa: S603
+        self.assertEqual(proc.returncode, 0, msg=proc.stderr or proc.stdout)
 
 
 if __name__ == "__main__":
