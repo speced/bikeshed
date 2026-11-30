@@ -113,25 +113,49 @@ def matchLineItemType(s: Stream, lineStart: int, lineEnd: int) -> str | None:
     return kind
 
 
-def shouldStopForList(s: Stream, lineStart: int, lineEnd: int, absIndent: int, stopAt: ListStop | None) -> bool:
+def shouldStopForList(
+    s: Stream,
+    lineStart: int,
+    lineEnd: int,
+    absIndent: int,
+    stopAt: ListStop | None,
+    *,
+    cStart: int | None = None,
+) -> bool:
     """Return True if a line at `absIndent` exits any active enclosing list frame in `stopAt`."""
     stop = stopAt
-    htmlTag: tuple[bool, str] | None = None
+    if stop is None:
+        return False
+    chars = s.chars
+    tags = s.openEls.tags
+    nTags = len(tags)
+    itemKindChecked = False
+    itemKind: str | None = None
     htmlChecked = False
+    htmlTag: tuple[bool, str] | None = None
     while stop is not None:
         if absIndent < stop.baseIndent:
             return True
         if absIndent == stop.baseIndent:
-            openSlice = s.openEls.tags[stop.tagDepth :]
-            inNestedList = any(e.startTag.tag in ("ul", "ol", "dl") for e in openSlice)
-            if matchLineItemType(s, lineStart, lineEnd) in stop.itemTypes:
+            if cStart is None:
+                cStart = skipHws(chars, lineStart, lineEnd)
+            if not itemKindChecked:
+                itemKindChecked = True
+                if cStart < lineEnd:
+                    itemKind, _ = matchListItemStart(chars, cStart, lineEnd)
+            stopDepth = stop.tagDepth
+            inNestedList = False
+            for idx in range(stopDepth, nTags):
+                if tags[idx].startTag.tag in ("ul", "ol", "dl"):
+                    inNestedList = True
+                    break
+            if itemKind is not None and itemKind in stop.itemTypes:
                 if stop.htmlCloseTag is None or not inNestedList:
                     return True
             if stop.htmlItemTags or stop.htmlExitTags:
                 if not htmlChecked:
                     htmlChecked = True
-                    cStart = skipHws(s.chars, lineStart, lineEnd)
-                    peek = html.peekHtmlTagAt(s, cStart, lineEnd)
+                    peek = html.peekHtmlTagAt(s, cStart, lineEnd) if cStart < lineEnd and chars[cStart] == "<" else None
                     htmlTag = (peek[0], peek[1]) if peek is not None else None
                 if htmlTag is not None:
                     isClose, tagName = htmlTag
@@ -139,9 +163,14 @@ def shouldStopForList(s: Stream, lineStart: int, lineEnd: int, absIndent: int, s
                         return True
                     if htmlTag in stop.htmlExitTags:
                         if isClose:
-                            if not any(e.startTag.tag == tagName for e in openSlice):
+                            hasMatch = False
+                            for idx in range(stopDepth, nTags):
+                                if tags[idx].startTag.tag == tagName:
+                                    hasMatch = True
+                                    break
+                            if not hasMatch:
                                 return True
-                        elif not openSlice:
+                        elif stopDepth >= nTags:
                             return True
         stop = stop.parent
     return False

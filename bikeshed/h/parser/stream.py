@@ -256,12 +256,39 @@ class Stream:
     def lineIndex(self, index: int) -> int:
         """Return the zero-based line number containing `index` (newlines belong to the line they end)."""
         # bisect_left places a "\n" index on the line it terminates, while the char after "\n" starts the next line.
-        return bisect.bisect_left(self._lineBreaks, index)
+        if self._locLineStart <= index <= self._locLineEnd:
+            return self._locLineIdx
+        lineBreaks = self._lineBreaks
+        if 0 <= self._locLineEnd < index:
+            nxt = self._locLineIdx + 1
+            numBreaks = len(lineBreaks)
+            if nxt < numBreaks and index <= lineBreaks[nxt]:
+                self._locLineIdx = nxt
+                self._locLineStart = self._locLineEnd + 1
+                self._locLineEnd = lineBreaks[nxt]
+                return nxt
+            if nxt + 1 < numBreaks and index <= lineBreaks[nxt + 1]:
+                lineIndex = nxt + 1
+                self._locLineIdx = lineIndex
+                self._locLineStart = lineBreaks[nxt] + 1
+                self._locLineEnd = lineBreaks[lineIndex]
+                return lineIndex
+            lo = nxt + 2 if nxt + 1 < numBreaks else numBreaks
+            lineIndex = bisect.bisect_left(lineBreaks, index, lo)
+            self._locLineIdx = lineIndex
+            self._locLineStart = 0 if lineIndex == 0 else lineBreaks[lineIndex - 1] + 1
+            self._locLineEnd = lineBreaks[lineIndex] if lineIndex < numBreaks else self.length
+            return lineIndex
+        lineIndex = bisect.bisect_left(lineBreaks, index)
+        self._locLineIdx = lineIndex
+        self._locLineStart = 0 if lineIndex == 0 else lineBreaks[lineIndex - 1] + 1
+        self._locLineEnd = lineBreaks[lineIndex] if lineIndex < len(lineBreaks) else self.length
+        return lineIndex
 
     def line(self, index: int, lineIndex: int | None = None) -> int:
         """Return the 1-based source line number for `index`."""
         if lineIndex is None:
-            lineIndex = self.lineIndex(index)
+            lineIndex = self._locLineIdx if self._locLineStart <= index <= self._locLineEnd else self.lineIndex(index)
         return lineIndex + self.startLine
 
     def colOffset(self, lineIndex: int) -> int:
@@ -273,7 +300,7 @@ class Stream:
     def col(self, index: int, lineIndex: int | None = None) -> int:
         """Return the 1-based source column number for `index`, including any per-line column offset."""
         if lineIndex is None:
-            lineIndex = self.lineIndex(index)
+            lineIndex = self._locLineIdx if self._locLineStart <= index <= self._locLineEnd else self.lineIndex(index)
         if lineIndex == 0:
             col = index + 1
         else:
@@ -285,33 +312,7 @@ class Stream:
 
     def loc(self, index: int) -> str:
         """Format `index` as a human-readable `line:col` location (with context if set)."""
-        lineBreaks = self._lineBreaks
-        if self._locLineStart <= index <= self._locLineEnd:
-            lineIndex = self._locLineIdx
-        elif 0 <= self._locLineEnd < index:
-            nxt = self._locLineIdx + 1
-            numBreaks = len(lineBreaks)
-            if nxt < numBreaks and index <= lineBreaks[nxt]:
-                lineIndex = nxt
-                self._locLineIdx = lineIndex
-                self._locLineStart = self._locLineEnd + 1
-                self._locLineEnd = lineBreaks[lineIndex]
-            elif nxt + 1 < numBreaks and index <= lineBreaks[nxt + 1]:
-                lineIndex = nxt + 1
-                self._locLineIdx = lineIndex
-                self._locLineStart = lineBreaks[nxt] + 1
-                self._locLineEnd = lineBreaks[lineIndex]
-            else:
-                lo = nxt + 2 if nxt + 1 < numBreaks else numBreaks
-                lineIndex = bisect.bisect_left(lineBreaks, index, lo)
-                self._locLineIdx = lineIndex
-                self._locLineStart = 0 if lineIndex == 0 else lineBreaks[lineIndex - 1] + 1
-                self._locLineEnd = lineBreaks[lineIndex] if lineIndex < numBreaks else self.length
-        else:
-            lineIndex = bisect.bisect_left(lineBreaks, index)
-            self._locLineIdx = lineIndex
-            self._locLineStart = 0 if lineIndex == 0 else lineBreaks[lineIndex - 1] + 1
-            self._locLineEnd = lineBreaks[lineIndex] if lineIndex < len(lineBreaks) else self.length
+        lineIndex = self._locLineIdx if self._locLineStart <= index <= self._locLineEnd else self.lineIndex(index)
         lineNum = lineIndex + self.startLine
         col = index - self._locLineStart + 1
         if self._colOffsets is not None:

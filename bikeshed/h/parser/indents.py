@@ -11,6 +11,7 @@ from .nodes import EndTag, ParserNode, RawText, StartTag
 from .stream import Stream
 
 _MIXED_INDENT_TAB_AFTER_SPACE_RE = re.compile(r"(?:\t+ +\t)|( +\t)")
+_SPACES_CACHE: dict[int, str] = {i: " " * i for i in range(1, 9)}
 
 
 def skipHws(chars: str, pos: int, end: int) -> int:
@@ -36,16 +37,11 @@ def lineLoc(s: Stream, lineNum: int) -> str | int:
     return f"{lineNum} of {s.context}" if s.context else lineNum
 
 
-def prefixCountAt(s: Stream, lineStart: int, indent: int) -> int:
-    """Count whole indentation levels (each a tab or `indent` spaces) starting at `lineStart`."""
-    chars = s.chars
-    length = s.length
-    if lineStart >= length or chars[lineStart] not in (" ", "\t"):
-        return 0
-    i = lineStart
+def _mixedPrefixCount(chars: str, start: int, end: int, indent: int) -> int:
+    spaces = _SPACES_CACHE.get(indent) or (" " * indent)
+    i = start
     prefixLen = 0
-    spaces = " " * indent
-    while i < length:
+    while i < end:
         if chars[i] == "\t":
             i += 1
             prefixLen += 1
@@ -57,6 +53,66 @@ def prefixCountAt(s: Stream, lineStart: int, indent: int) -> int:
     return prefixLen
 
 
+def scanLineIndent(chars: str, lineStart: int, lineEnd: int, indent: int) -> tuple[int, int]:
+    """Scan leading ASCII spaces/tabs on `chars[lineStart:lineEnd]` once, returning `(cStart, indentCount)`."""
+    if lineStart >= lineEnd:
+        return lineStart, 0
+    ch = chars[lineStart]
+    if ch not in (" ", "\t"):
+        return lineStart, 0
+    p = lineStart + 1
+    if ch == " ":
+        while p < lineEnd and chars[p] == " ":
+            p += 1
+        if p == lineEnd or chars[p] != "\t":
+            return p, (p - lineStart) // indent
+        cStart = p + 1
+        while cStart < lineEnd and chars[cStart] in (" ", "\t"):
+            cStart += 1
+        return cStart, _mixedPrefixCount(chars, lineStart, cStart, indent)
+    while p < lineEnd and chars[p] == "\t":
+        p += 1
+    if p == lineEnd or chars[p] != " ":
+        return p, p - lineStart
+    q = p + 1
+    while q < lineEnd and chars[q] == " ":
+        q += 1
+    if q == lineEnd or chars[q] != "\t":
+        return q, (p - lineStart) + (q - p) // indent
+    cStart = q + 1
+    while cStart < lineEnd and chars[cStart] in (" ", "\t"):
+        cStart += 1
+    return cStart, _mixedPrefixCount(chars, lineStart, cStart, indent)
+
+
+def prefixCountAt(s: Stream, lineStart: int, indent: int) -> int:
+    """Count whole indentation levels (each a tab or `indent` spaces) starting at `lineStart`."""
+    chars = s.chars
+    length = s.length
+    if lineStart >= length:
+        return 0
+    ch = chars[lineStart]
+    if ch not in (" ", "\t"):
+        return 0
+    p = lineStart + 1
+    if ch == " ":
+        while p < length and chars[p] == " ":
+            p += 1
+        if p == length or chars[p] != "\t":
+            return (p - lineStart) // indent
+        return _mixedPrefixCount(chars, lineStart, length, indent)
+    while p < length and chars[p] == "\t":
+        p += 1
+    if p == length or chars[p] != " ":
+        return p - lineStart
+    q = p + 1
+    while q < length and chars[q] == " ":
+        q += 1
+    if q == length or chars[q] != "\t":
+        return (p - lineStart) + (q - p) // indent
+    return _mixedPrefixCount(chars, lineStart, length, indent)
+
+
 def consumeIndentAt(s: Stream, lineStart: int, indent: int, numIndents: int) -> int | None:
     """Advance `lineStart` past `numIndents` indentation levels, or return `None` if fewer are present."""
     if numIndents == 0:
@@ -64,7 +120,7 @@ def consumeIndentAt(s: Stream, lineStart: int, indent: int, numIndents: int) -> 
     i = lineStart
     chars = s.chars
     length = s.length
-    spaces = " " * indent
+    spaces = _SPACES_CACHE.get(indent) or (" " * indent)
     for _ in range(numIndents):
         if i < length and chars[i] == "\t":
             i += 1
@@ -98,7 +154,8 @@ class IndentChecker:
 
     def checkLine(self, s: Stream, lineStart: int) -> None:
         """Check indentation on the physical line at `lineStart`, skipping lines already checked."""
-        if lineStart >= s.length:
+        length = s.length
+        if lineStart >= length:
             return
         # We're in an already-indented substream, so bail.
         if lineStart == 0 and s.colOffset(0) > 0:
@@ -108,12 +165,36 @@ class IndentChecker:
             return
         self._lastCheckedStream = s
         self._lastCheckedStart = lineStart
-        ch = s.chars[lineStart]
+        chars = s.chars
+        ch = chars[lineStart]
         if ch not in (" ", "\t"):
             return
-        lineEnd = findLineEnd(s, lineStart)
-        part = s.chars[lineStart:lineEnd]
-        self._checkPart(part, lineLoc(s, s.line(lineStart)))
+        badIndentChar = " " if self.indentChar == "\t" else "\t"
+        wrongChar = ch == badIndentChar
+        p = lineStart + 1
+        if ch == " ":
+            while p < length and chars[p] == " ":
+                p += 1
+            tabAfterSpace = p < length and chars[p] == "\t"
+        else:
+            while p < length and chars[p] == "\t":
+                p += 1
+            if p < length and chars[p] == " ":
+                p += 1
+                while p < length and chars[p] == " ":
+                    p += 1
+                tabAfterSpace = p < length and chars[p] == "\t"
+            else:
+                tabAfterSpace = False
+        if wrongChar or tabAfterSpace:
+            lineNum = lineLoc(s, s.line(lineStart))
+            if wrongChar:
+                if self.indentChar == " ":
+                    self.issues.append((lineNum, "Line starts with tabs, but document is space-indented"))
+                else:
+                    self.issues.append((lineNum, "Line starts with spaces, but document is tab-indented"))
+            if tabAfterSpace:
+                self.issues.append((lineNum, "Line's indent contains tabs after spaces."))
 
     def checkNodes(self, nodes: t.Sequence[ParserNode], *, atLineStart: bool = True) -> None:
         """Walk parsed `nodes` and check indentation on non-opaque lines (used for macros and non-block mode)."""
