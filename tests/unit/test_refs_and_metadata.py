@@ -637,7 +637,7 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
                 fh.write("a\na\ndfn\ns\ns\n1\ncurrent\nu1\n1\n1\n-\n")
                 fh.write("b\nb\ndfn\ns\ns\n1\ncurrent\nu2\n1\n1\n-\n")
                 fh.write("a\na\ndfn\ns\ns\n1\ncurrent\nu3\n1\n1\n-\n")
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "Non-contiguous"):
                 refSource.buildAnchorIndex(badAnchors, os.path.join(tmpdir, "bad.idx"))
             os.remove(badAnchors)
 
@@ -749,6 +749,86 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
                 self.assertEqual(refSource.getArgfulMethodVariants("bar()", migRs), ["bar(x)"])
             finally:
                 migRs.close()
+
+    def test_build_anchor_index_crlf(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dataPath = os.path.join(tmpdir, "anchors.data")
+            idxPath = os.path.join(tmpdir, "anchors.idx")
+            crlfPayload = "".join(
+                [
+                    "foobar\r\nFooBar\r\ndfn\r\nspec-1\r\nspec\r\n1\r\ncurrent\r\nhttps://example.com/#1\r\n1\r\n1\r\nCtx\r\n-\r\n",
+                    "foobar\r\nfoobar\r\ndfn\r\nspec-1\r\nspec\r\n1\r\nsnapshot\r\nhttps://example.com/#2\r\n1\r\n\r\n-\r\n",
+                    "-\r\n-\r\ndfn\r\nspec-1\r\nspec\r\n1\r\ncurrent\r\nhttps://example.com/#dash\r\n1\r\n1\r\n-\r\n",
+                ],
+            )
+            with open(dataPath, "wb") as fh:
+                fh.write(crlfPayload.encode("utf-8"))
+
+            self.assertEqual(refSource.buildAnchorIndex(dataPath, idxPath), (2, 3))
+            store = refSource.IndexedAnchorStore(dataPath, idxPath)
+            try:
+                fooRefs = store.decodeRefs("foobar")
+                self.assertEqual(len(fooRefs), 2)
+                self.assertEqual(fooRefs[0].displayText, "FooBar")
+                self.assertEqual(fooRefs[0].url, "https://example.com/#1")
+                self.assertEqual(fooRefs[0].for_, ["Ctx"])
+                self.assertEqual(fooRefs[1].normative, False)
+                self.assertEqual(fooRefs[1].for_, [])
+                self.assertEqual(store.decodeRefs("-")[0].url, "https://example.com/#dash")
+
+                allRefs = store.decodeAll()
+                self.assertEqual(set(allRefs.keys()), {"foobar", "-"})
+                self.assertEqual(allRefs["foobar"][0].for_, ["Ctx"])
+            finally:
+                store.close()
+
+    def test_update_paths_normalize_windows_separators(self) -> None:
+        from unittest import mock  # noqa: PLC0415
+
+        from bikeshed.update import main as updateMain  # noqa: PLC0415
+        from bikeshed.update import manifest as manifestMod  # noqa: PLC0415
+        from bikeshed.update import updateManifest  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            legacyDir = os.path.join(tmpdir, "anchors")
+            biblioDir = os.path.join(tmpdir, "biblio")
+            os.makedirs(legacyDir)
+            os.makedirs(biblioDir)
+            legacyFile = os.path.join(legacyDir, "anchors-fo.data")
+            biblioFile = os.path.join(biblioDir, "biblio-aa.data")
+            for p, text in [(legacyFile, "legacy\n"), (biblioFile, "biblio\n")]:
+                with open(p, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(text)
+
+            origRelpath = os.path.relpath
+
+            def winRelpath(path: str, start: str | None = None) -> str:
+                rel = origRelpath(path, start) if start is not None else origRelpath(path)
+                return rel.replace("/", "\\")
+
+            with (
+                mock.patch.object(os, "sep", "\\"),
+                mock.patch.object(os.path, "relpath", side_effect=winRelpath),
+            ):
+                mf = manifestMod.Manifest.fromPath(
+                    tmpdir,
+                    allowedFiles=updateManifest.KNOWN_FILES,
+                    allowedFolders=[*updateManifest.KNOWN_FOLDERS, "anchors"],
+                )
+                self.assertEqual(set(mf.entries.keys()), {"anchors/anchors-fo.data", "biblio/biblio-aa.data"})
+
+                touched: dict[str, set[str] | None] = {
+                    "anchors": set(),
+                    "biblio": None,
+                    "caniuse": None,
+                    "mdn": None,
+                    "boilerplate": None,
+                }
+                updateMain.cleanupFiles(tmpdir, touchedPaths=touched)
+
+            self.assertFalse(os.path.exists(legacyFile))
+            self.assertFalse(os.path.exists(legacyDir))
+            self.assertTrue(os.path.isfile(biblioFile))
 
 
 class TestMetadataParsersJoinsAndIndent(unittest.TestCase):

@@ -186,13 +186,14 @@ def cleanupFiles(root: str, touchedPaths: dict[str, set[str] | None], dryRun: bo
         paths.update(touchedPaths["boilerplate"])
 
     m.say("Cleaning up old data files...")
+    normalizedPaths = {os.path.normpath(p) for p in paths}
     oldPaths = []
     for absPath, relPath in getDatafilePaths(root):
         if "/" not in relPath and relPath not in deletableFiles:
             continue
         if "/" in relPath and relPath.partition("/")[0] not in deletableFolders:
             continue
-        if absPath not in paths:
+        if os.path.normpath(absPath) not in normalizedPaths:
             os.remove(absPath)
             oldPaths.append(relPath)
     if "anchors" in deletableFolders:
@@ -231,7 +232,10 @@ def getDatafilePaths(basePath: str) -> t.Generator[tuple[str, str], None, None]:
     for root, _, files in os.walk(basePath):
         for filename in files:
             filePath = os.path.join(root, filename)
-            yield filePath, os.path.relpath(filePath, basePath)
+            relPath = os.path.relpath(filePath, basePath)
+            if os.sep != "/":
+                relPath = relPath.replace(os.sep, "/")
+            yield filePath, relPath
 
 
 def probablyHaveInternet() -> bool:

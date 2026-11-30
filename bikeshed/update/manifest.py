@@ -164,7 +164,10 @@ def getDatafilePaths(basePath: str) -> t.Generator[tuple[str, str], None, None]:
             if filename == "":
                 continue
             filePath = os.path.join(root, filename)
-            yield filePath, os.path.relpath(filePath, basePath)
+            relPath = os.path.relpath(filePath, basePath)
+            if os.sep != "/":
+                relPath = relPath.replace(os.sep, "/")
+            yield filePath, relPath
 
 
 def parseDt(s: str) -> datetime | None:

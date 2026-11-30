@@ -855,6 +855,8 @@ class IndexedAnchorStore:
 
 def _decodeKeySlice(key: str, rawSlice: str) -> list[t.Ref]:
     """Decode one or more contiguous entries for `key` from an `anchors.data` byte slice."""
+    if "\r" in rawSlice:
+        rawSlice = rawSlice.replace("\r\n", "\n")
     res: list[t.Ref] = []
     lines = rawSlice.split("\n")
     n = len(lines) - 1
@@ -948,13 +950,15 @@ def buildAnchorIndex(dataPath: str, idxPath: str) -> tuple[int, int]:
     pos = 0
     n = len(raw)
     find = raw.find
+    hasCr = b"\r\n" in raw
 
     while pos < n:
         nl = find(b"\n", pos)
         if nl == -1:
             msg = f"Malformed anchor entry in {dataPath} at byte {pos}: missing newline"
             raise ValueError(msg)
-        keyBytes = raw[pos:nl]
+        keyEnd = nl - 1 if hasCr and nl > pos and raw[nl - 1] == 13 else nl
+        keyBytes = raw[pos:keyEnd]
         if keyBytes != prevKey:
             if keyBytes in seenKeys:
                 msg = f"Non-contiguous anchor key {keyBytes!r} in {dataPath} at byte {pos}"
@@ -972,11 +976,24 @@ def buildAnchorIndex(dataPath: str, idxPath: str) -> tuple[int, int]:
             if p == -1:
                 msg = f"Truncated anchor entry in {dataPath} at byte {pos}"
                 raise ValueError(msg)
-        sep = find(b"\n-\n", p)
-        if sep == -1:
-            msg = f"Missing '-' terminator in {dataPath} at byte {pos}"
-            raise ValueError(msg)
-        pos = sep + 3
+        if not hasCr:
+            sep = find(b"\n-\n", p)
+            if sep == -1:
+                msg = f"Missing '-' terminator in {dataPath} at byte {pos}"
+                raise ValueError(msg)
+            pos = sep + 3
+        else:
+            lineStart = p + 1
+            while True:
+                lineEnd = find(b"\n", lineStart)
+                if lineEnd == -1:
+                    msg = f"Missing '-' terminator in {dataPath} at byte {pos}"
+                    raise ValueError(msg)
+                strippedEnd = lineEnd - 1 if lineEnd > lineStart and raw[lineEnd - 1] == 13 else lineEnd
+                if raw[lineStart:strippedEnd] == b"-":
+                    pos = lineEnd + 1
+                    break
+                lineStart = lineEnd + 1
         numEntries += 1
 
     dataOffsets.append(n)
@@ -1326,6 +1343,8 @@ def decodeAnchors(linesIter: t.Iterator[str] | str) -> defaultdict[str, list[t.R
         raw = read() if callable(read) else "".join(linesIter)
     if not raw:
         return anchors
+    if "\r" in raw:
+        raw = raw.replace("\r\n", "\n")
     lines = raw.split("\n")
     n = len(lines) - 1
     i = 0
