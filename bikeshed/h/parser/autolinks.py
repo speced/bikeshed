@@ -7,9 +7,10 @@ import re
 
 from ... import config, t
 from ... import messages as m
+from ..tree import Element
 from .html import parseTagName
 from .macros import replaceMacrosInText
-from .nodes import EndTag, ParserNode, RawText, SafeText, StartTag, escapeAttr
+from .nodes import EndTag, ParserNode, RawText, SafeText, StartTag
 from .preds import isDigit
 from .result import Err, Ok, isErr
 from .stream import Stream
@@ -212,19 +213,14 @@ def _buildAutolinkStartTag(
     linkFor: str | None,
     autolinkSyntax: str,
 ) -> StartTag:
-    """Create and finalize an `<a>` `StartTag` for an inline autolink shorthand."""
-    attrs: t.SafeAttrDict = {
-        "data-link-type": escapeAttr(linkType) if ("&" in linkType or '"' in linkType) else t.SafeAttrStr(linkType),
-        "bs-lt": escapeAttr(lt) if ("&" in lt or '"' in lt) else t.SafeAttrStr(lt),
-        "bs-autolink-syntax": (
-            escapeAttr(autolinkSyntax)
-            if ("&" in autolinkSyntax or '"' in autolinkSyntax)
-            else t.SafeAttrStr(autolinkSyntax)
-        ),
-    }
+    """Create a pre-built `<a>` `StartTag` for an inline autolink shorthand."""
+    el = Element.newEmpty("a")
+    el.attrs = {"data-link-type": linkType}
+    el.bsLt = lt
+    el.bsAutolinkSyntax = autolinkSyntax
     if linkFor is not None:
-        attrs["bs-link-for"] = escapeAttr(linkFor) if ("&" in linkFor or '"' in linkFor) else t.SafeAttrStr(linkFor)
-    return StartTag(s=s, start=start, end=end, tag="a", attrs=attrs)
+        el.bsLinkFor = linkFor
+    return StartTag.fromElement(el, s, start, end)
 
 
 def _finishAutolink(
@@ -321,7 +317,7 @@ def _parseSimpleAutolink(
         linkFor=linkFor,
         autolinkSyntax=startSigil + innerText + endSigil,
     )
-    codeTag = StartTag(s=s, start=start, end=start, tag="code") if wrapCode else None
+    codeTag = StartTag.fromElement(Element.newEmpty("code"), s, start, start) if wrapCode else None
     return _finishAutolink(
         s,
         innerStart,
@@ -439,13 +435,10 @@ def parseAutolinkIdl(
         linkFor=linkFor,
         autolinkSyntax="{{" + innerText + "}}",
     )
-    startCode = StartTag.fromStream(
-        s,
-        start + 1,
-        start + 1,
-        "code",
-        {"class": t.SafeAttrStr("idl"), "bs-nohighlight": ""},
-    ).finalize()
+    codeEl = Element.newEmpty("code")
+    codeEl.classes = {"idl"}
+    codeEl.bsNohighlight = True
+    startCode = StartTag.fromElement(codeEl, s, start + 1, start + 1)
     return _finishAutolink(
         s,
         innerStart,
@@ -493,13 +486,10 @@ def parseAutolinkCddl(
         linkFor=linkFor,
         autolinkSyntax="{^" + innerText + "^}",
     )
-    startCode = StartTag.fromStream(
-        s,
-        start + 1,
-        start + 1,
-        "code",
-        {"class": t.SafeAttrStr("cddl"), "bs-nohighlight": ""},
-    ).finalize()
+    codeEl = Element.newEmpty("code")
+    codeEl.classes = {"cddl"}
+    codeEl.bsNohighlight = True
+    startCode = StartTag.fromElement(codeEl, s, start + 1, start + 1)
     return _finishAutolink(
         s,
         innerStart,
@@ -553,7 +543,9 @@ def parseAutolinkElement(
         linkFor=linkFor,
         autolinkSyntax="<{" + innerText + "}>",
     )
-    startCode = StartTag.fromStream(s, start, start, "code", {"bs-nohighlight": ""})
+    codeEl = Element.newEmpty("code")
+    codeEl.bsNohighlight = True
+    startCode = StartTag.fromElement(codeEl, s, start, start)
     return _finishAutolink(
         s,
         innerStart,
@@ -574,14 +566,9 @@ def parseShorthandVariable(s: Stream, start: int) -> ResultT[list[ParserNode]]:
     if match is None:
         return Err(start)
     nodeEnd = match.end()
-    # SHORTHAND_VARIABLE_RE only matches `\w`, whitespace, and `-`, so no attr escaping is needed.
-    startTag = StartTag(
-        s=s,
-        start=start,
-        end=start + 1,
-        tag="var",
-        attrs={"bs-autolink-syntax": t.SafeAttrStr(match[0])},
-    )
+    varEl = Element.newEmpty("var")
+    varEl.bsAutolinkSyntax = match[0]
+    startTag = StartTag.fromElement(varEl, s, start, start + 1)
     contents = RawText(s=s, start=start + 1, end=nodeEnd - 1, text=chars[start + 1 : nodeEnd - 1])
     endTag = EndTag(s=s, start=nodeEnd - 1, end=nodeEnd, tag="var", startTag=startTag)
     startTag.endTag = endTag
@@ -646,14 +633,13 @@ def parseBiblioInner(s: Stream, innerStart: int) -> ResultT[tuple[StartTag, str]
     normative = match[1] == "!"
     lt = match[2]
     modifierSequence = match[3].strip()
-    attrs: t.SafeAttrDict = {
-        "bs-lt": escapeAttr(lt),
-        "data-link-type": t.SafeAttrStr("biblio"),
-        "bs-biblio-type": t.SafeAttrStr("normative" if normative else "informative"),
-        "bs-autolink-syntax": escapeAttr(s.slice(nodeStart, innerEnd) + "]]"),
-    }
+    el = Element.newEmpty("a")
+    el.attrs = {"data-link-type": "biblio"}
+    el.bsLt = lt
+    el.bsAutolinkSyntax = s.slice(nodeStart, innerEnd) + "]]"
+    rareBs: dict[str, str] = {"bs-biblio-type": "normative" if normative else "informative"}
 
-    failureStart = StartTag.fromStream(s, nodeStart, innerStart, "span")
+    failureStart = StartTag.fromElement(Element.newEmpty("span"), s, nodeStart, innerStart)
     failureResult = Ok(
         (failureStart, f"&#91;{lt}]"),
         innerEnd,
@@ -662,8 +648,8 @@ def parseBiblioInner(s: Stream, innerStart: int) -> ResultT[tuple[StartTag, str]
     if modifierSequence != "":
         for modifier in re.split(r"\s+", modifierSequence):
             if modifier in ("current", "snapshot"):
-                if "bs-biblio-status" not in attrs:
-                    attrs["bs-biblio-status"] = t.SafeAttrStr(modifier)
+                if "bs-biblio-status" not in rareBs:
+                    rareBs["bs-biblio-status"] = modifier
                 else:
                     m.die(
                         f"Biblio shorthand [{lt} ...] contains multiple current/snapshot keywords. Please use only one.",
@@ -671,8 +657,8 @@ def parseBiblioInner(s: Stream, innerStart: int) -> ResultT[tuple[StartTag, str]
                     )
                     return failureResult
             elif modifier in ("inline", "index", "direct"):
-                if "bs-biblio-display" not in attrs:
-                    attrs["bs-biblio-display"] = t.SafeAttrStr(modifier)
+                if "bs-biblio-display" not in rareBs:
+                    rareBs["bs-biblio-display"] = modifier
                 else:
                     m.die(
                         f"Biblio shorthand [{lt} ...] contains multiple inline/index/direct keywords. Please use only one.",
@@ -680,8 +666,8 @@ def parseBiblioInner(s: Stream, innerStart: int) -> ResultT[tuple[StartTag, str]
                     )
                     return failureResult
             elif modifier == "obsolete":
-                if "bs-biblio-obsolete" not in attrs:
-                    attrs["bs-biblio-obsolete"] = ""
+                if "bs-biblio-obsolete" not in rareBs:
+                    rareBs["bs-biblio-obsolete"] = ""
                 else:
                     m.die(
                         f"Biblio shorthand [{lt} ...] contains multiple 'obsolete' keywords. Please use only one.",
@@ -692,7 +678,8 @@ def parseBiblioInner(s: Stream, innerStart: int) -> ResultT[tuple[StartTag, str]
                 # Unknown modifier, that's just a failure.
                 return Err(innerStart)
 
-    startTag = StartTag.fromStream(s, nodeStart, innerStart, "a", attrs).finalize()
+    el.rareBs = rareBs
+    startTag = StartTag.fromElement(el, s, nodeStart, innerStart)
     return Ok(
         (startTag, f"&#91;{lt}]"),
         innerEnd,
@@ -709,43 +696,23 @@ def parseSectionInner(s: Stream, innerStart: int) -> ResultT[tuple[StartTag, str
     spec, section, justPage = match.groups()
     if spec is None:
         # local section link
-        startTag = StartTag.fromStream(
-            s,
-            nodeStart,
-            innerStart,
-            "a",
-            {
-                "bs-section": "",
-                "href": escapeAttr(section),
-                "bs-autolink-syntax": escapeAttr(f"[[{match[0]}]]"),
-            },
-        )
+        el = Element.newEmpty("a")
+        el.attrs = {"href": section}
+        el.rareBs = {"bs-section": ""}
+        el.bsAutolinkSyntax = f"[[{match[0]}]]"
+        startTag = StartTag.fromElement(el, s, nodeStart, innerStart)
     elif justPage is not None:
         # foreign link, to an actual page from a multipage spec
-        startTag = StartTag.fromStream(
-            s,
-            nodeStart,
-            innerStart,
-            "span",
-            {
-                "bs-spec-section": escapeAttr(justPage + "#"),
-                "bs-link-spec": escapeAttr(spec),
-                "bs-autolink-syntax": escapeAttr(f"[[{match[0]}]]"),
-            },
-        )
+        el = Element.newEmpty("span")
+        el.rareBs = {"bs-spec-section": justPage + "#", "bs-link-spec": spec}
+        el.bsAutolinkSyntax = f"[[{match[0]}]]"
+        startTag = StartTag.fromElement(el, s, nodeStart, innerStart)
     else:
         # foreign link
-        startTag = StartTag.fromStream(
-            s,
-            nodeStart,
-            innerStart,
-            "span",
-            {
-                "bs-spec-section": escapeAttr(section),
-                "bs-link-spec": escapeAttr(spec),
-                "bs-autolink-syntax": escapeAttr(f"[[{match[0]}]]"),
-            },
-        )
+        el = Element.newEmpty("span")
+        el.rareBs = {"bs-spec-section": section, "bs-link-spec": spec}
+        el.bsAutolinkSyntax = f"[[{match[0]}]]"
+        startTag = StartTag.fromElement(el, s, nodeStart, innerStart)
     return Ok((startTag, ""), innerEnd)
 
 
@@ -789,7 +756,9 @@ def parseRepositoryLink(
     else:
         text = f"issue #{num}"
         issueID = f"#{num}"
-    startTag = StartTag.fromStream(s, start, start + 1, "a", {"bs-remote-issue-id": escapeAttr(issueID)})
+    repoEl = Element.newEmpty("a")
+    repoEl.rareBs = {"bs-remote-issue-id": issueID}
+    startTag = StartTag.fromElement(repoEl, s, start, start + 1)
     return Ok(
         [startTag, SafeText.fromStream(s, start + 1, i - 1, text), EndTag.fromStream(s, i - 1, i, startTag)],
         i,

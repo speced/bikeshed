@@ -6,9 +6,10 @@ import re
 
 from ... import config, t
 from ... import messages as m
+from ..tree import Element
 from .autolinks import parseLinkText
 from .macros import replaceMacrosInText
-from .nodes import EndTag, ParserNode, RawText, SafeText, StartTag, escapeAttr
+from .nodes import EndTag, ParserNode, RawText, SafeText, StartTag
 from .result import Err, Ok, isOk
 from .stream import Stream
 
@@ -106,11 +107,10 @@ def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[Parse
             return Ok(SafeText.fromStream(s, start, start + 2), start + 2)
     nodeEnd = textEnd + 2
 
-    attrs: t.SafeAttrDict = {
-        "bs-autolink-syntax": escapeAttr(s.slice(start, nodeEnd)),
-        "class": t.SafeAttrStr("production"),
-        "bs-opaque": "",
-    }
+    el = Element.newEmpty("a")
+    el.bsAutolinkSyntax = s.slice(start, nodeEnd)
+    el.classes = {"production"}
+    el.rareBs = {"bs-opaque": ""}
     if match := PROD_PROPDESC_RE.match(text):
         linkFor, lt, linkType = match.groups()
         if linkFor == "":
@@ -123,29 +123,29 @@ def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[Parse
                 lineNum=s.loc(start),
             )
             return Ok(SafeText.fromStream(s, start, nodeEnd), nodeEnd)
-        attrs["data-link-type"] = escapeAttr(linkType)
-        attrs["bs-lt"] = escapeAttr(lt)
+        el.attrs = {"data-link-type": linkType}
+        el.bsLt = lt
         if linkFor is not None:
-            attrs["bs-link-for"] = escapeAttr(linkFor)
+            el.bsLinkFor = linkFor
         text = f"<'{lt}'>"
     elif match := PROD_FUNC_RE.match(text):
-        attrs["data-link-type"] = t.SafeAttrStr("function")
-        attrs["bs-lt"] = escapeAttr(match[2])
+        el.attrs = {"data-link-type": "function"}
+        el.bsLt = match[2]
         if match[1] is not None:
-            attrs["bs-link-for"] = escapeAttr(match[1])
+            el.bsLinkFor = match[1]
         text = f"<{match[2]}>"
     elif match := PROD_ATRULE_RE.match(text):
-        attrs["data-link-type"] = t.SafeAttrStr("at-rule")
-        attrs["bs-lt"] = escapeAttr(match[2])
+        el.attrs = {"data-link-type": "at-rule"}
+        el.bsLt = match[2]
         if match[1] is not None:
-            attrs["bs-link-for"] = escapeAttr(match[1])
+            el.bsLinkFor = match[1]
         text = f"<{match[2]}>"
     elif match := PROD_TYPE_RE.match(text):
         for_, term, rangeStart, rangeEnd = match.groups()
-        attrs["data-link-type"] = t.SafeAttrStr("type")
-        attrs["bs-lt"] = escapeAttr(f"<{term}>")
+        el.attrs = {"data-link-type": "type"}
+        el.bsLt = f"<{term}>"
         if for_ is not None:
-            attrs["bs-link-for"] = escapeAttr(for_)
+            el.bsLinkFor = for_
         if rangeStart is not None:
             formattedStart, numStart = parseRangeComponent(s, textStart + match.start(3), rangeStart)
             formattedEnd, numEnd = parseRangeComponent(s, textStart + match.start(4), rangeEnd)
@@ -164,10 +164,10 @@ def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[Parse
             text = f"<{term}>"
     elif match := TYPEWITHARGS_RE.match(text):
         for_, term, arg = match.groups()
-        attrs["bs-lt"] = escapeAttr(f"<{term}>")
-        attrs["data-link-type"] = t.SafeAttrStr("type")
+        el.bsLt = f"<{term}>"
+        el.attrs = {"data-link-type": "type"}
         if for_ is not None:
-            attrs["bs-link-for"] = escapeAttr(for_)
+            el.bsLinkFor = for_
         if "<<" in arg:
             arg = arg.replace("<<", "<").replace(">>", ">")
         text = f"<{term}[{arg}]>"
@@ -175,7 +175,7 @@ def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[Parse
         m.die(f"Shorthand <<{text}>> does not match any recognized shorthand grammar.", lineNum=s.loc(start))
         return Ok(SafeText.fromStream(s, start, nodeEnd), nodeEnd)
 
-    startTag = StartTag.fromStream(s, start, textStart, "a", attrs).finalize()
+    startTag = StartTag.fromElement(el, s, start, textStart)
     contents = SafeText.fromStream(s, textStart, textEnd, text)
     endTag = EndTag.fromStream(s, textEnd, nodeEnd, startTag)
     return Ok([startTag, contents, endTag], nodeEnd)
@@ -270,22 +270,14 @@ def parseMaybeDecl(
     if rawText != text:
         autolinkSyntax += f" (expands to ''{text}: ...'')"
 
-    startTag = StartTag.fromStream(
-        s,
-        textStart - 2,
-        textStart,
-        "a",
-        {
-            "bs-autolink-syntax": escapeAttr(autolinkSyntax),
-            "class": t.SafeAttrStr("css"),
-            "data-link-type": t.SafeAttrStr("propdesc"),
-            "bs-lt": escapeAttr(propdescname),
-        },
-    )
+    el = Element.newEmpty("a")
+    el.bsAutolinkSyntax = autolinkSyntax
+    el.classes = {"css"}
+    el.attrs = {"data-link-type": "descriptor" if for_ else "propdesc"}
+    el.bsLt = propdescname
     if for_:
-        startTag.attrs["bs-link-for"] = escapeAttr(for_)
-        startTag.attrs["data-link-type"] = t.SafeAttrStr("descriptor")
-    startTag.finalize()
+        el.bsLinkFor = for_
+    startTag = StartTag.fromElement(el, s, textStart - 2, textStart)
 
     declStart = RawText.fromStream(s, textStart, colonEnd, propdescname + ":")
 
@@ -360,7 +352,7 @@ def parseMaybeValue(
         )
         return Ok(
             [
-                StartTag.fromStream(s, start, textStart, "css"),
+                StartTag.fromElement(Element.newEmpty("css"), s, start, textStart),
                 SafeText.fromStream(s, textStart, textEnd, valueName),
                 EndTag.fromStream(s, textEnd, nodeEnd, "css"),
             ],
@@ -374,18 +366,11 @@ def parseMaybeValue(
     # Otherwise, use the parsed nodes as contents,
     # but set it up for autolinking based on the text,
     # and tell it what to replace itself with if it *does* succeed at linking.
-    startTag = StartTag.fromStream(
-        s,
-        start,
-        textStart,
-        "bs-link",
-        {
-            "class": t.SafeAttrStr("css"),
-            "bs-autolink-syntax": escapeAttr(s.slice(start, nodeEnd)),
-            "data-link-type": escapeAttr(linkType),
-            "bs-lt": escapeAttr(valueName),
-        },
-    )
+    el = Element.newEmpty("bs-link")
+    el.classes = {"css"}
+    el.bsAutolinkSyntax = s.slice(start, nodeEnd)
+    el.attrs = {"data-link-type": linkType}
+    el.bsLt = valueName
     if probablyAutolink:
         if "&lt" in text or "&gt" in text:
             m.die(
@@ -400,15 +385,15 @@ def parseMaybeValue(
             )
             m.say("(See https://speced.github.io/bikeshed/#autolink-limits )")
         if for_:
-            startTag.attrs["bs-link-for"] = escapeAttr(for_)
-    startTag.finalize()
+            el.bsLinkFor = for_
+    startTag = StartTag.fromElement(el, s, start, textStart)
 
     s.observeShorthandOpen(startTag, ("''", "''"))
     if probablyAutolink:
         # Nothing to observe, this is just text.
         nodes = [SafeText.fromStream(s, textStart, textEnd, safeFromDoubleAngles(t.cast(str, valueName)))]
     else:
-        startTag.attrs["bs-replace-text-on-link-success"] = escapeAttr(safeFromDoubleAngles(text))
+        el.rareBs = {"bs-replace-text-on-link-success": safeFromDoubleAngles(text)}
         s.observeNodes(nodes)
     virtualEndTags = s.observeShorthandClose(textEnd, startTag, ("''", "''"))
     endTag = EndTag.fromStream(s, textEnd, nodeEnd, startTag)
@@ -486,31 +471,17 @@ def parseCSSPropdesc(s: Stream, start: int) -> ResultT[SafeText | list[ParserNod
         linkType = "propdesc"
 
     if "*" in lt or lt.startswith("--"):
-        startTag = StartTag.fromStream(
-            s,
-            start,
-            start + 1,
-            "css",
-            {
-                "bs-autolink-syntax": escapeAttr("'" + innerText + "'"),
-            },
-        )
+        el = Element.newEmpty("css")
+        el.bsAutolinkSyntax = "'" + innerText + "'"
     else:
-        startTag = StartTag.fromStream(
-            s,
-            start,
-            start + 1,
-            "a",
-            {
-                "class": t.SafeAttrStr("property"),
-                "data-link-type": escapeAttr(linkType),
-                "bs-lt": escapeAttr(lt),
-                "bs-autolink-syntax": escapeAttr("'" + innerText + "'"),
-            },
-        )
+        el = Element.newEmpty("a")
+        el.classes = {"property"}
+        el.attrs = {"data-link-type": linkType}
+        el.bsLt = lt
+        el.bsAutolinkSyntax = "'" + innerText + "'"
         if linkFor is not None:
-            startTag.attrs["bs-link-for"] = escapeAttr(linkFor)
-    startTag = startTag.finalize()
+            el.bsLinkFor = linkFor
+    startTag = StartTag.fromElement(el, s, start, start + 1)
 
     nodeEnd = innerEnd + 1
     middleText = SafeText.fromStream(s, innerStart, innerEnd, lt)
@@ -520,17 +491,11 @@ def parseCSSPropdesc(s: Stream, start: int) -> ResultT[SafeText | list[ParserNod
 
 def _makeGrammarLink(s: Stream, start: int, end: int, lt: str, text: str) -> list[ParserNode]:
     """Build `[StartTag('a'), SafeText, EndTag('a')]` for a CSS production grammar symbol link."""
-    startTag = StartTag.fromStream(
-        s,
-        start,
-        start,
-        "a",
-        {
-            "data-link-type": t.SafeAttrStr("grammar"),
-            "bs-lt": escapeAttr(lt),
-            "bs-link-for": t.SafeAttrStr(""),
-        },
-    )
+    el = Element.newEmpty("a")
+    el.attrs = {"data-link-type": "grammar"}
+    el.bsLt = lt
+    el.bsLinkFor = ""
+    startTag = StartTag.fromElement(el, s, start, start)
     content = SafeText.fromStream(s, start, end, text)
     endTag = EndTag.fromStream(s, end, end, startTag)
     return [startTag, content, endTag]

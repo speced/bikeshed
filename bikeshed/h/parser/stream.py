@@ -132,6 +132,10 @@ class Stream:
     __slots__ = (
         "_colOffsets",
         "_lineBreaks",
+        "_locCtxSuffix",
+        "_locLineEnd",
+        "_locLineIdx",
+        "_locLineStart",
         "blockParser",
         "chars",
         "config",
@@ -148,6 +152,10 @@ class Stream:
     _lineBreaks: list[int]
     # Optional per-line column shift (e.g. stripped blockquote prefixes) added to reported columns.
     _colOffsets: list[int] | None
+    _locLineIdx: int
+    _locLineStart: int
+    _locLineEnd: int
+    _locCtxSuffix: str
     startLine: int
     config: ParseConfig
     depth: int
@@ -182,6 +190,10 @@ class Stream:
         if colOffsets is not None:
             assert len(colOffsets) == len(lineBreaks) + 1
         self._colOffsets = colOffsets
+        self._locLineIdx = -1
+        self._locLineStart = 0
+        self._locLineEnd = -1
+        self._locCtxSuffix = "" if config.context is None else f" of {config.context}"
         self.startLine = startLine
         self.config = config
         self.depth = depth
@@ -274,15 +286,37 @@ class Stream:
     def loc(self, index: int) -> str:
         """Format `index` as a human-readable `line:col` location (with context if set)."""
         lineBreaks = self._lineBreaks
-        lineIndex = bisect.bisect_left(lineBreaks, index)
+        if self._locLineStart <= index <= self._locLineEnd:
+            lineIndex = self._locLineIdx
+        elif 0 <= self._locLineEnd < index:
+            nxt = self._locLineIdx + 1
+            numBreaks = len(lineBreaks)
+            if nxt < numBreaks and index <= lineBreaks[nxt]:
+                lineIndex = nxt
+                self._locLineIdx = lineIndex
+                self._locLineStart = self._locLineEnd + 1
+                self._locLineEnd = lineBreaks[lineIndex]
+            elif nxt + 1 < numBreaks and index <= lineBreaks[nxt + 1]:
+                lineIndex = nxt + 1
+                self._locLineIdx = lineIndex
+                self._locLineStart = lineBreaks[nxt] + 1
+                self._locLineEnd = lineBreaks[lineIndex]
+            else:
+                lo = nxt + 2 if nxt + 1 < numBreaks else numBreaks
+                lineIndex = bisect.bisect_left(lineBreaks, index, lo)
+                self._locLineIdx = lineIndex
+                self._locLineStart = 0 if lineIndex == 0 else lineBreaks[lineIndex - 1] + 1
+                self._locLineEnd = lineBreaks[lineIndex] if lineIndex < numBreaks else self.length
+        else:
+            lineIndex = bisect.bisect_left(lineBreaks, index)
+            self._locLineIdx = lineIndex
+            self._locLineStart = 0 if lineIndex == 0 else lineBreaks[lineIndex - 1] + 1
+            self._locLineEnd = lineBreaks[lineIndex] if lineIndex < len(lineBreaks) else self.length
         lineNum = lineIndex + self.startLine
-        col = index + 1 if lineIndex == 0 else index - lineBreaks[lineIndex - 1]
+        col = index - self._locLineStart + 1
         if self._colOffsets is not None:
             col += self._colOffsets[lineIndex]
-        ctx = self.config.context
-        if ctx is None:
-            return f"{lineNum}:{col}"
-        return f"{lineNum}:{col} of {ctx}"
+        return f"{lineNum}:{col}{self._locCtxSuffix}"
 
     def skipTo(self, start: int, text: str) -> ResultT[str]:
         """Advance to the next occurrence of `text`, returning the intervening substring or `Err`."""

@@ -82,6 +82,40 @@ class TestUnescapeAndElementFromNode(unittest.TestCase):
         self.assertIsNone(el.lineNumber)
         self.assertIsNone(el.parseContext)
 
+    def test_prebuilt_element_reuse_and_sortAttrs_parity(self) -> None:
+        from bikeshed.h.parser.nodes import sortAttrs  # noqa: PLC0415
+
+        cfg = ParseConfig(rawHtml=False, context="reuse.bs", dfn=True)
+        nodes = list(nodesFromHtml('<div id="x" class="b a" data-z="1&amp;2">[=term=]</div>', cfg, closeElements=True))
+        divNode = nodes[0]
+        self.assertIsInstance(divNode, StartTag)
+        assert isinstance(divNode, StartTag)
+        self.assertIsNotNone(divNode._el)
+        self.assertEqual(
+            list(sortAttrs(divNode)),
+            [
+                ("bs-line-number", "1:1 of reuse.bs"),
+                ("bs-parse-context", "reuse.bs"),
+                ("data-z", "1&#38;2"),
+                ("id", "x"),
+                ("class", "a b"),
+            ],
+        )
+
+        # Building two independent documents from the same parsed node list must clone attached pre-built Elements.
+        _, _, body1 = buildDocument(nodes)
+        _, _, body2 = buildDocument(nodes)
+        div1 = body1.firstChildElement()
+        div2 = body2.firstChildElement()
+        assert div1 is not None and div2 is not None
+        self.assertIsNot(div1, div2)
+        self.assertEqual(div1.get("id"), "x")
+        self.assertEqual(div2.get("id"), "x")
+        self.assertEqual(div1.get("data-z"), "1&2")
+        self.assertEqual(div2.get("data-z"), "1&2")
+        self.assertEqual(div1.classes, {"a", "b"})
+        self.assertEqual(div2.classes, {"a", "b"})
+
 
 class TestTreeBuilderDocumentAndFragment(unittest.TestCase):
     def test_head_body_placement_and_deferred_root_attrs(self) -> None:
@@ -186,6 +220,46 @@ class TestTreeBuilderDocumentAndFragment(unittest.TestCase):
         builder = TreeBuilder(indexed=False, fragment=True)
         with self.assertRaises(TypeError):
             consumeNodes(["not-a-node"], builder)  # type: ignore[list-item]
+
+    def test_open_p_tracking_and_inline_loc_matches_stream_loc(self) -> None:
+        # Exercise same-line, next-line, blank-line (+2), big forward jump, and nested <p> auto-closing.
+        src = (
+            "<p><span>a</span><span>b</span>\n"
+            + "<em>c</em>\n"
+            + "\n"
+            + "<div>d</div>\n"
+            + "\n\n\n\n"
+            + "<p><span>e<hr>f<p>g</p><div>h</div>\n"
+        )
+        cfg = ParseConfig(rawHtml=False)
+        s = Stream(src, config=cfg)
+        with m.newMessageState(fh=io.StringIO(), printMode="plain", dieOn="nothing"):
+            nodes = list(nodesFromHtml(src, cfg, closeElements=True))
+        _, _, body = buildDocument(nodes)
+
+        self.assertEqual([c.tag for c in body.elementChildren()], ["p", "div", "p", "hr", "p", "div"])
+        # Every element's lineNumber from consumeNodes' inline loc cache must match s.loc(node.start) exactly.
+        tagNodes = [n for n in nodes if isinstance(n, (StartTag, SelfClosedTag))]
+        builtEls = list(body.iterElements())[1:]  # exclude <body> itself
+        self.assertEqual(len(builtEls), len(tagNodes))
+        for el, node in zip(builtEls, tagNodes, strict=True):
+            assert node.s is not None
+            self.assertEqual(el.lineNumber, node.s.loc(node.start))
+
+        # Also exercise Stream.loc() on forward jumps, backward jumps, colOffsets, and empty streams.
+        self.assertEqual(s.loc(0), "1:1")
+        self.assertEqual(s.loc(src.index("<div>")), "4:1")
+        self.assertEqual(s.loc(src.index("<hr>")), "9:11")
+        self.assertEqual(s.loc(src.index("<em>")), "2:1")
+
+        sOff = Stream("ab\ncd\n\nef", config=cfg, colOffsets=[2, 4, 0, 1])
+        self.assertEqual(sOff.loc(0), "1:3")
+        self.assertEqual(sOff.loc(3), "2:5")
+        self.assertEqual(sOff.loc(7), "4:2")
+        self.assertEqual(sOff.loc(1), "1:4")
+
+        sEmpty = Stream("", config=cfg)
+        self.assertEqual(sEmpty.loc(0), "1:1")
 
 
 if __name__ == "__main__":

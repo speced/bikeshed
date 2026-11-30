@@ -8,6 +8,7 @@ from enum import Enum
 from ... import config, t
 from ... import messages as m
 from .. import elements
+from ..tree import Element
 from . import macros, preds
 from .indents import findLineEnd, nextLinePos, skipHws
 from .nodes import (
@@ -19,8 +20,7 @@ from .nodes import (
     SafeText,
     SelfClosedTag,
     StartTag,
-    escapeAttr,
-    minimalEscapeAttr,
+    buildElementFromRawAttrs,
 )
 from .preds import charRefs
 from .result import Err, Ok
@@ -132,8 +132,10 @@ metadataXmpEndRe = re.compile(r"</xmp>(.*)")
 
 def isDatablock(tag: StartTag, loc: str) -> str | None:
     """Return the single Bikeshed datablock class on `tag`, or `None` (logging an error if multiple match)."""
-    tag.finalize()
-    types = [x for x in tag.classes if isDatablockClass(x)]
+    classes = tag.getClasses()
+    if not classes:
+        return None
+    types = [x for x in classes if isDatablockClass(x)]
     if len(types) == 0:
         return None
     elif len(types) == 1:
@@ -177,9 +179,10 @@ def parseStartTag(
     # Fast path for attribute-less start tags (e.g. `<p>`, `<li>`, `<code>`, `<var>`).
     if i < length and chars[i] == ">":
         endPos = i + 1
+        el = Element.newEmpty(tagname)
         if tagname in elements.VOID_ELEMENTS:
-            return Ok(SelfClosedTag(s=s, start=start, end=endPos, tag=tagname), endPos)
-        return Ok(StartTag(s=s, start=start, end=endPos, tag=tagname), endPos)
+            return Ok(SelfClosedTag.fromElement(el, s, start, endPos), endPos)
+        return Ok(StartTag.fromElement(el, s, start, endPos), endPos)
 
     # At this point it might be an <org/repo#123> repo link,
     # so guard against that before going further.
@@ -197,15 +200,10 @@ def parseStartTag(
     if attrs is None:
         return Err(start)
 
-    safeAttrs: t.SafeAttrDict = (
-        {k: minimalEscapeAttr(v) if '"' in v else t.SafeAttrStr(v) for k, v in attrs.items()} if attrs else {}
-    )
-
     wsChars = preds.WHITESPACE_CHARS
     while i < length and chars[i] in wsChars:
         i += 1
 
-    el: SelfClosedTag | StartTag
     if i < length and chars[i] == "/":
         if (
             i + 1 < length
@@ -216,8 +214,10 @@ def parseStartTag(
                 or (s.config.rawHtml and tagname in elements.VOID_ELEMENTS)
             )
         ):
-            el = SelfClosedTag(s=s, start=start, end=i + 2, tag=tagname, attrs=safeAttrs)
-            return Ok(el if (s.config.rawHtml or not safeAttrs) else canonicalizeShortcuts(el), i + 2)
+            if attrs and not s.config.rawHtml:
+                canonicalizeShortcuts(tagname, attrs, s, start)
+            domEl = buildElementFromRawAttrs(tagname, attrs) if attrs else Element.newEmpty(tagname)
+            return Ok(SelfClosedTag.fromElement(domEl, s, start, i + 2), i + 2)
         elif tagname in elements.VOID_ELEMENTS:
             m.die(f"Void element (<{tagname}>) with a spurious trailing /.", lineNum=s.loc(start))
             i += 1
@@ -231,11 +231,12 @@ def parseStartTag(
             # Again, just skip it and keep going.
 
     if i < length and chars[i] == ">":
+        if attrs and not s.config.rawHtml:
+            canonicalizeShortcuts(tagname, attrs, s, start)
+        domEl = buildElementFromRawAttrs(tagname, attrs) if attrs else Element.newEmpty(tagname)
         if tagname in elements.VOID_ELEMENTS:
-            el = SelfClosedTag(s=s, start=start, end=i + 1, tag=tagname, attrs=safeAttrs)
-        else:
-            el = StartTag(s=s, start=start, end=i + 1, tag=tagname, attrs=safeAttrs)
-        return Ok(el if (s.config.rawHtml or not safeAttrs) else canonicalizeShortcuts(el), i + 1)
+            return Ok(SelfClosedTag.fromElement(domEl, s, start, i + 1), i + 1)
+        return Ok(StartTag.fromElement(domEl, s, start, i + 1), i + 1)
 
     if i >= length:
         m.die(f"Tag <{tagname}> wasn't closed at end of file.", lineNum=s.loc(start))
@@ -255,11 +256,10 @@ def parseStartTag(
     return Err(start)
 
 
-def canonicalizeShortcuts(el: StartTag | SelfClosedTag) -> StartTag | SelfClosedTag:
-    """Rewrite Bikeshed shorthand attributes (like `export`, `for`, `lt`, and boolean dfn/link types) to canonical `bs-*`/`data-*` names."""
-    attrs = el.attrs
+def canonicalizeShortcuts(tag: str, attrs: dict[str, str], s: Stream, start: int) -> None:
+    """Rewrite Bikeshed shorthand attributes (like `export`, `for`, `lt`, and boolean dfn/link types) to canonical `bs-*`/`data-*` names in place."""
     if not attrs:
-        return el
+        return
     toRename: list[tuple[str, str]] | None = None
     for oldAttr in attrs:
         if (newAttr := ATTR_SHORTCUTS.get(oldAttr)) is not None:
@@ -273,18 +273,17 @@ def canonicalizeShortcuts(el: StartTag | SelfClosedTag) -> StartTag | SelfClosed
 
     # Some of these attrs conflict with existing real attributes on some elements.
     # Instead, limit the search/transforms to the relevant elements.
-    tag = el.tag
     if tag in ("dfn", "h2", "h3", "h4", "h5", "h6"):
         for dfnType, val in attrs.items():
             if dfnType in config.dfnTypes:
                 if val == "":
                     del attrs[dfnType]
-                    attrs["data-dfn-type"] = escapeAttr(dfnType)
+                    attrs["data-dfn-type"] = dfnType
                     break
                 elif dfnType == "type" and val in config.dfnTypes:
                     m.die(
                         f"You used type={val}, which isn't valid. Instead use just {val} as a boolean attribute, or dfn-type={val}.",
-                        lineNum=el.loc,
+                        lineNum=s.loc(start),
                     )
                     del attrs["type"]
                     break
@@ -293,7 +292,7 @@ def canonicalizeShortcuts(el: StartTag | SelfClosedTag) -> StartTag | SelfClosed
         for linkType in attrs:
             if linkType in config.linkTypes:
                 del attrs[linkType]
-                attrs["data-link-type"] = escapeAttr(linkType)
+                attrs["data-link-type"] = linkType
                 break
 
     if tag in ("a", "l", "bs-link"):
@@ -325,8 +324,6 @@ def canonicalizeShortcuts(el: StartTag | SelfClosedTag) -> StartTag | SelfClosed
 
     if tag == "span" and ("bs-attribute-info" in attrs or "bs-dict-member-info" in attrs) and "for" in attrs:
         attrs["bs-for"] = attrs.pop("for")
-
-    return el
 
 
 def parseTagName(s: Stream, start: int) -> ResultT[str]:
@@ -975,8 +972,7 @@ def isMetadataBlock(startTag: StartTag) -> bool:
     """Return True if `startTag` is a `<pre class=metadata>` or `<xmp class=metadata>` opener."""
     if startTag.tag not in ("pre", "xmp"):
         return False
-    startTag.finalize()
-    return "metadata" in startTag.classes
+    return "metadata" in startTag.getClasses()
 
 
 def parseMetadataBlockToEnd(s: Stream, start: int, startTag: StartTag, i: int) -> ResultT[RawElement]:

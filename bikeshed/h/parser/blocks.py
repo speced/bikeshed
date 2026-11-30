@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from ... import messages as m
 from ... import t
 from .. import elements
+from ..tree import Element
 from . import html, lists, macros, markdown
 from .indents import (
     IndentChecker,
@@ -244,8 +245,10 @@ def isBlockHtmlStart(s: Stream, cStart: int, lineEnd: int, blockElements: set[st
             return True
         if isClose:
             entry = s.openEls.getDeepestFromTag("math")
-            if entry is not None and entry.startTag.attrs.get("display", "inline").lower() == "block":
-                return True
+            if entry is not None:
+                disp = entry.startTag.getAttr("display")
+                if disp is not None and disp.lower() == "block":
+                    return True
             return False
         gt = chars.find(">", afterName)
         tagSlice = chars[afterName : gt if gt != -1 else lineEnd]
@@ -1249,7 +1252,7 @@ def parseBlocks(
         if rawKind in ("rule", "dash-line"):
             s.openEls.autoCloseStartAt(s, "hr", line.lineStart)
             s.openEls.verifyDirectParent("hr", lineLoc(s, s.line(line.lineStart)))
-            nodes.append(SelfClosedTag(tag="hr"))
+            nodes.append(SelfClosedTag.fromElement(Element.newEmpty("hr")))
             nodes.append(RawText(text="\n"))
             canStartParagraph = False
             i = nextLinePos(line.lineEnd, length)

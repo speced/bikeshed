@@ -1526,7 +1526,7 @@ def createElement(
     attrs: t.Mapping[str, str | None] | None = None,
     *children: t.NodeT | None,
 ) -> t.ElementT:
-    el = Element(tag, attrs)
+    el = Element(tag, attrs) if attrs else Element.newEmpty(tag)
     if children:
         _attachFreshChildren(el, children)
     return el
@@ -1553,19 +1553,39 @@ class ElementCreationHelper:
             *children: t.NodeT | None,
         ) -> t.ElementT:
             if attrsOrChild is None:
-                el = Element(name)
+                el = Element.newEmpty(name)
                 if children:
                     _attachFreshChildren(el, children)
                 return el
             if isinstance(attrsOrChild, dict):
-                el = Element(name, attrsOrChild)
+                el = Element(name, attrsOrChild) if attrsOrChild else Element.newEmpty(name)
                 if children:
-                    _attachFreshChildren(el, children)
+                    if len(children) == 1 and isinstance(children[0], str):
+                        if children[0]:
+                            el.children.append(children[0])
+                    else:
+                        _attachFreshChildren(el, children)
                 return el
-            if isinstance(attrsOrChild, (Element, str)):
-                el = Element(name)
+            if isinstance(attrsOrChild, str):
+                el = Element.newEmpty(name)
                 if not children:
-                    _attachFreshChildren(el, (attrsOrChild,))
+                    if attrsOrChild:
+                        el.children.append(attrsOrChild)
+                else:
+                    el.appendChild(attrsOrChild, *children, allowEmpty=True)
+                return el
+            if isinstance(attrsOrChild, Element):
+                el = Element.newEmpty(name)
+                if not children:
+                    if attrsOrChild.parent is not None:
+                        attrsOrChild.remove()
+                    el.children.append(attrsOrChild)
+                    attrsOrChild.parent = el
+                    attrsOrChild._prevEl = None
+                    attrsOrChild._nextEl = None
+                    attrsOrChild._sibOrder = 1.0
+                    el._firstChildEl = attrsOrChild
+                    el._lastChildEl = attrsOrChild
                 else:
                     el.appendChild(attrsOrChild, *children, allowEmpty=True)
                 return el

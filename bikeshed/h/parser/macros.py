@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from ... import constants, t
 from ... import messages as m
-from .nodes import ParserNode, RawText, StartTag, TagStack, unescapeAttr
+from .nodes import ParserNode, RawText, StartTag, TagStack
 from .result import Err, Ok
 from .stream import Stream
 
@@ -50,7 +50,8 @@ def resolveBsMacro(
     openEls: TagStack | None = None,
 ) -> ResolvedBsMacro:
     """Resolve `<bs-macro>` attributes and body into a child `Stream` for the macro value or fallback."""
-    rawName = unescapeAttr(startTag.attrs["name"]).strip() if "name" in startTag.attrs else ""
+    rawNameAttr = startTag.getAttr("name")
+    rawName = rawNameAttr.strip() if rawNameAttr is not None else ""
     if not rawName:
         m.die("<bs-macro> element requires a 'name' attribute.", lineNum=startTag.loc)
         return ResolvedBsMacro(kind="empty")
@@ -87,7 +88,7 @@ def resolveBsMacro(
         )
         return ResolvedBsMacro(kind="fallback", stream=sub)
 
-    if macroText is None and "optional" not in startTag.attrs:
+    if macroText is None and not startTag.hasAttr("optional"):
         m.die(
             f'Found unmatched <bs-macro name="{rawName}">. Correct the macro name, add fallback content, or add an `optional` attribute.',
             lineNum=startTag.loc,

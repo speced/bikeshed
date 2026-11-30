@@ -20,7 +20,6 @@ from .nodes import (
     SafeText,
     SelfClosedTag,
     StartTag,
-    escapeAttr,
 )
 from .result import Err, Ok, isOk
 from .stream import Stream
@@ -829,9 +828,9 @@ def parseNode(
         el, i, _ = markdown.parseFencedCodeBlock(s, start, atLineStart=atLineStart)
         if el is not None:
             if blockType := html.isDatablock(el.startTag, s.loc(i)):
-                el.startTag.attrs["bs-datablock-type"] = escapeAttr(blockType)
+                el.startTag.setAttr("bs-datablock-type", blockType)
                 return Ok(el, i)
-            if cfg.css and "prod" in el.startTag.classes:
+            if cfg.css and "prod" in el.startTag.getClasses():
                 bodyNodes = css.parseCSSProductionGrammarInText(s, s.nextLineStart(start), el.data)
                 return Ok([el.startTag, *bodyNodes, EndTag.fromStream(s, i, i, el.startTag)], i)
             return Ok(el, i)
@@ -944,9 +943,9 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
             if nodes is not None:
                 return Ok(nodes, i)
             else:
-                startTag.tag = "span"
-                if "data-link-type" in startTag.attrs:
-                    startTag.attrs["bs-link-type"] = startTag.attrs.pop("data-link-type")
+                startTag.setTag("span")
+                if (linkType := startTag.popAttr("data-link-type")) is not None:
+                    startTag.setAttr("bs-link-type", linkType)
         if startTag.tag == "bs-macro" and not s.inOpaqueElement():
             return parseBsMacro(s, startTag, i)
         el: ParserNode | None
@@ -954,7 +953,7 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
             # Stash the HTML `<title>` text in an attribute so later pipeline stages can inspect it cleanly.
             text, endI, _ = html.parseTitleToEnd(s, i)
             if text is not None:
-                startTag.attrs["bs-title-contents"] = escapeAttr(text)
+                startTag.setAttr("bs-title-contents", text)
                 el = RawElement.fromStream(s, start, endI, startTag, "")
                 return Ok(el, endI)
             else:
@@ -983,16 +982,16 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
                 text, i, _ = html.parseDatablockPreToEnd(s, i)
                 if text is None:
                     return Err(start)
-                if "bs-macros" in startTag.attrs:
+                if startTag.hasAttr("bs-macros"):
                     text = macros.replaceMacrosInText(text, s.config.macros, s, start, context="<pre> contents")
-                startTag.attrs["bs-datablock-type"] = escapeAttr(blockType)
+                startTag.setAttr("bs-datablock-type", blockType)
                 el = SafeElement.fromStream(s, start, i, startTag, text)
                 return Ok(el, i)
             else:
                 return Ok(startTag, i)
         elif startTag.tag in ("script", "style"):
             text, i, _ = html.parseRawElementToEnd(s, i, startTag.tag)
-            if "bs-macros" in startTag.attrs:
+            if startTag.hasAttr("bs-macros"):
                 text = macros.replaceMacrosInText(
                     text,
                     s.config.macros,
@@ -1001,21 +1000,21 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
                     context=f"<{startTag.tag}> contents",
                 )
             if blockType := html.isDatablock(startTag, s.loc(i)):
-                startTag.attrs["bs-datablock-type"] = escapeAttr(blockType)
+                startTag.setAttr("bs-datablock-type", blockType)
             el = RawElement.fromStream(s, start, i, startTag, text)
             return Ok(el, i)
         elif startTag.tag == "xmp":
             # Rewrite deprecated `<xmp>` to `<pre bs-was-xmp>` with HTML-escaped body.
-            startTag.tag = "pre"
-            startTag.attrs["bs-was-xmp"] = ""
+            startTag.setTag("pre")
+            startTag.setAttr("bs-was-xmp", "")
             bodyStart = i
             text, i, _ = html.parseRawElementToEnd(s, i, "xmp")
-            hasMacros = "bs-macros" in startTag.attrs
+            hasMacros = startTag.hasAttr("bs-macros")
             if hasMacros:
                 text = macros.replaceMacrosInText(text, s.config.macros, s, start, context="<xmp> contents")
             if blockType := html.isDatablock(startTag, s.loc(i)):
-                startTag.attrs["bs-datablock-type"] = escapeAttr(blockType)
-            elif s.config.css and "prod" in startTag.classes:
+                startTag.setAttr("bs-datablock-type", blockType)
+            elif s.config.css and "prod" in startTag.getClasses():
                 bodyNodes = css.parseCSSProductionGrammarInText(s, bodyStart, text, exactOffsets=not hasMacros)
                 return Ok([startTag, *bodyNodes, EndTag.fromStream(s, i, i, startTag)], i)
             el = SafeElement.fromStream(s, start, i, startTag, text)
@@ -1101,8 +1100,7 @@ def parseLToEnd(s: Stream, start: int, lTag: StartTag) -> ResultT[ParserNode | l
         return Err(start)
 
     # Transfer any <l> attributes to the autolink start tag
-    for k, v in lTag.attrs.items():
-        realStart.attrs[k] = v
+    lTag.transferAttrsTo(realStart)
 
     # Now just return the autolink, but with cursor set past the </l>
     return Ok(nodes, i)

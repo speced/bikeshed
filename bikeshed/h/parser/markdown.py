@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from ... import messages as m
 from ... import t
 from .. import elements
+from ..tree import Element
 from .html import CharRefContext, isDatablockClass, parseCharRef
 from .nodes import (
     EmphDelim,
@@ -22,7 +23,6 @@ from .nodes import (
     SelfClosedTag,
     StartTag,
     TagNodeT,
-    escapeAttr,
     isInlineTag,
 )
 from .preds import isControl, isWhitespace
@@ -173,7 +173,7 @@ def _resolveDelimFrame(
         closer.count -= useDelims
 
         assert foundOpener.delim.s is not None and closer.delim.s is not None
-        startTag = StartTag.fromStream(foundOpener.delim.s, openStart, openEnd, tagName)
+        startTag = StartTag.fromElement(Element.newEmpty(tagName), foundOpener.delim.s, openStart, openEnd)
         endTag = EndTag.fromStream(closer.delim.s, closeStart, closeEnd, startTag)
         openTagsAfter.setdefault(foundOpener.nodeIdx, []).append(startTag)
         closeTagsBefore.setdefault(closer.nodeIdx, []).append(endTag)
@@ -482,13 +482,10 @@ def parseCodeSpan(s: Stream, start: int) -> ResultT[list[ParserNode]]:
         # (So you can put ticks at the start/end of your code span.)
         text = text[1:-1]
 
-    startTag = StartTag.fromStream(
-        s,
-        start,
-        contentStart,
-        "code",
-        {"bs-autolink-syntax": escapeAttr(f"{ticks}{text}{ticks}"), "bs-opaque": ""},
-    )
+    codeEl = Element.newEmpty("code")
+    codeEl.bsAutolinkSyntax = f"{ticks}{text}{ticks}"
+    codeEl.rareBs = {"bs-opaque": ""}
+    startTag = StartTag.fromElement(codeEl, s, start, contentStart)
     content = SafeText.fromStream(s, contentStart, contentEnd, text)
     endTag = EndTag.fromStream(s, contentEnd, i, startTag)
     return Ok([startTag, content, endTag], i)
@@ -545,14 +542,15 @@ def parseFencedCodeBlock(s: Stream, start: int, *, atLineStart: bool = False) ->
         contents += match.group(0)
 
     # At this point i is past the end of the code block.
-    tag = StartTag.fromStream(s, start, start, "pre")
+    preEl = Element.newEmpty("pre")
     if infoString:
-        tag.attrs["bs-infostring"] = escapeAttr(infoString)
+        preEl.rareBs = {"bs-infostring": infoString}
         lang = infoString.split(" ")[0]
         if isDatablockClass(lang) or lang == "prod":
-            tag.classes.add(lang)
+            preEl.classes = {lang}
         else:
-            tag.classes.add(f"language-{lang}")
+            preEl.classes = {f"language-{lang}"}
+    tag = StartTag.fromElement(preEl, s, start, start)
     el = SafeElement.fromStream(s, start, i, tag, contents)
     return Ok(el, i)
 
@@ -567,7 +565,8 @@ def parseMarkdownLink(
     startingSigil = "["
     endingSigil = "](...)"
 
-    startTag = StartTag.fromStream(s, start, linkTextStart, "a")
+    linkEl = Element.newEmpty("a")
+    startTag = StartTag.fromElement(linkEl, s, start, linkTextStart)
 
     # At this point, we're still not committed to this being
     # an autolink, so it should silently fail.
@@ -599,10 +598,8 @@ def parseMarkdownLink(
         middleBit = RawText.fromStream(s, linkTextEnd, linkDestStart)
         return Ok([openingSquare, *nodes, middleBit], linkDestStart)
     dest, title = result
-    startTag.attrs["href"] = escapeAttr(dest)
-    startTag.attrs["bs-autolink-syntax"] = escapeAttr(s.slice(start, nodeEnd))
-    if title:
-        startTag.attrs["title"] = escapeAttr(title)
+    linkEl.attrs = {"href": dest, "title": title} if title else {"href": dest}
+    linkEl.bsAutolinkSyntax = s.slice(start, nodeEnd)
     endTag = EndTag.fromStream(s, nodeEnd - 1, nodeEnd, startTag)
     return Ok([startTag, *nodes, *virtualEndTags, endTag], nodeEnd)
 

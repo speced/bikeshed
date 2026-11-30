@@ -794,7 +794,19 @@ class Element:
                     child.remove()
                 pChildren.append(child)
                 child.parent = self
-                self._linkAppendEl(child)
+                last = self._lastChildEl
+                if last is None:
+                    self._firstChildEl = child
+                    self._lastChildEl = child
+                    child._prevEl = None
+                    child._nextEl = None
+                    child._sibOrder = 1.0
+                else:
+                    last._nextEl = child
+                    child._prevEl = last
+                    child._nextEl = None
+                    self._lastChildEl = child
+                    child._sibOrder = last._sibOrder + 1.0
                 if idx is not None:
                     idx.attachSubtree(child)
                 ret = child
@@ -1410,10 +1422,8 @@ class DocumentIndex:
         self.dirtyLangClass = False
         self.registerDuringBuild(root)
 
-    def registerDuringBuild(self, el: Element) -> None:
-        """Register a freshly created element in strict pre-order during `buildDocument`."""
-        el.index = self
-        self.byTag[el._tag][el] = None
+    def registerAttrsDuringBuild(self, el: Element) -> None:
+        """Register an element's classes, attrs, and rareBs during `buildDocument` (tag/index already set)."""
         classes = el.classes
         if classes:
             byClass = self.byClass
@@ -1423,19 +1433,22 @@ class DocumentIndex:
                     self.langClassEls[el] = None
         attrs = el.attrs
         if attrs:
-            if "id" in attrs:
-                idVal = attrs["id"]
+            idVal = attrs.get("id")
+            if idVal is not None:
                 idBucket = self.byId.get(idVal)
                 if idBucket is None:
                     self.byId[idVal] = {el: None}
                 else:
                     idBucket[el] = None
                     self.dupeIds.add(idVal)
-            indexedAttrs = INDEXED_ATTRS
-            byAttr = self.byAttr
-            for k in attrs:
-                if k in indexedAttrs:
-                    byAttr[k][el] = None
+                if len(attrs) == 1:
+                    attrs = None
+            if attrs:
+                indexedAttrs = INDEXED_ATTRS
+                byAttr = self.byAttr
+                for k in attrs:
+                    if k in indexedAttrs:
+                        byAttr[k][el] = None
         rareBs = el.rareBs
         if rareBs:
             indexedBs = INDEXED_BS_ATTRS
@@ -1443,6 +1456,13 @@ class DocumentIndex:
             for k in rareBs:
                 if k in indexedBs:
                     byBs[k][el] = None
+
+    def registerDuringBuild(self, el: Element) -> None:
+        """Register a freshly created element in strict pre-order during `buildDocument`."""
+        el.index = self
+        self.byTag[el._tag][el] = None
+        if el.classes or el.attrs or el.rareBs:
+            self.registerAttrsDuringBuild(el)
 
     def attachSubtree(self, root: Element) -> None:
         """Attach `root` and all its descendants to this index."""
@@ -1480,8 +1500,8 @@ class DocumentIndex:
 
             attrs = node.attrs
             if attrs:
-                if "id" in attrs:
-                    idVal = attrs["id"]
+                idVal = attrs.get("id")
+                if idVal is not None:
                     byId = self.byId
                     ib = byId.get(idVal)
                     if ib is None:
@@ -1490,14 +1510,17 @@ class DocumentIndex:
                         ib[node] = None
                         self.dupeIds.add(idVal)
                         self.dirtyIds.add(idVal)
-                byAttr = self.byAttr
-                dirtyAttrs = self.dirtyAttrs
-                for k in attrs:
-                    if k in indexedAttrs:
-                        ab = byAttr[k]
-                        ab[node] = None
-                        if len(ab) > 1:
-                            dirtyAttrs.add(k)
+                    if len(attrs) == 1:
+                        attrs = None
+                if attrs:
+                    byAttr = self.byAttr
+                    dirtyAttrs = self.dirtyAttrs
+                    for k in attrs:
+                        if k in indexedAttrs:
+                            ab = byAttr[k]
+                            ab[node] = None
+                            if len(ab) > 1:
+                                dirtyAttrs.add(k)
 
             rareBs = node.rareBs
             if rareBs:
