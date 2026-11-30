@@ -256,9 +256,31 @@ def parseStartTag(
     return Err(start)
 
 
+_NON_SHORTCUT_ATTRS = frozenset(
+    (
+        "class",
+        "id",
+        "href",
+        "src",
+        "style",
+        "rel",
+        "alt",
+        "colspan",
+        "rowspan",
+        "role",
+        "aria-label",
+        "lang",
+        "dir",
+        "tabindex",
+    ),
+)
+
+
 def canonicalizeShortcuts(tag: str, attrs: dict[str, str], s: Stream, start: int) -> None:
     """Rewrite Bikeshed shorthand attributes (like `export`, `for`, `lt`, and boolean dfn/link types) to canonical `bs-*`/`data-*` names in place."""
     if not attrs:
+        return
+    if len(attrs) == 1 and next(iter(attrs)) in _NON_SHORTCUT_ATTRS:
         return
     toRename: list[tuple[str, str]] | None = None
     for oldAttr in attrs:
@@ -345,6 +367,8 @@ def parseAttributeList(s: Stream, start: int) -> ResultT[dict[str, str]]:
     chars = s.chars
     length = s.length
     wsChars = preds.WHITESPACE_CHARS
+    asciiAttrChars = _ASCII_ATTRNAME_CHARS
+    asciiAttrMatch = _ASCII_ATTRNAME_RE.match
     rawHtml = s.config.rawHtml
     i = start
     while i < length and chars[i] in wsChars:
@@ -368,11 +392,50 @@ def parseAttributeList(s: Stream, start: int) -> ResultT[dict[str, str]]:
                     )
                     continue
                 attrs[k] = v
-        elif ch in _ASCII_ATTRNAME_CHARS or (ch >= "\xb7" and preds.isAttrNameChar(ch)):
-            attr, i, _ = parseAttribute(s, i)
-            if attr is None:
-                break
-            attrName, attrValue = attr
+        elif ch in asciiAttrChars or (ch >= "\xb7" and preds.isAttrNameChar(ch)):
+            if ch in asciiAttrChars:
+                match = asciiAttrMatch(chars, i)
+                assert match is not None
+                nameEnd = match.end()
+                if nameEnd < length and chars[nameEnd] >= "\xb7":
+                    attr, i, _ = parseAttribute(s, i)
+                    if attr is None:
+                        break
+                    attrName, attrValue = attr
+                else:
+                    attrName = chars[i:nameEnd]
+                    j = nameEnd
+                    while j < length and chars[j] in wsChars:
+                        j += 1
+                    if j < length and chars[j] == "=":
+                        j += 1
+                        while j < length and chars[j] in wsChars:
+                            j += 1
+                        if j < length and (chars[j] == '"' or chars[j] == "'"):
+                            qCh = chars[j]
+                            vStart = j + 1
+                            qEnd = chars.find(qCh, vStart)
+                            if qEnd != -1 and chars.find("&", vStart, qEnd) == -1:
+                                attrValue = chars[vStart:qEnd]
+                                i = qEnd + 1
+                            else:
+                                attr, i, _ = parseAttribute(s, i)
+                                if attr is None:
+                                    break
+                                attrName, attrValue = attr
+                        else:
+                            attr, i, _ = parseAttribute(s, i)
+                            if attr is None:
+                                break
+                            attrName, attrValue = attr
+                    else:
+                        attrValue = ""
+                        i = nameEnd
+            else:
+                attr, i, _ = parseAttribute(s, i)
+                if attr is None:
+                    break
+                attrName, attrValue = attr
             if attrName in attrs:
                 if rawHtml:
                     wsStart = i
@@ -661,7 +724,7 @@ def parseEndTag(s: Stream, start: int) -> ResultT[EndTag]:
         if end < length and chars[end] == ">":
             tagname = chars[i:end].lower()
             if tagname not in elements.VOID_ELEMENTS:
-                return Ok(EndTag(s=s, start=start, end=end + 1, tag=tagname), end + 1)
+                return Ok(EndTag.fromParts(s, start, end + 1, tagname), end + 1)
 
     # committed now
 

@@ -31,7 +31,6 @@ AUTOLINK_ELEMENT_RE = re.compile(r".*?(?=\||}>)", flags=re.DOTALL)
 SHORTHAND_VARIABLE_RE = re.compile(r"\|(\w(?:[\w\s-]*\w)?)\|")
 
 _LINK_HTML_ESCAPE_RE = re.compile(r"&[\w\d#]+;")
-_LINK_WS_RE = re.compile(r"\s+")
 
 AUTOLINK_BIBLIO_RE = re.compile(r"(!?)([\w.+-]+)((?:\s+\w+)*)(?=\||\]\])")
 AUTOLINK_SECTION_RE = re.compile(
@@ -71,19 +70,63 @@ def _foldLinkWs(text: str) -> str:
     """Strip outer whitespace and collapse internal whitespace runs to single spaces."""
     if not text:
         return text
-    if text[0].isspace() or text[-1].isspace():
-        text = text.strip()
-    if (
-        "\n" in text
-        or "\t" in text
-        or "  " in text
-        or not text.isascii()
-        or "\r" in text
-        or "\x0b" in text
-        or "\x0c" in text
-    ):
-        text = _LINK_WS_RE.sub(" ", text)
-    return text
+    return " ".join(text.split())
+
+
+def _parseSimpleLinkInfo(
+    s: Stream,
+    innerStart: int,
+    startSigil: str,
+    endSigil: str,
+) -> tuple[str, str, str | None, str | None, int] | None:
+    """Fast-path target parser for simple `for/lt!!type` autolinks, returning `(innerText, lt, linkFor, linkType, innerEnd)`."""
+    start = innerStart - len(startSigil)
+    chars = s.chars
+    endPos = chars.find(endSigil, innerStart)
+    pipePos = chars.find("|", innerStart, endPos if endPos != -1 else s.length)
+    innerEnd = pipePos if pipePos != -1 else endPos
+    innerText = "" if innerEnd == -1 else chars[innerStart:innerEnd]
+    if innerEnd == -1 or innerText.count("\n") > 1:
+        m.die(
+            f"{startSigil}...{endSigil} autolink was opened, but couldn't find {endSigil} or | on the same or next line. Either close your autolink, or escape the initial {startSigil[0]} as &bs{startSigil[0]};",
+            lineNum=s.loc(start),
+        )
+        return None
+
+    if s.config.macrosInAutolinks and "[" in innerText:
+        lt = replaceMacrosInText(
+            text=innerText,
+            macros=s.config.macros,
+            s=s,
+            start=innerStart,
+            context=startSigil + innerText + endSigil,
+        )
+    else:
+        lt = innerText
+
+    if "&" in lt and _LINK_HTML_ESCAPE_RE.search(lt):
+        m.die(
+            "Saw an HTML escape in the link-data portion of an autolink. Use raw characters, or switch to the HTML syntax.",
+            lineNum=s.loc(start),
+        )
+
+    linkFor: str | None = None
+    linkType: str | None = None
+    if "/" in lt:
+        linkFor, _, lt = lt.rpartition("/")
+        linkFor = "/" if linkFor == "" else " ".join(linkFor.split())
+    if "!!" in lt:
+        lt, _, linkType = lt.partition("!!")
+        linkType = linkType.strip()
+    if lt:
+        lt = " ".join(lt.split())
+
+    if linkFor and linkFor.startswith("\\[["):
+        linkFor = linkFor[1:]
+    if lt and lt.startswith("\\[["):
+        lt = lt[1:]
+
+    return innerText, lt, linkFor, linkType, innerEnd
 
 
 def parseLinkInfo(
@@ -94,28 +137,22 @@ def parseLinkInfo(
     infoRe: t.Pattern,
 ) -> ResultT[LinkData]:
     """Parse the `for/lt!!type` target portion of an autolink shorthand up to `|` or `endSigil`."""
-    start = innerStart - len(startSigil)
     if infoRe in _SIMPLE_LINK_INFO_RES:
-        chars = s.chars
-        endPos = chars.find(endSigil, innerStart)
-        pipePos = chars.find("|", innerStart, endPos if endPos != -1 else s.length)
-        innerEnd = pipePos if pipePos != -1 else endPos
-        innerText = "" if innerEnd == -1 else chars[innerStart:innerEnd]
-        if innerEnd == -1 or innerText.count("\n") > 1:
-            m.die(
-                f"{startSigil}...{endSigil} autolink was opened, but couldn't find {endSigil} or | on the same or next line. Either close your autolink, or escape the initial {startSigil[0]} as &bs{startSigil[0]};",
-                lineNum=s.loc(start),
-            )
+        parsed = _parseSimpleLinkInfo(s, innerStart, startSigil, endSigil)
+        if parsed is None:
             return Err(innerStart)
-    else:
-        match, innerEnd, _ = s.searchRe(innerStart, infoRe)
-        if match is None or match[0].count("\n") > 1:
-            m.die(
-                f"{startSigil}...{endSigil} autolink was opened, but couldn't find {endSigil} or | on the same or next line. Either close your autolink, or escape the initial {startSigil[0]} as &bs{startSigil[0]};",
-                lineNum=s.loc(start),
-            )
-            return Err(innerStart)
-        innerText = match[0]
+        _, lt, linkFor, linkType, innerEnd = parsed
+        return Ok(LinkData(lt, linkFor, linkType), innerEnd)
+
+    start = innerStart - len(startSigil)
+    match, innerEnd, _ = s.searchRe(innerStart, infoRe)
+    if match is None or match[0].count("\n") > 1:
+        m.die(
+            f"{startSigil}...{endSigil} autolink was opened, but couldn't find {endSigil} or | on the same or next line. Either close your autolink, or escape the initial {startSigil[0]} as &bs{startSigil[0]};",
+            lineNum=s.loc(start),
+        )
+        return Err(innerStart)
+    innerText = match[0]
 
     if s.config.macrosInAutolinks and "[" in innerText:
         lt = replaceMacrosInText(
@@ -139,20 +176,13 @@ def parseLinkInfo(
     linkType = None
     if "/" in lt:
         linkFor, _, lt = lt.rpartition("/")
-        if linkFor == "":
-            linkFor = "/"
-        else:
-            linkFor = _foldLinkWs(linkFor)
+        linkFor = "/" if linkFor == "" else " ".join(linkFor.split())
     if "!!" in lt:
         lt, _, linkType = lt.partition("!!")
         linkType = linkType.strip()
-    lt = _foldLinkWs(lt)
+    if lt:
+        lt = " ".join(lt.split())
 
-    # Even tho you no longer *need* to escape [[..]] in links
-    # (used for WebIDL private slots), the parser still *allows*
-    # it, and graciously/silently handles the unnecessary escape.
-    # The one exception is if it's link details, since they're not
-    # parsed normally, so we need to fix it right here.
     if linkFor and linkFor.startswith("\\[["):
         linkFor = linkFor[1:]
     if lt and lt.startswith("\\[["):
@@ -257,22 +287,27 @@ def _finishAutolink(
         nodeEnd = innerEnd + len(endSigil)
     if nodes is None:
         middleText: ParserNode = (
-            RawText(s=s, start=innerStart, end=innerEnd, text=visibleText)
+            RawText.fromParts(s, innerStart, innerEnd, visibleText)
             if rawVisibleText or ("<" not in visibleText and "&" not in visibleText)
             else SafeText(s=s, start=innerStart, end=innerEnd, text=visibleText)
         )
-        endTag = EndTag(s=s, start=innerEnd, end=nodeEnd, tag=startTag.tag, startTag=startTag)
+        endTag = EndTag.fromParts(s, innerEnd, nodeEnd, startTag.tag, startTag)
         startTag.endTag = endTag
-        nodes = [startTag, middleText, endTag]
-    if wrapCode is not None:
-        codeEndTag = EndTag(s=s, start=nodeEnd, end=nodeEnd, tag=wrapCode.tag, startTag=wrapCode)
+        if wrapCode is not None:
+            codeEndTag = EndTag.fromParts(s, nodeEnd, nodeEnd, wrapCode.tag, wrapCode)
+            wrapCode.endTag = codeEndTag
+            nodes = [wrapCode, startTag, middleText, endTag, codeEndTag]
+        else:
+            nodes = [startTag, middleText, endTag]
+    elif wrapCode is not None:
+        codeEndTag = EndTag.fromParts(s, nodeEnd, nodeEnd, wrapCode.tag, wrapCode)
         wrapCode.endTag = codeEndTag
         nodes = [wrapCode, *nodes, codeEndTag]
     if wrapTicks:
         nodes = [
-            RawText(s=s, start=startTag.start, end=startTag.start, text="`"),
+            RawText.fromParts(s, startTag.start, startTag.start, "`"),
             *nodes,
-            RawText(s=s, start=nodeEnd, end=nodeEnd, text="`"),
+            RawText.fromParts(s, nodeEnd, nodeEnd, "`"),
         ]
     return Ok(nodes, nodeEnd)
 
@@ -296,11 +331,17 @@ def _parseSimpleAutolink(
         return Err(start)
     innerStart = start + 2
 
-    data, innerEnd, _ = parseLinkInfo(s, innerStart, startSigil, endSigil, infoRe)
-    if data is None:
-        return Err(start)
-    innerText = chars[innerStart:innerEnd]
-    lt, linkFor, linkType = data.lt, data.lfor, data.ltype
+    if infoRe in _SIMPLE_LINK_INFO_RES:
+        parsed = _parseSimpleLinkInfo(s, innerStart, startSigil, endSigil)
+        if parsed is None:
+            return Err(start)
+        innerText, lt, linkFor, linkType, innerEnd = parsed
+    else:
+        data, innerEnd, _ = parseLinkInfo(s, innerStart, startSigil, endSigil, infoRe)
+        if data is None:
+            return Err(start)
+        innerText = chars[innerStart:innerEnd]
+        lt, linkFor, linkType = data.lt, data.lfor, data.ltype
 
     if linkType is not None and linkType != allowedType:
         m.die(
@@ -308,15 +349,13 @@ def _parseSimpleAutolink(
             lineNum=s.loc(start),
         )
 
-    startTag = _buildAutolinkStartTag(
-        s,
-        start,
-        start + startTagEndOffset,
-        linkType=allowedType,
-        lt=lt,
-        linkFor=linkFor,
-        autolinkSyntax=startSigil + innerText + endSigil,
-    )
+    el = Element.newEmpty("a")
+    el.attrs = {"data-link-type": allowedType}
+    el.bsLt = lt
+    el.bsAutolinkSyntax = startSigil + innerText + endSigil
+    if linkFor is not None:
+        el.bsLinkFor = linkFor
+    startTag = StartTag.fromElement(el, s, start, start + startTagEndOffset)
     codeTag = StartTag.fromElement(Element.newEmpty("code"), s, start, start) if wrapCode else None
     return _finishAutolink(
         s,
@@ -393,22 +432,22 @@ def parseAutolinkIdl(
     generateResults: ResultGeneratorFn,
 ) -> ResultT[list[ParserNode]]:
     """Parse a `{{Interface}}` or `{{Interface/member|text}}` WebIDL autolink wrapped in `<code class=idl>`."""
-    if s.slice(start, start + 2) != "{{":
+    chars = s.chars
+    if chars[start : start + 2] != "{{":
         return Err(start)
     innerStart = start + 2
 
-    data, innerEnd, _ = parseLinkInfo(s, innerStart, "{{", "}}", AUTOLINK_IDL_RE)
-    if data is None:
+    parsed = _parseSimpleLinkInfo(s, innerStart, "{{", "}}")
+    if parsed is None:
         return Err(start)
-    innerText = s.slice(innerStart, innerEnd)
-    for badChar in ("{", "}"):
-        if badChar in innerText:
-            m.die(
-                f"IDL autolink ({{{{...}}}}) contained a {badChar} in its data section, or meant to close itself and didn't do so correctly. If this was not meant to be an autolink, escape it or close it; if it was, switch to the manual <a> syntax to include this character.",
-                lineNum=s.loc(start),
-            )
-            return Err(start)
-    lt, linkFor, linkType = data.lt, data.lfor, data.ltype
+    innerText, lt, linkFor, linkType, innerEnd = parsed
+    if "{" in innerText or "}" in innerText:
+        badChar = "{" if "{" in innerText else "}"
+        m.die(
+            f"IDL autolink ({{{{...}}}}) contained a {badChar} in its data section, or meant to close itself and didn't do so correctly. If this was not meant to be an autolink, escape it or close it; if it was, switch to the manual <a> syntax to include this character.",
+            lineNum=s.loc(start),
+        )
+        return Err(start)
 
     if linkType is None:
         linkType = "idl"
@@ -426,15 +465,13 @@ def parseAutolinkIdl(
     else:
         visibleText = lt
 
-    startTag = _buildAutolinkStartTag(
-        s,
-        start,
-        start + 1,
-        linkType=linkType,
-        lt=lt,
-        linkFor=linkFor,
-        autolinkSyntax="{{" + innerText + "}}",
-    )
+    el = Element.newEmpty("a")
+    el.attrs = {"data-link-type": linkType}
+    el.bsLt = lt
+    el.bsAutolinkSyntax = "{{" + innerText + "}}"
+    if linkFor is not None:
+        el.bsLinkFor = linkFor
+    startTag = StartTag.fromElement(el, s, start, start + 1)
     codeEl = Element.newEmpty("code")
     codeEl.classes = {"idl"}
     codeEl.bsNohighlight = True
@@ -569,8 +606,8 @@ def parseShorthandVariable(s: Stream, start: int) -> ResultT[list[ParserNode]]:
     varEl = Element.newEmpty("var")
     varEl.bsAutolinkSyntax = match[0]
     startTag = StartTag.fromElement(varEl, s, start, start + 1)
-    contents = RawText(s=s, start=start + 1, end=nodeEnd - 1, text=chars[start + 1 : nodeEnd - 1])
-    endTag = EndTag(s=s, start=nodeEnd - 1, end=nodeEnd, tag="var", startTag=startTag)
+    contents = RawText.fromParts(s, start + 1, nodeEnd - 1, chars[start + 1 : nodeEnd - 1])
+    endTag = EndTag.fromParts(s, nodeEnd - 1, nodeEnd, "var", startTag)
     startTag.endTag = endTag
     return Ok([startTag, contents, endTag], nodeEnd)
 
