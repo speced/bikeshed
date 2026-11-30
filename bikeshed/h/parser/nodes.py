@@ -267,24 +267,34 @@ class RawText(Text):
         return self.text
 
     @classmethod
+    def fromParts(cls, s: Stream | None, start: int, end: int, text: str) -> RawText:
+        """Fast-path constructor bypassing dataclass `__init__` on hot parser paths."""
+        node = object.__new__(cls)
+        node.s = s
+        node.start = start
+        node.end = end
+        node.text = text
+        return node
+
+    @classmethod
     def fromStream(cls, s: Stream, start: int, end: int, text: str | None = None) -> t.Self:
         """Construct a `RawText` node tied to `s[start:end]` (or explicit `text`)."""
-        return cls(
-            s=s,
-            start=start,
-            end=end,
-            text=s.chars[start:end] if text is None else text,
-        )
+        node = object.__new__(cls)
+        node.s = s
+        node.start = start
+        node.end = end
+        node.text = s.chars[start:end] if text is None else text
+        return node
 
     @classmethod
     def fromSafeText(cls, node: SafeText) -> t.Self:
         """Convert a `SafeText` node into an already-escaped `RawText` node."""
-        return cls(
-            s=node.s,
-            start=node.start,
-            end=node.end,
-            text=str(node),
-        )
+        out = object.__new__(cls)
+        out.s = node.s
+        out.start = node.start
+        out.end = node.end
+        out.text = str(node)
+        return out
 
     def curlifyApostrophes(self, lastNode: ParserNode | None) -> RawText:
         """Convert straight apostrophes in contractions and possessives (including after `</var>`) to `’`."""
@@ -597,17 +607,37 @@ class EndTag(ParserNode):
     startTag: StartTag | None = None
 
     @classmethod
+    def fromParts(
+        cls,
+        s: Stream | None,
+        start: int,
+        end: int,
+        tag: str,
+        startTag: StartTag | None = None,
+    ) -> EndTag:
+        """Fast-path constructor bypassing dataclass `__init__` on hot parser paths."""
+        node = object.__new__(cls)
+        node.s = s
+        node.start = start
+        node.end = end
+        node.tag = tag
+        node.startTag = startTag
+        return node
+
+    @classmethod
     def fromStream(cls, s: Stream, start: int, end: int, tag: str | StartTag) -> t.Self:
         """Construct an `EndTag` tied to `s[start:end]`, linking `tag.endTag` when given a `StartTag`."""
-        endTag = cls(
-            s=s,
-            start=start,
-            end=end,
-            tag=tag if isinstance(tag, str) else tag.tag,
-            startTag=tag if isinstance(tag, StartTag) else None,
-        )
+        endTag = object.__new__(cls)
+        endTag.s = s
+        endTag.start = start
+        endTag.end = end
         if isinstance(tag, StartTag):
+            endTag.tag = tag.tag
+            endTag.startTag = tag
             tag.endTag = endTag
+        else:
+            endTag.tag = tag
+            endTag.startTag = None
         return endTag
 
     def __str__(self) -> str:
@@ -773,10 +803,13 @@ class TagStack:
     # O(1) counters kept in sync by pushEntry/popEntry to avoid linear scans on hot parser paths.
     _opaqueCount: int = 0
     _prodCount: int = 0
+    _containerCount: int = 0
+    _pCount: int = 0
     _tagCounts: dict[str, int] = field(default_factory=dict)
     # Tracks enclosing Markdown-synthesized block elements as `(len(tags), tagName)` without
     # polluting `self.tags` for HTML end-tag matching or error messages.
     _blockParents: list[tuple[int, str]] = field(default_factory=list)
+    hasEmphDelim: bool = False
 
     def __post_init__(self) -> None:
         if not self.opaqueTags:
@@ -826,6 +859,10 @@ class TagStack:
         if entry.isProd:
             self._prodCount += 1
         tag = entry.startTag.tag
+        if tag in _DIRECT_PARENT_CONTAINERS:
+            self._containerCount += 1
+        elif tag == "p":
+            self._pCount += 1
         self._tagCounts[tag] = self._tagCounts.get(tag, 0) + 1
 
     def popEntry(self, index: int = -1) -> TagStackEntry:
@@ -836,6 +873,10 @@ class TagStack:
         if entry.isProd:
             self._prodCount -= 1
         tag = entry.startTag.tag
+        if tag in _DIRECT_PARENT_CONTAINERS:
+            self._containerCount -= 1
+        elif tag == "p":
+            self._pCount -= 1
         self._tagCounts[tag] -= 1
         return entry
 
@@ -880,17 +921,39 @@ class TagStack:
         if type(node) is StartTag:
             tag = node.tag
             tags = self.tags
-            if tags and tag in _AUTO_CLOSE_START_TAGS:
-                self.autoCloseStart(tag, node)
-            if self._blockParents or (tags and tags[-1].startTag.tag in _DIRECT_PARENT_CONTAINERS):
-                self.verifyDirectParent(tag, node)
-            entry = TagStackEntry(node, self.opaqueTags)
-            tags.append(entry)
-            if entry.isOpaque:
-                self._opaqueCount += 1
-            if entry.isProd:
-                self._prodCount += 1
             tagCounts = self._tagCounts
+            if tags and tag in _AUTO_CLOSE_START_TAGS and (tag in elements.AUTO_CLOSE_START_RULES or self._pCount):
+                self.autoCloseStart(tag, node)
+            if (
+                self._containerCount
+                and tags
+                and tags[-1].startTag.tag in _DIRECT_PARENT_CONTAINERS
+                and not (self._blockParents and self._blockParents[-1][0] >= len(tags))
+            ):
+                self.verifyDirectParent(tag, node)
+            entry = object.__new__(TagStackEntry)
+            entry.startTag = node
+            el = node._el
+            if el is not None:
+                isOp = tag in self.opaqueTags or (el.rareBs is not None and "bs-opaque" in el.rareBs)
+                isPr = tag == "pre" and el.classes is not None and "prod" in el.classes
+            else:
+                isOp = tag in self.opaqueTags or "bs-opaque" in node.attrs
+                isPr = tag == "pre" and (
+                    "prod" in node.classes
+                    or ("class" in node.attrs and "prod" in unescapeAttr(node.attrs["class"]).split())
+                )
+            entry.isOpaque = isOp
+            entry.isProd = isPr
+            tags.append(entry)
+            if isOp:
+                self._opaqueCount += 1
+            if isPr:
+                self._prodCount += 1
+            if tag in _DIRECT_PARENT_CONTAINERS:
+                self._containerCount += 1
+            elif tag == "p":
+                self._pCount += 1
             tagCounts[tag] = tagCounts.get(tag, 0) + 1
             if tag in _TAG_CONTEXT_REQS:
                 self.verifyTagContext(node)
@@ -898,7 +961,8 @@ class TagStack:
         if type(node) is EndTag:
             tag = node.tag
             tags = self.tags
-            if tags and tag in _AUTO_CLOSE_END_TAGS:
+            tagCounts = self._tagCounts
+            if tags and tag in _AUTO_CLOSE_END_TAGS and (tag in elements.AUTO_CLOSE_END_RULES or self._pCount):
                 self.autoCloseEnd(tag, node)
             if tags and tags[-1].startTag.tag == tag and type(tags[-1]) is TagStackEntry:
                 entry = tags.pop()
@@ -906,7 +970,11 @@ class TagStack:
                     self._opaqueCount -= 1
                 if entry.isProd:
                     self._prodCount -= 1
-                self._tagCounts[tag] -= 1
+                if tag in _DIRECT_PARENT_CONTAINERS:
+                    self._containerCount -= 1
+                elif tag == "p":
+                    self._pCount -= 1
+                tagCounts[tag] -= 1
             else:
                 if tag in ("html", "head", "body", "main"):
                     # If your boilerplate closes these for safety,
@@ -955,16 +1023,29 @@ class TagStack:
             return
         if type(node) is SelfClosedTag:
             tag = node.tag
-            if self.tags and tag in _AUTO_CLOSE_START_TAGS:
+            tags = self.tags
+            if tags and tag in _AUTO_CLOSE_START_TAGS and (tag in elements.AUTO_CLOSE_START_RULES or self._pCount):
                 self.autoCloseStart(tag, node)
-            if self.tags or self._blockParents:
+            if (
+                self._containerCount
+                and tags
+                and tags[-1].startTag.tag in _DIRECT_PARENT_CONTAINERS
+                and not (self._blockParents and self._blockParents[-1][0] >= len(tags))
+            ):
                 self.verifyDirectParent(tag, node)
             return
         if type(node) is RawElement or type(node) is SafeElement:
             tag = node.tag
-            if self.tags and tag in _AUTO_CLOSE_START_TAGS:
+            tags = self.tags
+            if tags and tag in _AUTO_CLOSE_START_TAGS and (tag in elements.AUTO_CLOSE_START_RULES or self._pCount):
                 self.autoCloseStart(tag, node)
-            if (self.tags or self._blockParents) and node.startTag.getAttr("bs-datablock-type") != "include":
+            if (
+                self._containerCount
+                and tags
+                and tags[-1].startTag.tag in _DIRECT_PARENT_CONTAINERS
+                and not (self._blockParents and self._blockParents[-1][0] >= len(tags))
+                and node.startTag.getAttr("bs-datablock-type") != "include"
+            ):
                 self.verifyDirectParent(tag, node)
             return
         if isinstance(node, (Text, Comment, Doctype)):
@@ -1005,24 +1086,26 @@ class TagStack:
         # (Only valid HTML; real parsers do a lot more work.)
         if not self.tags:
             return
-        if tag in elements.AUTO_CLOSE_P_START_ELEMENTS:
-            self.virtualClose(node, ("p",))
-        if pScopes := elements.AUTO_CLOSE_P_SCOPED_START_ELEMENTS.get(tag):
-            self.virtualClose(node, ("p",), pScopes)
+        if self._pCount:
+            if tag in elements.AUTO_CLOSE_P_START_ELEMENTS:
+                self.virtualClose(node, ("p",))
+            if pScopes := elements.AUTO_CLOSE_P_SCOPED_START_ELEMENTS.get(tag):
+                self.virtualClose(node, ("p",), pScopes)
         if rules := elements.AUTO_CLOSE_START_RULES.get(tag):
             for closeTags, stopTags in rules:
                 self.virtualClose(node, closeTags, stopTags)
 
     def autoCloseStartAt(self, s: Stream, tag: str, pos: int) -> None:
         """Apply HTML auto-closing rules for a synthetic block opener `tag` at stream offset `pos`."""
-        self.autoCloseStart(tag, ParserNode(s=s, start=pos, end=pos))
+        if self.tags and tag in _AUTO_CLOSE_START_TAGS and (tag in elements.AUTO_CLOSE_START_RULES or self._pCount):
+            self.autoCloseStart(tag, ParserNode(s=s, start=pos, end=pos))
 
     def autoCloseEnd(self, tag: str, node: ParserNode) -> None:
         """Handle valid HTML auto-closing triggered by closing `tag`."""
         # (Only valid HTML; real parsers do a lot more work.)
         if not self.tags:
             return
-        if tag in elements.AUTO_CLOSE_P_END_ELEMENTS:
+        if self._pCount and tag in elements.AUTO_CLOSE_P_END_ELEMENTS:
             self.virtualClose(node, ("p",))
         if rules := elements.AUTO_CLOSE_END_RULES.get(tag):
             for closeTags, stopTags in rules:
