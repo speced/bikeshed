@@ -280,7 +280,11 @@ def classifyLink(
     """
     if attrCache is None:
         attrCache = {}
-    pType, pStatus, pFor, pSpec, pForHint = _getInheritedLinkAttrs(el.parent, attrCache)
+    parent = el.parent
+    parentAttrs = _EMPTY_LINK_ATTRS if parent is None else attrCache.get(parent)
+    if parentAttrs is None:
+        parentAttrs = _getInheritedLinkAttrs(parent, attrCache)
+    pType, pStatus, pFor, pSpec, pForHint = parentAttrs
     rareBs = el.rareBs
     if pStatus is not None and (rareBs is None or "bs-link-status" not in rareBs):
         el.set("bs-link-status", pStatus)
@@ -293,14 +297,17 @@ def classifyLink(
     if pForHint is not None and (rareBs is None or "bs-link-for-hint" not in rareBs):
         el.set("bs-link-for-hint", pForHint)
 
-    hasType = bool((el.attrs is not None and el.attrs.get("data-link-type")) or pType)
-    hasLt = bool(el.bsLt)
-    if not hasType and not hasLt:
-        contents = el.textContent()
-    else:
+    existingType = el.attrs.get("data-link-type") if el.attrs is not None else None
+    if existingType and existingType in config.linkTypes:
+        linkType = existingType
         contents = None
-    linkType = determineLinkType(el, typeFromParent=pType, contents=contents)
-    el.set("data-link-type", linkType)
+    else:
+        hasType = bool(existingType or pType)
+        hasLt = bool(el.bsLt)
+        contents = el.textContent() if (not hasType and not hasLt) else None
+        linkType = determineLinkType(el, typeFromParent=pType, contents=contents)
+        if existingType != linkType:
+            el.set("data-link-type", linkType)
 
     linkText = determineLinkText(el, linkType=linkType, contents=contents)
     el.bsLt = linkText
@@ -316,6 +323,16 @@ def processAutolinks(doc: t.SpecT) -> None:
     # We exclude bibliographical links, as those are processed in `processBiblioLinks`.
     autolinks = h.collectAutolinks(doc.body)
     linkAttrCache: dict[t.ElementT, _LinkAttrTupleT] = {}
+    biblioCache: dict[tuple[str, bool], biblio.BiblioEntry | None] = {}
+    preferredBiblioNames = doc.refs.preferredBiblioNames
+    pendingRefForIds: list[tuple[t.ElementT, str]] | None = (
+        []
+        if (doc.document.index is not None and not any(k.startswith("ref-for-") for k in doc.md.translateIDs))
+        else None
+    )
+    ignoredTerms = doc.md.ignoredTerms
+    assumeExplicitFor = doc.md.assumeExplicitFor
+    defaultRefStatus = doc.md.defaultRefStatus
     for el in autolinks:
         if el.tag == "bs-link":
             el.tag = "a"
@@ -351,7 +368,7 @@ def processAutolinks(doc: t.SpecT) -> None:
 
         # Some links are okay to fail, and so should do so silently.
         okayToFail = rareBs is not None and "bs-okay-to-fail" in rareBs
-        ignorable = linkText.lower() in doc.md.ignoredTerms
+        ignorable = bool(ignoredTerms) and linkText.lower() in ignoredTerms
 
         ref = doc.refs.getRef(
             text=linkText,
@@ -360,7 +377,7 @@ def processAutolinks(doc: t.SpecT) -> None:
             status=status,
             linkFor=linkFors,
             linkForHint=rareBs.get("bs-link-for-hint") if rareBs is not None else None,
-            explicitFor=doc.md.assumeExplicitFor,
+            explicitFor=assumeExplicitFor,
             el=el,
             error=not okayToFail and not ignorable,
         )
@@ -382,14 +399,19 @@ def processAutolinks(doc: t.SpecT) -> None:
             # If the ref is from an anchor block, it knows what it's doing.
             # Don't follow obsoletion chains.
             allowObsolete = ref.status == "anchor-block"
-
-            biblioRef = doc.refs.getBiblioRef(
-                ref.spec,
-                status=doc.md.defaultRefStatus,
-                generateFakeRef=True,
-                quiet=False,
-                allowObsolete=allowObsolete,
-            )
+            bibKey = (ref.spec, allowObsolete)
+            if bibKey in biblioCache:
+                biblioRef = biblioCache[bibKey]
+            else:
+                biblioRef = doc.refs.getBiblioRef(
+                    ref.spec,
+                    status=defaultRefStatus,
+                    generateFakeRef=True,
+                    quiet=False,
+                    allowObsolete=allowObsolete,
+                )
+                if biblioRef is None or biblioRef.linkText not in preferredBiblioNames:
+                    biblioCache[bibKey] = biblioRef
             if biblioRef:
                 spec = biblioRef.linkText.upper()
                 biblio.registerBiblioUsage(doc, biblioRef, el=el)
@@ -402,7 +424,14 @@ def processAutolinks(doc: t.SpecT) -> None:
             if replacementText is not None:
                 el.clearContents()
                 el.appendText(replacementText)
-            decorateAutolink(doc, el, linkType=linkType, linkText=linkText, ref=ref)
+            decorateAutolink(
+                doc,
+                el,
+                linkType=linkType,
+                linkText=linkText,
+                ref=ref,
+                pendingRefForIds=pendingRefForIds,
+            )
 
             # Store the ref so ref-hint panels can get generated for it
             cachedRef = refsJSON.get(ref.url)
@@ -426,21 +455,51 @@ def processAutolinks(doc: t.SpecT) -> None:
                 # Optional link that found nothing: leave the text as if it had never been a link.
                 el.replaceWithContents()
 
+    if pendingRefForIds:
+        idx = doc.document.index
+        assert idx is not None
+        byId = idx.byId
+        allPendingBaseIds = {baseId for _, baseId in pendingRefForIds}
+        refForCounts: dict[str, int] = {}
+        for el, baseId in pendingRefForIds:
+            if baseId in refForCounts:
+                n = refForCounts[baseId]
+                cand = f"{baseId}{h.circledDigits(n)}"
+                while cand in byId or cand in allPendingBaseIds:
+                    n += 1
+                    cand = f"{baseId}{h.circledDigits(n)}"
+                refForCounts[baseId] = n + 1
+                el.set("id", cand)
+            elif baseId not in byId:
+                refForCounts[baseId] = 1
+                el.set("id", baseId)
+            else:
+                el.set("id", baseId)
+
     h.dedupIDs(doc)
 
 
-def decorateAutolink(doc: t.SpecT, el: t.ElementT, linkType: str, linkText: str, ref: refs.Ref) -> None:
+def decorateAutolink(
+    doc: t.SpecT,
+    el: t.ElementT,
+    linkType: str,
+    linkText: str,
+    ref: refs.Ref,
+    *,
+    pendingRefForIds: list[tuple[t.ElementT, str]] | None = None,
+) -> None:
     # Add additional effects to autolinks.
     if doc.md.slimBuildArtifact:
         return
 
     # Put an ID on every reference, so I can link to references to a term.
-    if el.get("id") is None:
+    if el.attrs is None or "id" not in el.attrs:
         _, _, id = ref.url.partition("#")
-        if id:
-            el.set("id", f"ref-for-{id}")
+        baseId = f"ref-for-{id}" if id else "ref-for-something"
+        if pendingRefForIds is not None and (el.rareBs is None or "bs-alternate-id" not in el.rareBs):
+            pendingRefForIds.append((el, baseId))
         else:
-            el.set("id", "ref-for-something")
+            el.set("id", baseId)
         el.bsSilentlyDedup = True
 
     # Get all the values that the type expands to, add it as a title.

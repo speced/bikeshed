@@ -928,6 +928,16 @@ _FOLD_WS_RE = re.compile(r"[\s\xa0]+")
 
 
 def foldWhitespace(text: str) -> str:
+    if (
+        "\n" not in text
+        and "\t" not in text
+        and "  " not in text
+        and text.isascii()
+        and "\r" not in text
+        and "\x0b" not in text
+        and "\x0c" not in text
+    ):
+        return text
     return _FOLD_WS_RE.sub(" ", text)
 
 

@@ -133,6 +133,20 @@ def splitForValues(forValues: str | None) -> list[str] | None:
     """
     if forValues is None:
         return None
+    if (
+        forValues
+        and "," not in forValues
+        and "  " not in forValues
+        and "\n" not in forValues
+        and "\t" not in forValues
+        and not forValues[0].isspace()
+        and not forValues[-1].isspace()
+        and forValues.isascii()
+        and "\r" not in forValues
+        and "\x0b" not in forValues
+        and "\x0c" not in forValues
+    ):
+        return [forValues]
     forValues = _WS_RE.sub(" ", forValues).strip()
     if not forValues:
         return []
