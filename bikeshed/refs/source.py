@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import dataclasses
+import mmap
+import os
 import re
+import struct
+import zlib
 from collections import defaultdict
 
 from .. import config, constants, retrieve, t
@@ -13,9 +17,19 @@ from .utils import LinkFailure
 # Which sources use lazy-loading; other sources always have all their refs loaded immediately.
 LAZY_LOADED_SOURCES: list[str] = ["foreign"]
 
+ANCHOR_INDEX_MAGIC = b"BSAI"
+ANCHOR_INDEX_VERSION = 1
+_HEADER_STRUCT = struct.Struct("<4sIII")
+_U32_STRUCT = struct.Struct("<I")
+_TWO_U32_STRUCT = struct.Struct("<II")
+_EMPTY_SLOT = 0xFFFFFFFF
+
 
 class RefSource:
     __slots__ = [
+        "_allRefsLoaded",
+        "_anchorStore",
+        "_anchorStoreChecked",
         "_isLazy",
         "_loadedAnchorGroups",
         "dataFile",
@@ -65,8 +79,37 @@ class RefSource:
         # Set of (oldSpec, newSpec) tuples where oldSpec is replaced by newSpec
         self.replacedSpecs = set() if replaced is None else replaced
 
-        # Dict of {group name => AnchorGroup}
+        # Dict of {group name => AnchorGroup} (legacy per-prefix files fallback)
         self._loadedAnchorGroups: dict[str, AnchorGroup] = {}
+
+        # Optional single-file mmap-indexed anchor store (anchors.data + anchors.idx)
+        self._anchorStore: IndexedAnchorStore | None = None
+        self._anchorStoreChecked: bool = False
+        self._allRefsLoaded: bool = False
+
+    def _getAnchorStore(self) -> IndexedAnchorStore | None:
+        if self._anchorStoreChecked:
+            return self._anchorStore
+        self._anchorStoreChecked = True
+        requester: retrieve.DataFileRequester | None = self.dataFile
+        while requester is not None:
+            dataPath = requester.path("anchors.data")
+            idxPath = requester.path("anchors.idx")
+            if os.path.isfile(dataPath) and os.path.isfile(idxPath):
+                self._anchorStore = IndexedAnchorStore(dataPath, idxPath)
+                return self._anchorStore
+            if os.path.isdir(requester.path("anchors")):
+                # Legacy per-prefix anchor directory is present at this requester level;
+                # don't skip past it to an older fallback store.
+                return None
+            requester = requester.fallback
+        return None
+
+    def close(self) -> None:
+        """Close any open mmap-backed anchor store handles."""
+        if self._anchorStore is not None:
+            self._anchorStore.close()
+            self._anchorStore = None
 
     def fetchRefs(self, key: str) -> list[t.Ref]:
         """Safe, lazy-loading version of self.refs[key]"""
@@ -80,7 +123,15 @@ class RefSource:
         return self.loadRefsFromKey(key)
 
     def loadRefsFromKey(self, key: str) -> list[t.Ref]:
-        """Grabs the anchor group, loading it if necessary, then does a lazy decode of the requested ref, caching it before returning."""
+        """Grabs the anchor data for `key`, lazily decoding and caching it before returning."""
+        store = self._getAnchorStore()
+        if store is not None:
+            if self._allRefsLoaded:
+                return []
+            refs = store.decodeRefs(key)
+            self.refs[key] = refs
+            return refs
+
         group = groupFromKey(key)
         anchorGroup = self._loadedAnchorGroups.get(group)
         if anchorGroup is None:
@@ -96,6 +147,13 @@ class RefSource:
 
         if self.source not in LAZY_LOADED_SOURCES:
             return list(self.refs.items())
+
+        store = self._getAnchorStore()
+        if store is not None:
+            if not self._allRefsLoaded:
+                self.refs.update(store.decodeAll())
+                self._allRefsLoaded = True
+            return [item for item in self.refs.items() if item[1]]
 
         for file in self.dataFile.walkFiles("anchors"):
             match = re.match(r"anchors-(.{2})", file)
@@ -505,6 +563,216 @@ def groupFromKey(key: str, length: int = 2) -> str:
 
 
 GROUP_FROM_KEY_CACHE: dict[str, str] = {}
+
+
+class IndexedAnchorStore:
+    """
+    O(1) memory-mapped reader for a single `anchors.data` file paired with its
+    precomputed binary hash index (`anchors.idx`).
+
+    Index layout (little-endian):
+      - Header (16 bytes): magic `b"BSAI"`, version `uint32` (1), `numKeys` `uint32`, `tableSize` `uint32` (power of 2)
+      - `hashTable`: `tableSize` x `uint32` key indices (`0xFFFFFFFF` = empty slot), probed via `crc32(keyBytes)`
+      - `dataOffsets`: `(numKeys + 1)` x `uint32` byte offsets into `anchors.data`
+      - `keyOffsets`: `(numKeys + 1)` x `uint32` byte offsets into `keyBlob`
+      - `keyBlob`: concatenated UTF-8 bytes of all `numKeys` unique anchor keys
+    """
+
+    __slots__ = [
+        "_closed",
+        "_dataMmap",
+        "_dataOffsetsBase",
+        "_hashTableBase",
+        "_idxMmap",
+        "_keyBlobBase",
+        "_keyOffsetsBase",
+        "_numKeys",
+        "_tableMask",
+    ]
+
+    def __init__(self, dataPath: str, idxPath: str) -> None:
+        self._closed = False
+        self._idxMmap: mmap.mmap | None = None
+        self._dataMmap: mmap.mmap | None = None
+        try:
+            with open(idxPath, "rb") as idxFile:
+                self._idxMmap = mmap.mmap(idxFile.fileno(), 0, access=mmap.ACCESS_READ)
+            magic, version, numKeys, tableSize = _HEADER_STRUCT.unpack_from(self._idxMmap, 0)
+            if magic != ANCHOR_INDEX_MAGIC or version != ANCHOR_INDEX_VERSION:
+                msg = f"Unsupported anchor index header in {idxPath}: magic={magic!r}, version={version}"
+                raise ValueError(msg)
+            if tableSize == 0 or (tableSize & (tableSize - 1)) != 0:
+                msg = f"Invalid anchor index tableSize in {idxPath}: {tableSize}"
+                raise ValueError(msg)
+
+            self._numKeys = numKeys
+            self._tableMask = tableSize - 1
+            self._hashTableBase = _HEADER_STRUCT.size
+            self._dataOffsetsBase = self._hashTableBase + tableSize * 4
+            self._keyOffsetsBase = self._dataOffsetsBase + (numKeys + 1) * 4
+            self._keyBlobBase = self._keyOffsetsBase + (numKeys + 1) * 4
+
+            if numKeys > 0:
+                with open(dataPath, "rb") as dataFile:
+                    if os.fstat(dataFile.fileno()).st_size > 0:
+                        self._dataMmap = mmap.mmap(dataFile.fileno(), 0, access=mmap.ACCESS_READ)
+        except Exception:
+            self.close()
+            raise
+
+    def decodeRefs(self, key: str) -> list[t.Ref]:
+        """Look up `key` in O(1) via the mmap hash index and decode its contiguous `anchors.data` slice."""
+        if self._numKeys == 0 or self._idxMmap is None or self._dataMmap is None:
+            return []
+        keyBytes = key.encode("utf-8")
+        imm = self._idxMmap
+        tableMask = self._tableMask
+        htBase = self._hashTableBase
+        koffBase = self._keyOffsetsBase
+        kblobBase = self._keyBlobBase
+        unpackU32 = _U32_STRUCT.unpack_from
+        unpack2U32 = _TWO_U32_STRUCT.unpack_from
+
+        slot = zlib.crc32(keyBytes) & tableMask
+        while True:
+            keyIdx = unpackU32(imm, htBase + slot * 4)[0]
+            if keyIdx == _EMPTY_SLOT:
+                return []
+            ks, ke = unpack2U32(imm, koffBase + keyIdx * 4)
+            if imm[kblobBase + ks : kblobBase + ke] == keyBytes:
+                ds, de = unpack2U32(imm, self._dataOffsetsBase + keyIdx * 4)
+                return _decodeKeySlice(key, self._dataMmap[ds:de].decode("utf-8"))
+            slot = (slot + 1) & tableMask
+
+    def decodeAll(self) -> defaultdict[str, list[t.Ref]]:
+        """Decode every anchor entry from `anchors.data` in a single sequential pass."""
+        if self._dataMmap is None:
+            return defaultdict(list)
+        return decodeAnchors(self._dataMmap[:].decode("utf-8"))
+
+    def close(self) -> None:
+        """Close the memory maps."""
+        if self._closed:
+            return
+        self._closed = True
+        if self._dataMmap is not None:
+            self._dataMmap.close()
+            self._dataMmap = None
+        if self._idxMmap is not None:
+            self._idxMmap.close()
+            self._idxMmap = None
+
+    def __del__(self) -> None:
+        self.close()
+
+
+def _decodeKeySlice(key: str, rawSlice: str) -> list[t.Ref]:
+    """Decode one or more contiguous entries for `key` from an `anchors.data` byte slice."""
+    res: list[t.Ref] = []
+    lines = rawSlice.split("\n")
+    n = len(lines) - 1
+    i = 0
+    while i < n:
+        j = i + MINIMUM_ENTRY_LINES
+        while lines[j] != "-":
+            j += 1
+        res.append(
+            Ref(
+                text=key,
+                displayText=lines[i + 1],
+                type=lines[i + 2],
+                spec=lines[i + 3],
+                shortname=lines[i + 4],
+                level=lines[i + 5],
+                status=lines[i + 6],
+                url=lines[i + 7],
+                export=bool(lines[i + 8]),
+                normative=bool(lines[i + 9]),
+                for_=lines[i + MINIMUM_ENTRY_LINES : j],
+            ),
+        )
+        i = j + 1
+    return res
+
+
+def writeIndexedAnchors(anchorsByKey: t.Mapping[str, list[str]], dataPath: str, idxPath: str) -> tuple[int, int]:
+    """
+    Write grouped anchor entries to a single `anchors.data` file and its companion
+    precomputed hash index `anchors.idx`.
+
+    Each value in `anchorsByKey` is a list of complete formatted entry blocks (ending with `-\\n`).
+    Returns `(numKeys, numEntries)`.
+    """
+    sortedKeys = sorted(anchorsByKey.keys(), key=lambda s: s.encode("utf-8"))
+    numKeys = len(sortedKeys)
+    numEntries = 0
+
+    dataOffsets: list[int] = []
+    keyOffsets: list[int] = []
+    keyChunks: list[bytes] = []
+    dataPos = 0
+    keyPos = 0
+
+    with open(dataPath, "wb") as df:
+        for key in sortedKeys:
+            entries = anchorsByKey[key]
+            numEntries += len(entries)
+            dataOffsets.append(dataPos)
+            keyBytes = key.encode("utf-8")
+            keyOffsets.append(keyPos)
+            keyChunks.append(keyBytes)
+            keyPos += len(keyBytes)
+            payload = "".join(entries).encode("utf-8")
+            df.write(payload)
+            dataPos += len(payload)
+    dataOffsets.append(dataPos)
+    keyOffsets.append(keyPos)
+
+    # Power-of-two table size with <= 50% load factor for fast O(1) linear probing.
+    tableSize = 16
+    minSlots = max(16, numKeys * 2)
+    while tableSize < minSlots:
+        tableSize <<= 1
+    tableMask = tableSize - 1
+
+    hashTable = [_EMPTY_SLOT] * tableSize
+    for idx, keyBytes in enumerate(keyChunks):
+        slot = zlib.crc32(keyBytes) & tableMask
+        while hashTable[slot] != _EMPTY_SLOT:
+            slot = (slot + 1) & tableMask
+        hashTable[slot] = idx
+
+    with open(idxPath, "wb") as idxf:
+        idxf.write(_HEADER_STRUCT.pack(ANCHOR_INDEX_MAGIC, ANCHOR_INDEX_VERSION, numKeys, tableSize))
+        idxf.write(struct.pack(f"<{tableSize}I", *hashTable))
+        idxf.write(struct.pack(f"<{numKeys + 1}I", *dataOffsets))
+        idxf.write(struct.pack(f"<{numKeys + 1}I", *keyOffsets))
+        idxf.write(b"".join(keyChunks))
+
+    return numKeys, numEntries
+
+
+def mergeAnchorDirToIndexed(anchorsDir: str, dataPath: str, idxPath: str) -> tuple[int, int]:
+    """Merge legacy `anchors-*.data` files in `anchorsDir` into indexed `anchors.data` + `anchors.idx`."""
+    anchorsByKey: defaultdict[str, list[str]] = defaultdict(list)
+    for filename in sorted(os.listdir(anchorsDir)):
+        if not filename.startswith("anchors-") or not filename.endswith(".data"):
+            continue
+        with open(os.path.join(anchorsDir, filename), encoding="utf-8") as fh:
+            raw = fh.read()
+        if not raw:
+            continue
+        lines = raw.split("\n")
+        n = len(lines) - 1
+        i = 0
+        while i < n:
+            key = lines[i]
+            j = i + MINIMUM_ENTRY_LINES
+            while lines[j] != "-":
+                j += 1
+            anchorsByKey[key].append("\n".join(lines[i : j + 1]) + "\n")
+            i = j + 1
+    return writeIndexedAnchors(anchorsByKey, dataPath, idxPath)
 
 
 class AnchorGroup:

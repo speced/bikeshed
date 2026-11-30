@@ -459,6 +459,9 @@ class Spec:
         doc = getattr(self, "document", None)
         if doc is not None:
             doc.dispose()
+        refsMgr = getattr(self, "refs", None)
+        if refsMgr is not None:
+            refsMgr.close()
         grammars = getattr(self, "highlightGrammars", None)
         if grammars is not None:
             grammars.doc = None

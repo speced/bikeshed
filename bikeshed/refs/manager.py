@@ -124,6 +124,10 @@ class ReferenceManager:
         self.specLevel: str | None = None
         self.spec: str | None = None
 
+    def close(self) -> None:
+        """Close any open mmap-backed anchor stores."""
+        self.foreignRefs.close()
+
     def initializeRefs(self, datablocks: t.ModuleType, doc: t.SpecT | None = None) -> None:
         """
         Load up the xref data

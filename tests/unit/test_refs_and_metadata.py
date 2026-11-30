@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import datetime
 import io
+import os
+import tempfile
 import unittest
 from collections import defaultdict
 
-from bikeshed import config, doctypes, metadata
+from bikeshed import config, doctypes, metadata, retrieve
 from bikeshed import messages as m
 from bikeshed.metadata import joins, parsers
 from bikeshed.refs import Ref
@@ -294,6 +296,114 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
         indexedAlpha = group.decodeRefs("alpha")
         self.assertEqual(indexedAlpha, rawAlpha)
         self.assertEqual(group.decodeRefs("missing"), [])
+
+    def test_indexed_anchor_store_merge_lookup_empty_and_refsource(self) -> None:
+        rawAl = "\n".join(
+            [
+                "alpha",
+                "Alpha",
+                "dfn",
+                "spec-1",
+                "spec",
+                "1",
+                "current",
+                "https://example.com/#alpha",
+                "1",
+                "1",
+                "Ctx",
+                "-",
+                "alpha",
+                "alpha",
+                "property",
+                "spec-2",
+                "spec2",
+                "2",
+                "snapshot",
+                "https://example.com/#alpha2",
+                "1",
+                "",
+                "-",
+                "",
+            ],
+        )
+        rawSpecial = "\n".join(
+            [
+                "",
+                "",
+                "enum-value",
+                "spec-3",
+                "spec3",
+                "1",
+                "current",
+                "https://example.com/#empty",
+                "1",
+                "1",
+                "-",
+                "café",
+                "Café",
+                "dfn",
+                "spec-3",
+                "spec3",
+                "1",
+                "current",
+                "https://example.com/#cafe",
+                "1",
+                "1",
+                "-",
+                "",
+            ],
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            anchorsDir = os.path.join(tmpdir, "anchors")
+            os.makedirs(anchorsDir)
+            with open(os.path.join(anchorsDir, "anchors-al.data"), "w", encoding="utf-8") as fh:
+                fh.write(rawAl)
+            with open(os.path.join(anchorsDir, "anchors-__.data"), "w", encoding="utf-8") as fh:
+                fh.write(rawSpecial)
+
+            dataPath = os.path.join(tmpdir, "anchors.data")
+            idxPath = os.path.join(tmpdir, "anchors.idx")
+            numKeys, numEntries = refSource.mergeAnchorDirToIndexed(anchorsDir, dataPath, idxPath)
+            self.assertEqual((numKeys, numEntries), (3, 4))
+
+            store = refSource.IndexedAnchorStore(dataPath, idxPath)
+            try:
+                alphas = store.decodeRefs("alpha")
+                self.assertEqual(len(alphas), 2)
+                self.assertEqual(alphas[0].for_, ["Ctx"])
+                self.assertEqual(alphas[1].status, "snapshot")
+                self.assertEqual(len(store.decodeRefs("")), 1)
+                self.assertEqual(store.decodeRefs("café")[0].url, "https://example.com/#cafe")
+                self.assertEqual(store.decodeRefs("missing"), [])
+                allRefs = store.decodeAll()
+                self.assertEqual(set(allRefs.keys()), {"alpha", "", "café"})
+                self.assertEqual(allRefs["alpha"], alphas)
+            finally:
+                store.close()
+                store.close()  # Idempotent
+
+            # Empty store must not fail on 0-byte anchors.data
+            emptyData = os.path.join(tmpdir, "empty.data")
+            emptyIdx = os.path.join(tmpdir, "empty.idx")
+            self.assertEqual(refSource.writeIndexedAnchors({}, emptyData, emptyIdx), (0, 0))
+            emptyStore = refSource.IndexedAnchorStore(emptyData, emptyIdx)
+            try:
+                self.assertEqual(emptyStore.decodeRefs("alpha"), [])
+                self.assertEqual(dict(emptyStore.decodeAll()), {})
+            finally:
+                emptyStore.close()
+
+        # Verify RefSource works end-to-end against readonly anchors.data + anchors.idx
+        roReq = retrieve.DataFileRequester(fileType="readonly")
+        rs = refSource.RefSource("foreign", fileRequester=roReq)
+        try:
+            displayRefs = rs.fetchRefs("display")
+            self.assertTrue(displayRefs)
+            self.assertEqual(rs.fetchRefs("definitely-not-a-real-anchor-xyz"), [])
+            self.assertIsNotNone(rs._anchorStore)  # pylint: disable=protected-access
+        finally:
+            rs.close()
 
 
 class TestMetadataParsersJoinsAndIndent(unittest.TestCase):
