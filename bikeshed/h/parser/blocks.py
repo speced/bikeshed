@@ -50,6 +50,8 @@ _MULTILINE_HEADING_ID_RE = re.compile(r"\s*\{\s*#([^ }]+)\s*\}\s*$")
 _NOTE_START_RE = re.compile(r"(note[:,])(\s*)(.*)", re.I)
 _ISSUE_PAREN_START_RE = re.compile(r"issue\(([^)]+)\):(.*)", re.I)
 _BLOCK_MATH_DISPLAY_RE = re.compile(r"""(?<![\w._:-])display\s*=\s*(?:"block"|'block'|block(?:\s|>|/|$))""", re.I)
+_RAW_BLOCK_START_CHARS = frozenset("=-#*_+:>0123456789")
+_LIST_ITEM_START_CHARS = frozenset("*+-:0123456789")
 
 
 @dataclass(slots=True)
@@ -134,25 +136,29 @@ def stripWsNodes(nodes: list[ParserNode]) -> list[ParserNode]:
         return []
     first = nodes[0]
     last = nodes[-1]
-    if not isinstance(first, RawText) and not isinstance(last, RawText):
+    firstNeedsStrip = isinstance(first, RawText) and (not first.text or first.text[0].isspace())
+    lastNeedsStrip = isinstance(last, RawText) and (not last.text or last.text[-1].isspace())
+    if not firstNeedsStrip and not lastNeedsStrip:
         return nodes
     res = list(nodes)
-    while res and isinstance(res[0], RawText):
-        trimmed = res[0].text.lstrip()
-        if not trimmed:
-            res.pop(0)
-        else:
-            if trimmed != res[0].text:
-                res[0] = RawText(s=res[0].s, start=res[0].start, end=res[0].end, text=trimmed)
-            break
-    while res and isinstance(res[-1], RawText):
-        trimmed = res[-1].text.rstrip()
-        if not trimmed:
-            res.pop()
-        else:
-            if trimmed != res[-1].text:
-                res[-1] = RawText(s=res[-1].s, start=res[-1].start, end=res[-1].end, text=trimmed)
-            break
+    if firstNeedsStrip:
+        while res and isinstance(res[0], RawText):
+            trimmed = res[0].text.lstrip()
+            if not trimmed:
+                res.pop(0)
+            else:
+                if trimmed != res[0].text:
+                    res[0] = RawText(s=res[0].s, start=res[0].start, end=res[0].end, text=trimmed)
+                break
+    if lastNeedsStrip:
+        while res and isinstance(res[-1], RawText):
+            trimmed = res[-1].text.rstrip()
+            if not trimmed:
+                res.pop()
+            else:
+                if trimmed != res[-1].text:
+                    res[-1] = RawText(s=res[-1].s, start=res[-1].start, end=res[-1].end, text=trimmed)
+                break
     return res
 
 
@@ -194,6 +200,8 @@ def matchRawBlockStart(
     """Classify a non-blank line's raw-text Markdown block opener at `cStart`."""
     chars = s.chars
     ch = chars[cStart]
+    if ch not in _RAW_BLOCK_START_CHARS and (ch < "\x80" or not ch.isdigit()):
+        return None, None
     if ch == "=" and _EQUALS_LINE_RE.match(chars, cStart, lineEnd):
         return "equals-line", None
     if ch == "-" and _DASH_LINE_RE.match(chars, cStart, lineEnd):
@@ -202,9 +210,10 @@ def matchRawBlockStart(
         return "heading", match
     if ch in ("*", "-", "_") and lists.RULE_RE.match(chars, cStart, lineEnd):
         return "rule", None
-    listKind, listMatch = lists.matchListItemStart(chars, cStart, lineEnd)
-    if listKind is not None:
-        return listKind, listMatch
+    if ch in _LIST_ITEM_START_CHARS or ch >= "\x80":
+        listKind, listMatch = lists.matchListItemStart(chars, cStart, lineEnd)
+        if listKind is not None:
+            return listKind, listMatch
     if config.markdownBlockquotes and ch == ">":
         return "blockquote", None
     return None, None
@@ -259,26 +268,27 @@ def peekSetextUnderline(
     length = s.length
     j = start
     while j < length:
-        if (nextAfterComment := html.trySkipCommentOrDoctypeLine(s, j, peekOnly=True)) is not None:
-            j = nextAfterComment
-            continue
         jEnd = findLineEnd(s, j)
-        if skipHws(chars, j, jEnd) == jEnd:
+        cStart = skipHws(chars, j, jEnd)
+        if cStart == jEnd:
             return None
-        absIndent = prefixCountAt(s, j, s.config.indent)
+        ch = chars[cStart]
+        if ch == "<":
+            if (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, cStart, peekOnly=True)) is not None:
+                j = nextAfterComment
+                continue
+            return None
+        if ch not in ("=", "-"):
+            return None
+        absIndent = 0 if cStart == j else prefixCountAt(s, j, s.config.indent)
         if shouldStopForList(s, j, jEnd, absIndent, stopAt):
             return None
         if absIndent < minIndent:
             return None
-        bodyStart = consumeIndentAt(s, j, s.config.indent, minIndent)
-        assert bodyStart is not None
-        cStart = skipHws(chars, bodyStart, jEnd)
-        if cStart >= jEnd:
-            return None
         nextI = nextLinePos(jEnd, length)
-        if chars[cStart] == "=" and _EQUALS_LINE_RE.match(chars, cStart, jEnd):
+        if ch == "=" and _EQUALS_LINE_RE.match(chars, cStart, jEnd):
             return "h2", nextI
-        if chars[cStart] == "-" and _DASH_LINE_RE.match(chars, cStart, jEnd):
+        if ch == "-" and _DASH_LINE_RE.match(chars, cStart, jEnd):
             return "h3", nextI
         return None
     return None
@@ -378,50 +388,52 @@ def parseParagraph(
     checkIndents: bool,
 ) -> tuple[list[ParserNode], int, PendingLine | None]:
     """Build a `<p>` block starting with `firstStrippedNodes` and consume continuation lines."""
-    firstLineNodes = list(firstStrippedNodes)
+    contentNodes: list[ParserNode] = list(firstStrippedNodes)
     prefixNodes: list[ParserNode]
     endTags: list[ParserNode] = [EndTag(tag="p")]
 
-    if firstLineNodes and isinstance(firstLineNodes[0], RawText):
-        firstText = firstLineNodes[0].text
-        lowerFirst = firstText.lower()
-        if matchNote := _NOTE_START_RE.match(firstText):
-            firstLineNodes = sliceFirstText(firstLineNodes, matchNote.start(3))
-            prefixNodes = [
-                makeStartTag("p", lineNum, {"class": "replace-with-note-class"}),
-                makeStartTag("span", lineNum, {"class": "marker"}),
-                RawText(text=matchNote.group(1)),
-                EndTag(tag="span"),
-            ]
-            if matchNote.group(2):
-                prefixNodes.append(RawText(text=matchNote.group(2)))
-        elif lowerFirst.startswith("issue:"):
-            firstLineNodes = sliceFirstText(firstLineNodes, 6)
-            prefixNodes = [makeStartTag("p", lineNum, {"class": "replace-with-issue-class"})]
-        elif lowerFirst.startswith("assert:"):
-            prefixNodes = [makeStartTag("p", lineNum, {"class": "replace-with-assertion-class"})]
-        elif lowerFirst.startswith("advisement:"):
-            firstLineNodes = sliceFirstText(firstLineNodes, 11)
-            prefixNodes = [
-                makeStartTag("p", lineNum),
-                makeStartTag("strong", lineNum, {"class": "replace-with-advisement-class"}),
-            ]
-            endTags = [EndTag(tag="strong"), EndTag(tag="p")]
-        elif match := _ISSUE_PAREN_START_RE.match(firstText):
-            firstLineNodes = sliceFirstText(firstLineNodes, match.start(2))
-            prefixNodes = [
-                makeStartTag(
-                    "p",
-                    lineNum,
-                    {"bs-remote-issue-id": match.group(1), "class": "replace-with-issue-class"},
-                ),
-            ]
+    if contentNodes and isinstance(contentNodes[0], RawText):
+        firstText = contentNodes[0].text
+        if firstText and firstText[0] in "nNiIaA":
+            lowerFirst = firstText.lower()
+            if matchNote := _NOTE_START_RE.match(firstText):
+                contentNodes = sliceFirstText(contentNodes, matchNote.start(3))
+                prefixNodes = [
+                    makeStartTag("p", lineNum, {"class": "replace-with-note-class"}),
+                    makeStartTag("span", lineNum, {"class": "marker"}),
+                    RawText(text=matchNote.group(1)),
+                    EndTag(tag="span"),
+                ]
+                if matchNote.group(2):
+                    prefixNodes.append(RawText(text=matchNote.group(2)))
+            elif lowerFirst.startswith("issue:"):
+                contentNodes = sliceFirstText(contentNodes, 6)
+                prefixNodes = [makeStartTag("p", lineNum, {"class": "replace-with-issue-class"})]
+            elif lowerFirst.startswith("assert:"):
+                prefixNodes = [makeStartTag("p", lineNum, {"class": "replace-with-assertion-class"})]
+            elif lowerFirst.startswith("advisement:"):
+                contentNodes = sliceFirstText(contentNodes, 11)
+                prefixNodes = [
+                    makeStartTag("p", lineNum),
+                    makeStartTag("strong", lineNum, {"class": "replace-with-advisement-class"}),
+                ]
+                endTags = [EndTag(tag="strong"), EndTag(tag="p")]
+            elif match := _ISSUE_PAREN_START_RE.match(firstText):
+                contentNodes = sliceFirstText(contentNodes, match.start(2))
+                prefixNodes = [
+                    makeStartTag(
+                        "p",
+                        lineNum,
+                        {"bs-remote-issue-id": match.group(1), "class": "replace-with-issue-class"},
+                    ),
+                ]
+            else:
+                prefixNodes = [makeStartTag("p", lineNum)]
         else:
             prefixNodes = [makeStartTag("p", lineNum)]
     else:
         prefixNodes = [makeStartTag("p", lineNum)]
 
-    contentNodes: list[ParserNode] = list(firstLineNodes)
     i = startAfterLine1
     chars = s.chars
     length = s.length
@@ -437,19 +449,19 @@ def parseParagraph(
         lineCStart = skipHws(chars, i, lineEnd)
         if lineCStart == lineEnd:
             break
-        if (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, lineCStart)) is not None:
+        if chars[lineCStart] == "<" and (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, lineCStart)) is not None:
             i = nextAfterComment
             continue
-        absIndent = prefixCountAt(s, i, indent)
+        absIndent = 0 if lineCStart == i else prefixCountAt(s, i, indent)
         if shouldStopForList(s, i, lineEnd, absIndent, stopAt):
             break
         underIndented = False
+        cStart = lineCStart
         if absIndent < minIndent:
             # Insufficiently indented line inside a list item; only consume if
             # initialRelIndent == 0 and it's a plain text line (otherwise let parseBlocks handle it).
             if initialRelIndent > 0:
                 break
-            cStart = lineCStart
             rawKind, _ = matchRawBlockStart(s, cStart, lineEnd, s.config)
             if rawKind is not None:
                 break
@@ -461,19 +473,18 @@ def parseParagraph(
                 break
             if minIndent == 0:
                 bodyStart = i
-                cStart = lineCStart
             else:
                 consumed = consumeIndentAt(s, i, indent, minIndent)
                 assert consumed is not None
                 bodyStart = consumed
-                cStart = skipHws(chars, bodyStart, lineEnd)
             rawKind, _ = matchRawBlockStart(s, cStart, lineEnd, s.config)
             if rawKind is not None:
                 break
 
-        peek = html.peekHtmlTagAt(s, cStart, lineEnd)
-        if peek is not None and not peek[0] and peek[1] == "bs-macro":
-            break
+        if chars[cStart] == "<" and chars[cStart + 1 : cStart + 9].lower() == "bs-macro":
+            peek = html.peekHtmlTagAt(s, cStart, lineEnd)
+            if peek is not None and not peek[0] and peek[1] == "bs-macro":
+                break
 
         lineNodes, nextI = parseInlineNodes(
             s,
@@ -912,7 +923,7 @@ def _prepareBlockLine(
                 canStartParagraph=True,
                 listContinuesUntil=listContinuesUntil,
             )
-        if (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, cStart)) is not None:
+        if chars[cStart] == "<" and (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, cStart)) is not None:
             return _LinePrepResult(
                 nextI=nextAfterComment,
                 canStartParagraph=canStartParagraph,
@@ -963,14 +974,14 @@ def _prepareBlockLine(
             listContinuesUntil=listContinuesUntil,
         )
 
-    if (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, lineCStart)) is not None:
+    if chars[lineCStart] == "<" and (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, lineCStart)) is not None:
         return _LinePrepResult(
             nextI=nextAfterComment,
             canStartParagraph=canStartParagraph,
             listContinuesUntil=listContinuesUntil,
         )
 
-    absIndent = prefixCountAt(s, lineStart, indent)
+    absIndent = 0 if lineCStart == lineStart else prefixCountAt(s, lineStart, indent)
     if shouldStopForList(s, lineStart, lineEnd, absIndent, stopAt):
         return _LinePrepResult(
             nextI=lineStart,
@@ -980,21 +991,19 @@ def _prepareBlockLine(
         )
 
     underIndented = False
+    cStart = lineCStart
     if absIndent < minIndent:
         underIndented = True
         bodyStart = lineStart
         relIndent = 0
-        cStart = lineCStart
     elif minIndent == 0:
         bodyStart = lineStart
         relIndent = absIndent
-        cStart = lineCStart
     else:
         consumed = consumeIndentAt(s, lineStart, indent, minIndent)
         assert consumed is not None
         bodyStart = consumed
         relIndent = absIndent - minIndent
-        cStart = skipHws(chars, bodyStart, lineEnd)
 
     return _LinePrepResult(
         nextI=lineStart,
@@ -1033,11 +1042,12 @@ def _parseInlineBlockLine(
     # When a line will be wrapped in a Markdown `<p>` or Setext heading, push a temporary
     # `"p"` block parent so inline tags on line 1 (e.g. `<b>`, `<dfn>`) don't trigger
     # duplicate direct-child errors on an enclosing `<ul>`/`<ol>`/`<dl>` alongside `<p>`.
+    firstCh = s.chars[line.cStart]
     willWrapLine = (
         canStartParagraph
-        and not isBlockHtmlStart(s, line.cStart, line.lineEnd, state.blockElements)
-        and not isFencedCodeStart(s, line.cStart, line.lineEnd)
-        and not (s.chars[line.cStart] == "[" and macros.isMacroStart(s, line.cStart + 1))
+        and not (firstCh == "<" and isBlockHtmlStart(s, line.cStart, line.lineEnd, state.blockElements))
+        and not (firstCh in ("`", "~") and isFencedCodeStart(s, line.cStart, line.lineEnd))
+        and not (firstCh == "[" and macros.isMacroStart(s, line.cStart + 1))
     )
     if willWrapLine:
         s.openEls.pushBlockParent("p", tagDepth=preLineTagDepth)
@@ -1284,23 +1294,24 @@ def parseBlocks(
             canStartParagraph = False
             continue
 
-        peek = html.peekHtmlTagAt(s, line.cStart, line.lineEnd)
-        if peek is not None and not peek[0] and peek[1] == "bs-macro":
-            macroNodes, i, producedContent = parseBlockBsMacro(
-                s,
-                line.lineStart,
-                line.cStart,
-                line.lineEnd,
-                state=state,
-                minIndent=minIndent,
-                minTagDepth=minTagDepth,
-                prevNodes=effectivePrevNodes(nodes, inheritedPrevNodes),
-                underIndented=line.underIndented,
-                checkIndents=checkIndents,
-            )
-            nodes.extend(macroNodes)
-            canStartParagraph = not producedContent
-            continue
+        if s.chars[line.cStart] == "<" and s.chars[line.cStart + 1 : line.cStart + 9].lower() == "bs-macro":
+            peek = html.peekHtmlTagAt(s, line.cStart, line.lineEnd)
+            if peek is not None and not peek[0] and peek[1] == "bs-macro":
+                macroNodes, i, producedContent = parseBlockBsMacro(
+                    s,
+                    line.lineStart,
+                    line.cStart,
+                    line.lineEnd,
+                    state=state,
+                    minIndent=minIndent,
+                    minTagDepth=minTagDepth,
+                    prevNodes=effectivePrevNodes(nodes, inheritedPrevNodes),
+                    underIndented=line.underIndented,
+                    checkIndents=checkIndents,
+                )
+                nodes.extend(macroNodes)
+                canStartParagraph = not producedContent
+                continue
 
         i, canStartParagraph, pending = _parseInlineBlockLine(
             s,
