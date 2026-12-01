@@ -7,13 +7,13 @@ All internal submodules are lazy-loaded behind [`__init__.py`](__init__.py) so s
 ## Module Overview
 
 - [`__init__.py`](__init__.py) — Lazy facade exposed as `from bikeshed import idl`. Short-circuits `markupIDL()` and `processIDL()` on specs without `.idl` or `<script type=idl>` elements, and lazily resolves re-exports via `__getattr__`.
-- [`tokenizer.py`](tokenizer.py) — Single-pass regex lexer (`TokenStream`), integer token kind constants (`TOK_EOF`..`TOK_OTHER`), WebIDL keyword/type classification sets (`KEYWORDS`, `BUFFER_TYPES`, `STRING_TYPES`, `OBJECT_TYPES`, `ARGUMENT_NAME_KEYWORDS`, etc.), `stripLeadingUnderscore()`, and `IDLUIProtocol`.
-- [`ast.py`](ast.py) — Compact `__slots__` WebIDL AST (`IdlType`, `DefaultValue`, `Inheritance`, `ArgumentList`, `ExtendedAttributeList`, `Construct`, and concrete construct classes).
-- [`parser.py`](parser.py) — Single-pass LL(1)/LL(k) recursive-descent parser (`IDLParser`), error recovery, legacy WebIDL compatibility, `parseArgumentListText()`, and symbol/method query API (`find`, `findAll`, `findMethods`, `normalizedMethodNames`).
-- [`markers.py`](markers.py) — Direct AST-to-DOM builders (`IDLTreeBuilder`, `IDLBuilder`, `DebugIDLBuilder`) and diagnostic adapters (`IDLUI`, `IDLSilent`).
+- [`tokenizer.py`](tokenizer.py) — Single-pass regex lexer (`TokenStream` with `formatLineAt()`), integer token kind constants (`TOK_EOF`..`TOK_OTHER`), WebIDL keyword/type classification sets (`KEYWORDS`, `BUFFER_TYPES`, `STRING_TYPES`, `OBJECT_TYPES`, `ARGUMENT_NAME_KEYWORDS`, etc.), `stripLeadingUnderscore()`, and `IDLUIProtocol`.
+- [`ast.py`](ast.py) — Compact `__slots__` WebIDL AST (`IdlType` with `.nullable` / `.unattributedNonNullText`, `DefaultValue` with `.valueText`, `Inheritance`, `ArgumentList`, `ExtendedAttributeList`, `Construct` with `.lineNum`, and concrete construct classes).
+- [`parser.py`](parser.py) — Single-pass LL(1)/LL(k) recursive-descent parser (`IDLParser`), error recovery, legacy WebIDL compatibility, fast-pathed `parseArgumentListText()`, and indexed symbol/method/member query API (`find`, `findAll`, `findMethods`, `normalizedMethodNames`, `findTypedMembers`).
+- [`markers.py`](markers.py) — Direct AST-to-DOM builders (`IDLTreeBuilder`, `IDLBuilder` with direct detached `<dfn>`/`<a>` emission and monotonic exact line-number tracking, `DebugIDLBuilder`), pre-populated WebIDL built-in `Ref` fast path (`resolveWebIDLBuiltin`), local manual-dfn lookup (`findLocalManualDfn`), semantic validation (`validateIDLConstructs`), and diagnostic adapters (`IDLUI`, `IDLSilent`).
 - [`merge.py`](merge.py) — Conservative markup merger (`mergeMarkup`) that interleaves author-written HTML inside `<pre class=idl>` blocks with parser-generated `<a>`/`<idl>` elements when valid, or drops misnested author markup with errors.
 - [`productions.py`](productions.py) — `nodesFromType()` renderer turning an `ast.IdlType` into a linked `<code class="idl">` element for `argumentdef` tables.
-- [`main.py`](main.py) — Spec-level passes (`markupIDL`, `processIDL`, `markupIDLBlock`), `checkForExtraneousXmp()`, `combineIdlLinkingTexts()`, `normalizeIdlWhitespace()`, and `getParser()`.
+- [`main.py`](main.py) — Spec-level passes (`markupIDL`, `processIDL`, `markupIDLBlock`), `checkForExtraneousXmp()`, `combineIdlLinkingTexts()`, and `getParser()`.
 
 ### Module Dependency Order
 
@@ -56,7 +56,7 @@ Every node uses `__slots__` and carries `(stream, startTok, endTok)` token spans
 - **`IdlType`** — Unified node for all WebIDL types, discriminated by integer `kind`:
   - Leaf/builtin kinds: `TYPE_PRIMITIVE`, `TYPE_STRING`, `TYPE_BUFFER`, `TYPE_OBJECT`, `TYPE_ANY`, `TYPE_NAMED`.
   - Parameterized/composite kinds: `TYPE_SEQUENCE` (`sequence`, `async_sequence`, `FrozenArray`, `ObservableArray`), `TYPE_PROMISE`, `TYPE_RECORD` (with `keyTok`), `TYPE_UNION` (with `unionMembers`).
-  - Tracks `startTok` (including leading `extAttrs`), `innerStartTok` (after leading `extAttrs`), `baseEndTok` (before `?`/`[]` suffix), and `endTok` (including suffix), providing `.suffixText`, `.unattributedText` (used for `bs-type`), and `.typeNames` (top-level named types used for required-dictionary validation).
+  - Tracks `startTok` (including leading `extAttrs`), `innerStartTok` (after leading `extAttrs`), `baseEndTok` (before `?`/`[]` suffix), and `endTok` (including suffix), providing `.nullable` (O(1) trailing-`?` check), `.suffixText`, `.unattributedText`, `.unattributedNonNullText` (used for `attribute-info` and `[PutForwards]`), and `.typeNames` (top-level named types used for required-dictionary validation).
 - **`ExtendedAttribute` & `ExtendedAttributeList`** — Unified node for all 10 WebIDL extended attribute grammars (`EXT_NO_ARGS`, `EXT_ARG_LIST`, `EXT_IDENT`, `EXT_IDENT_LIST`, `EXT_NAMED_ARG_LIST`, `EXT_TYPE_PAIR`, `EXT_STRING`, `EXT_INT`, `EXT_DECIMAL`, `EXT_INT_LIST`) plus `EXT_UNKNOWN` fallback. Classifies `[Constructor]`, `[LegacyFactoryFunction]`, and `[NamedConstructor]` with `idlType == "constructor"`.
 - **`Argument` & `ArgumentList`** — Method/callback/extended-attribute arguments with `optional`, `variadic`, `required`, `default` (`DefaultValue`), `closeParenTok` (for dictionary-validation line reporting), `argumentNames` (all trailing-optional variants plus `...` variadic prefix), and `matchesNames()`.
 - **`Construct` hierarchy**:
@@ -76,44 +76,48 @@ Every node uses `__slots__` and carries `(stream, startTok, endTok)` token spans
   - Variadic arguments followed by another argument emit an error once the enclosing argument list commits.
   - Legacy syntax (`in`/`out`, `inherits getter`, `getraises`/`setraises`/`raises(...)`, multiple inheritance `, B, C`, top-level `const`, `implements`, `legacyiterable`, `creator`/`legacycaller`) is accepted, reported as notes where appropriate, and preserved verbatim.
 - **Query & normalization methods**:
-  - `parse(text, ui=None) -> list[ast.Construct]` — Appends parsed constructs to `self.constructs`, updates `self.symbolTable`, and returns the newly parsed slice.
-  - `find(name)` / `findAll(name)` — Searches constructs, members, and arguments (supports bare names, `Interface/member`, `Interface.member`, `Interface/method/arg`, stripping `(...)`).
-  - `findMethods(methodText)` — Resolves method specifiers (such as `Foo/bar(a, b)`, `Foo/bar(long a, DOMString b)`, or `bar()`) with empty-parens fallback to all overloads and skipping non-container constructs like `IncludesStatement`. Used by `argumentdef` tables in [`datablocks.py`](../datablocks.py).
+  - `parse(text, ui=None) -> list[ast.Construct]` — Appends parsed constructs to `self.constructs`, updates `self.symbolTable` and `_constructsByName`, invalidates lazy member/method indices, and returns the newly parsed slice.
+  - `find(name)` / `findAll(name)` — O(1)-indexed construct lookups plus member/argument search (supports bare names, `Interface/member`, `Interface.member`, `Interface/method/arg`, stripping `(...)`).
+  - `findMethods(methodText)` — Indexed method resolution (such as `Foo/bar(a, b)`, `Foo/bar(long a, DOMString b)`, or `bar()`) with bare-arg-list short-circuiting and empty-parens fallback to all overloads. Used by `argumentdef` tables in [`datablocks.py`](../datablocks.py).
   - `normalizedMethodNames(methodText, interfaceName=None)` — Normalizes typed or untyped method signatures (and optional-arg subsets) for `<dfn method>` and `<dfn argument>` inference in [`dfns/main.py`](../dfns/main.py).
+  - `findTypedMembers(refType, memberName, containerName=None)` — Lazy-indexed lookup of `Attribute` / `DictionaryMember` AST nodes used directly by `attribute-info` / `dict-member-info` in [`dfns/attributeInfo.py`](../dfns/attributeInfo.py).
 
 ---
 
 ## Bikeshed Integration Pipeline
 
-### 1. Markup Pass (`main.py:markupIDL`, `markers.py`, `merge.py`)
+### 1. Parse & Validation Pass (`main.py:markupIDL`, `markers.py`, `merge.py`)
 
 Called from `Spec.processDocument()` before local dfns are collected:
 
-1. Finds all `<pre class="idl">`, `<xmp class="idl">` (without `bs-no-idl`), and `<script type="idl">` (rewritten to `<pre class="idl">`).
-2. **Parse phase**: Parses every normative block once via `doc.widl.parse(text, ui=IDLUI.fromEl(el, buffered=True))` so every block's symbols are registered in `doc.widl.symbolTable` before dictionary validation runs (handling forward-referenced dictionaries across blocks).
-3. **DOM build phase**: For each block, flushes buffered parse diagnostics in document order and runs `IDLBuilder` (or `DebugIDLBuilder` when `doc.debug` is true):
-   - **`IDLTreeBuilder`** walks the block's AST constructs using a character offset `_cursor` into `stream.raw`. Untouched text (whitespace, comments, punctuation, plain keywords) is emitted as contiguous `raw[cursor:start]` slices, while marked-up spans emit `<a>` or `<idl>` elements directly into the DOM container (recording `<idl>` elements in `builder.idlElements`).
-   - **`IDLBuilder`** applies Bikeshed's linking/definition rules: primitive/string/buffer/object types → `<a data-link-type="interface">`; built-in keywords (`any`, `sequence`, `record`, `Promise`, `FrozenArray`, `ObservableArray`, `iterable`, `maplike`, `setlike`) → WebIDL spec links; `stringifier` / unnamed `getter`/`setter`/`deleter` → special dfn/method links; `[Exposed]` values unlinked; `[PutForwards]` → attribute link on the attribute's type; `[LegacyWindowAlias]` → `<idl bs-idl-type="interface">`; `[LegacyFactoryFunction]` → constructor `<idl>`; `[Constructor]` → deprecation error; `partial` containers → links; defining names → `<idl>` with `bs-lt`, `bs-idl-type`, `bs-idl-for`, `bs-type`, `bs-readonly`, `bs-default`.
-   - **`IDLTreeBuilder._checkDictionaryArguments()`** validates that required dictionary arguments without required members (including inherited members) are marked `optional` unless followed by a required argument.
-   - If the `<pre class=idl>` originally had no child elements (the common case), `buildIntoConstructs()` populates `el` directly; otherwise `buildNodesFromConstructs()` builds a node list and `mergeMarkup()` merges it with the author's original child elements.
-   - Appends `(el, idlElements)` to `doc.pendingIdlBlocks` for `processIDL()`.
+1. Finds all `<pre class="idl">`, `<xmp class="idl">` (without `bs-no-idl`), and `<script type="idl">` (rewritten to `<pre class="idl">`), recording normative blocks in `doc.normativeIdlBlocks` (reused later by `boilerplate.addIDLSection()`).
+2. **Parse phase**: Parses every normative block once via `doc.widl.parse(text, ui=IDLUI.fromEl(el, buffered=True))` (accounting for `bs-line-number-content-adjustment` for exact source lines) so every block's symbols are registered in `doc.widl.symbolTable` before dictionary validation runs.
+3. **Validation & deferral**: Flushes buffered parse diagnostics in document order:
+   - **Plain-text blocks (the common case, `!el.hasChildElements()`):** Runs `validateIDLConstructs()` (`[Constructor]` deprecation and required-dictionary-argument checks with exact line numbers) and queues `(el, ui, blockConstructs)` in `doc.pendingParsedIdlBlocks` — deferring DOM emission until after `dfns.processDfns()` so no intermediate `<idl>` elements are created.
+   - **Blocks with manual author HTML (`el.hasChildElements()`) or `doc.debug`:** Eagerly builds nodes via `IDLBuilder` / `DebugIDLBuilder` and merges via `mergeMarkup()` before `dfns.processDfns()`, queueing any remaining `<idl>` elements in `doc.pendingIdlBlocks`.
 
-### 2. Definition Resolution Pass (`main.py:processIDL` / `markupIDLBlock`)
+### 2. Direct DOM Emission & Definition Registration (`main.py:processIDL`, `markers.py`)
 
-Called from `Spec.processDocument()` after manual `<dfn>` elements have been indexed:
+Called from `Spec.processDocument()` right after manual `<dfn>` elements are indexed in `doc.refs.localRefs`:
 
-1. Walks every `<idl>` element in `doc.pendingIdlBlocks`:
-   - Looks up local manual `<dfn>`s matching the element's `bs-idl-type`, `bs-lt` variants, and `bs-idl-for` values (unless forced via `bs-dfn-force`).
-   - If no manual `<dfn>` exists (or forced), converts `<idl>` into `<dfn data-dfn-type=... data-lt=... data-dfn-for=...>`.
-   - Otherwise merges auto-generated linking texts onto the manual `<dfn>` via `combineIdlLinkingTexts()` and converts `<idl>` into an `<a>` linking to it.
-2. Sorts all new and updated IDL dfns, runs `dfns.classifyDfns()` and `h.fixupIDs()`, and registers them via `doc.refs.addLocalDfns()`.
+1. For each deferred plain-text block in `doc.pendingParsedIdlBlocks`, **`IDLBuilder.buildDirectInto()`** walks the AST once with monotonic line tracking (`_curLine`), building detached nodes via `Element.newEmpty()` and bulk-attaching once via `container.setFreshChildren()`:
+   - Every emitted `<a>` and `<dfn>` receives its exact source `lineNumber` and `parseContext`.
+   - Defining names check `findLocalManualDfn()` against `doc.refs.localRefs` in O(1):
+     - If matched to a manual `<dfn>` (unless forced via `bs-dfn-force`), merges only genuinely new linking texts via `mergeManualDfnLinkingTexts()` (avoiding redundant re-classification and duplicate `Ref` entries), emits the final `<a>`, and records exact matches in `doc.preResolvedRefs`.
+     - Otherwise emits the final `<dfn>` (with `data-dfn-type`, `data-lt`, `data-dfn-for`, `id` / `bs-alternate-id`, `data-export`/`data-noexport`, and inner `<code bs-nohighlight>`) directly from AST metadata and block-level inherited attributes.
+   - Built-in WebIDL types (`DOMString`, `boolean`, `unsigned long`, `Promise`, `sequence`, etc.) are pre-resolved via `resolveWebIDLBuiltin()` into `doc.preResolvedRefs` whenever safe (not building WebIDL itself and not overridden locally, via `<pre class=anchors>`, or via `link-defaults`).
+2. Any merged blocks in `doc.pendingIdlBlocks` run through `markupIDLBlock()` + `dfns.classifyDfns()`.
+3. Runs `h.dedupIDs(doc)` once, then registers new IDL `<dfn>`s directly via `doc.refs.addIdlLocalDfns()` and newly added manual-dfn aliases via `doc.refs.addLocalDfnTexts()`.
 
 ### 3. Other Bikeshed Consumers
 
-- [`Spec.py`](../Spec.py) — Lazily instantiates `doc.widl` via `idl.getParser()`, and invokes `idl.markupIDL(self)` and `idl.processIDL(self)`.
-- [`datablocks.py`](../datablocks.py) (`formatArgumentdefTables`) — Resolves methods via `doc.widl.findMethods()` and renders parameter types via `idl.nodesFromType(arg.type)`.
+- [`Spec.py`](../Spec.py) — Lazily instantiates `doc.widl` via `idl.getParser()`, holds `pendingParsedIdlBlocks`, `normativeIdlBlocks`, and `preResolvedRefs`, and invokes `idl.markupIDL(self)` and `idl.processIDL(self)`.
+- [`links.py`](../links.py) (`processAutolinks`) — Consumes `doc.preResolvedRefs` to skip `classifyLink` / `getRef` for pre-resolved manual-dfn and WebIDL built-in links while preserving document-order `ref-for-*` numbering and `refsJSON` ref-hints.
+- [`dfns/attributeInfo.py`](../dfns/attributeInfo.py) (`fillAttributeInfoSpans`) — Queries `doc.widl.findTypedMembers()` directly for `attribute-info` and `dict-member-info` spans.
+- [`datablocks.py`](../datablocks.py) (`formatArgumentdefTables`) — Resolves methods via `doc.widl.findMethods()`, checks `arg.type.nullable`, and renders parameter types via `idl.nodesFromType(arg.type)`.
 - [`dfns/main.py`](../dfns/main.py) (`classifyDfns`) — Calls `doc.widl.normalizedMethodNames()` for `<dfn method>` and inferred `<dfn argument>` linking texts.
-- [`lint/missingExposed.py`](../lint/missingExposed.py) — Inspects `doc.widl.constructs` for `[Exposed]` / `[NoInterfaceObject]` on interfaces and namespaces.
+- [`boilerplate.py`](../boilerplate.py) (`addIDLSection`) — Reuses `doc.normativeIdlBlocks` and clones children detached in a single pass via `Element.cloneChildrenForIDLIndex()`.
+- [`lint/missingExposed.py`](../lint/missingExposed.py) — Inspects `doc.widl.constructs` for `[Exposed]` / `[NoInterfaceObject]` on interfaces and namespaces, emitting exact line numbers via `construct.stream.formatLineAt(...)`.
 
 ---
 
