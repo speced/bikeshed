@@ -258,6 +258,107 @@ Abstract: Test multi-line metadatas.
             self.assertIn("Second line of the paragraph.", absPs[0].textContent())
             self.assertIn("And second line in the second paragraph.", absPs[1].textContent())
 
+    def test_custom_admonition_classes_from_metadata(self) -> None:
+        text = """<pre class=metadata>
+Title: Admonition Classes Test
+Shortname: admonitions
+Group: test
+Status: LS
+ED: http://example.com/admonitions
+Editor: Example Editor
+Abstract: Custom admonition classes.
+Boilerplate: feedback-header yes
+Note Class: my-note
+Issue Class: XXX
+Assertion Class: my-assert
+Advisement Class: my-adv
+</pre>
+
+Note: A custom note.
+
+<div class=my-note id=custom-note-box heading="Note Title">Body.</div>
+
+Issue: A custom issue.
+
+Issue(99): A remote issue.
+
+<div class=XXX heading="Issue Title">Body.</div>
+
+Assert: A custom assertion.
+
+Advisement: A custom advisement.
+"""
+        doc, console = _preprocessSpec(text)
+        with doc:
+            self.assertEqual(console, "")
+            notes = h.findByClass(doc, "my-note")
+            self.assertEqual(len(notes), 2)
+            # Custom note with id gets a self-link, and heading="" gets NOTE: prefix.
+            self.assertIsNotNone(h.findFirstByClass(notes[1], "self-link"))
+            noteMarker = h.findFirstByClass(notes[1], "marker")
+            assert noteMarker is not None
+            self.assertEqual(noteMarker.textContent(), "NOTE: Note Title")
+
+            # Custom issues get auto-generated IDs, self-links, remote issue links,
+            # ISSUE: heading markers, and populate the Issues Index + metadata link.
+            self.assertIn(("Inline In Spec", "#issues-index"), doc.md.issues)
+            issuesHeading = h.find("#issues-index", doc)
+            assert issuesHeading is not None
+            issuesIndexDiv = issuesHeading.nextSiblingElement()
+            assert issuesIndexDiv is not None
+            self.assertEqual(len(h.findByClass(issuesIndexDiv, "XXX")), 3)
+            mainIssues = [el for el in h.findByClass(doc, "XXX") if not el.hasAncestor(lambda a: a is issuesIndexDiv)]
+            self.assertEqual(len(mainIssues), 3)
+            for issueEl in mainIssues:
+                issueId = issueEl.get("id")
+                assert issueId is not None
+                self.assertTrue(issueId.startswith("issue-"))
+                self.assertIsNotNone(h.findFirstByClass(issueEl, "self-link"))
+            self.assertIn("https://github.com/test/test/issues/99", h.innerHTML(mainIssues[1]))
+            issueMarker = h.findFirstByClass(mainIssues[2], "marker")
+            assert issueMarker is not None
+            self.assertEqual(issueMarker.textContent(), "ISSUE: Issue Title")
+
+            self.assertEqual(len(h.findByClass(doc, "my-assert")), 1)
+            self.assertEqual(len(h.findByClass(doc, "my-adv")), 1)
+
+    def test_admonition_class_metadata_validation(self) -> None:
+        # Leading/trailing whitespace is stripped; valid HTML class tokens pass.
+        self.assertEqual(parsers.parseHtmlClass("Issue Class", "  XXX  ", None, default="issue"), "XXX")
+        self.assertEqual(parsers.parseHtmlClass("Note Class", "my_note:2", None, default="note"), "my_note:2")
+
+        # Empty, multi-token, control-char, and noncharacter values fail and fall back to default.
+        for badVal in ("", "   ", "two classes", "tab\there", "ctrl\x07char", "nonchar\ufdd0"):
+            with self.subTest(badVal=repr(badVal)):
+                buf = io.StringIO()
+                with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+                    parsed = parsers.parseHtmlClass("Issue Class", badVal, lineNum=5, default="issue")
+                    fatalCount = m.state.categoryCounts["fatal"]
+                self.assertEqual(parsed, "issue")
+                self.assertEqual(fatalCount, 1)
+                self.assertIn("must be a single valid HTML class name", buf.getvalue())
+
+        # End-to-end metadata parsing rejects invalid admonition class values and keeps defaults.
+        badMeta = "\n".join(
+            [
+                "<pre class=metadata>",
+                "Note Class:",
+                "Issue Class: foo bar",
+                "Assertion Class: ok-assert",
+                "Advisement Class:   ok-adv  ",
+                "</pre>",
+            ],
+        )
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            md = metadata.parse(badMeta)
+            fatalCount = m.state.categoryCounts["fatal"]
+        self.assertEqual(md.noteClass, "note")
+        self.assertEqual(md.issueClass, "issue")
+        self.assertEqual(md.assertionClass, "ok-assert")
+        self.assertEqual(md.advisementClass, "ok-adv")
+        self.assertEqual(fatalCount, 2)
+
     def test_custom_metadata_order_and_merging_and_level_macros(self) -> None:
         bs = """<h1>Foo</h1>
 <pre class=metadata>

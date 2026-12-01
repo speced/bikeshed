@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 
 from .. import config, constants, h, highlight, repository, t
 from .. import messages as m
+from ..h.parser import preds
 
 if t.TYPE_CHECKING:
 
@@ -20,6 +21,32 @@ if t.TYPE_CHECKING:
 
 def parseLiteral(key: str, val: str, lineNum: str | int | None) -> str:
     return val
+
+
+def isValidHtmlClass(val: str) -> bool:
+    """Return True if `val` is a single valid HTML class token (non-empty, no whitespace, controls, or noncharacters)."""
+    if not val:
+        return False
+    return not any(
+        ch.isspace() or preds.isControl(ch) or preds.isNoncharacter(ch) or 0xD800 <= ord(ch) <= 0xDFFF for ch in val
+    )
+
+
+def parseHtmlClass(
+    key: str,
+    val: str,
+    lineNum: str | int | None = None,
+    *,
+    default: str,
+) -> str:
+    val = val.strip()
+    if isValidHtmlClass(val):
+        return val
+    m.die(
+        f"'{key}' must be a single valid HTML class name (non-empty, with no whitespace or control characters). Got '{val}'.",
+        lineNum=lineNum,
+    )
+    return default
 
 
 def parseLiteralOrNone(key: str, val: str, lineNum: str | int | None) -> str | None:

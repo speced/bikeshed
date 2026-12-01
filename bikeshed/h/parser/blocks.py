@@ -442,6 +442,7 @@ def buildMultiLineHeading(
 def _parseParagraphOpener(
     lineNum: int,
     contentNodes: list[ParserNode],
+    cfg: ParseConfig,
 ) -> tuple[list[ParserNode], list[ParserNode], list[ParserNode]]:
     """Classify a paragraph's leading admonition prefix (`Note:`, `Issue:`, `Assert:`, `Advisement:`), returning `(prefixNodes, contentNodes, endTags)`."""
     endTags: list[ParserNode] = [EndTag(tag="p")]
@@ -452,7 +453,7 @@ def _parseParagraphOpener(
             if matchNote := _NOTE_START_RE.match(firstText):
                 contentNodes = sliceFirstText(contentNodes, matchNote.start(3))
                 prefixNodes: list[ParserNode] = [
-                    makeStartTag("p", lineNum, {"class": "replace-with-note-class"}),
+                    makeStartTag("p", lineNum, {"class": cfg.noteClass}),
                     makeStartTag("span", lineNum, {"class": "marker"}),
                     RawText(text=matchNote.group(1)),
                     EndTag(tag="span"),
@@ -462,26 +463,20 @@ def _parseParagraphOpener(
                 return prefixNodes, contentNodes, endTags
             if lowerPrefix.startswith("issue:"):
                 contentNodes = sliceFirstText(contentNodes, 6)
-                return [makeStartTag("p", lineNum, {"class": "replace-with-issue-class"})], contentNodes, endTags
+                return [makeStartTag("p", lineNum, {"class": cfg.issueClass})], contentNodes, endTags
             if lowerPrefix.startswith("assert:"):
-                return [makeStartTag("p", lineNum, {"class": "replace-with-assertion-class"})], contentNodes, endTags
+                return [makeStartTag("p", lineNum, {"class": cfg.assertionClass})], contentNodes, endTags
             if lowerPrefix.startswith("advisement:"):
                 contentNodes = sliceFirstText(contentNodes, 11)
                 prefixNodes = [
                     makeStartTag("p", lineNum),
-                    makeStartTag("strong", lineNum, {"class": "replace-with-advisement-class"}),
+                    makeStartTag("strong", lineNum, {"class": cfg.advisementClass}),
                 ]
                 return prefixNodes, contentNodes, [EndTag(tag="strong"), EndTag(tag="p")]
             if match := _ISSUE_PAREN_START_RE.match(firstText):
                 contentNodes = sliceFirstText(contentNodes, match.start(2))
                 return (
-                    [
-                        makeStartTag(
-                            "p",
-                            lineNum,
-                            {"bs-remote-issue-id": match.group(1), "class": "replace-with-issue-class"},
-                        ),
-                    ],
+                    [makeStartTag("p", lineNum, {"bs-remote-issue-id": match.group(1), "class": cfg.issueClass})],
                     contentNodes,
                     endTags,
                 )
@@ -503,7 +498,7 @@ def parseParagraph(
 ) -> tuple[list[ParserNode], int, PendingLine | None]:
     """Build a `<p>` block starting with `firstStrippedNodes` and consume continuation lines."""
     # pylint: disable=protected-access,unidiomatic-typecheck
-    prefixNodes, contentNodes, endTags = _parseParagraphOpener(lineNum, list(firstStrippedNodes))
+    prefixNodes, contentNodes, endTags = _parseParagraphOpener(lineNum, list(firstStrippedNodes), s.config)
 
     i = startAfterLine1
     chars = s.chars

@@ -597,7 +597,7 @@ def addSelfLinks(doc: t.SpecT) -> None:
     idx = doc.document.index
     assert idx is not None
     selfLinkCandidates: dict[t.ElementT, None] = {}
-    for cls in ("issue", "example", "note"):
+    for cls in (doc.md.issueClass, "example", doc.md.noteClass):
         if b := idx.byClass.get(cls):
             for el in b:
                 if el.attrs is not None and "id" in el.attrs:

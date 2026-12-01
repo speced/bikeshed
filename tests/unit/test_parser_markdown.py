@@ -209,6 +209,60 @@ class TestMarkdownHeadingsListsAndIndents(unittest.TestCase):
             ],
         )
 
+    def test_admonition_paragraph_classes(self) -> None:
+        src = textwrap.dedent(
+            """\
+            Note: First note.
+
+            Note, second note.
+
+            Issue: Plain issue.
+
+            Issue(42): Remote issue.
+
+            Assert: Assertion text.
+
+            Advisement: Advisement text.
+            """,
+        )
+        # Default classes come directly from ParseConfig without placeholder classes.
+        body, console = _parseMd(src)
+        self.assertEqual(console, "")
+        ps = [el for el in body.elementChildren() if el.tag == "p"]
+        self.assertEqual(len(ps), 6)
+        self.assertEqual(ps[0].classes, {"note"})
+        self.assertEqual(ps[1].classes, {"note"})
+        self.assertEqual(ps[2].classes, {"issue"})
+        self.assertEqual(ps[3].classes, {"issue"})
+        self.assertEqual(ps[3].get("bs-remote-issue-id"), "42")
+        self.assertEqual(ps[4].classes, {"assertion"})
+        self.assertIsNone(ps[5].classes)
+        strong = ps[5].firstChildElement()
+        assert strong is not None
+        self.assertEqual(strong.tag, "strong")
+        self.assertEqual(strong.classes, {"advisement"})
+
+        # Custom classes from ParseConfig.
+        customCfg = ParseConfig(
+            markdownBlock=True,
+            markdownInline=True,
+            noteClass="custom-note",
+            issueClass="XXX",
+            assertionClass="custom-assert",
+            advisementClass="warn-adv",
+        )
+        _, _, customBody = buildDocument(initialDocumentParse(src, customCfg))
+        customPs = [el for el in customBody.elementChildren() if el.tag == "p"]
+        self.assertEqual(customPs[0].classes, {"custom-note"})
+        self.assertEqual(customPs[1].classes, {"custom-note"})
+        self.assertEqual(customPs[2].classes, {"XXX"})
+        self.assertEqual(customPs[3].classes, {"XXX"})
+        self.assertEqual(customPs[3].get("bs-remote-issue-id"), "42")
+        self.assertEqual(customPs[4].classes, {"custom-assert"})
+        customStrong = customPs[5].firstChildElement()
+        assert customStrong is not None
+        self.assertEqual(customStrong.classes, {"warn-adv"})
+
     def test_lists_inside_html_containers_do_not_overclaim(self) -> None:
         src = textwrap.dedent(
             """\

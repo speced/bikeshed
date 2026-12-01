@@ -96,6 +96,11 @@ class ParseConfig:
     blockElements: set[str] = field(default_factory=set)
     # Extra opaque tag names whose contents skip shorthands, block Markdown, and curly apostrophes.
     opaqueElements: set[str] = field(default_factory=set)
+    # CSS class names applied to Markdown admonition paragraphs (`Note:`, `Issue:`, `Assert:`, `Advisement:`).
+    noteClass: str = "note"
+    issueClass: str = "issue"
+    assertionClass: str = "assertion"
+    advisementClass: str = "advisement"
     # Parse strictly as plain HTML: disables shorthands, macros, attr shortcuts,
     # curly apostrophes, em-dashes, and synthetic bs-line-number attrs.
     rawHtml: bool = False
@@ -129,6 +134,10 @@ class ParseConfig:
             context=context,
             blockElements=set(doc.md.blockElements) | set(doc.md.opaqueElements),
             opaqueElements=set(doc.md.opaqueElements),
+            noteClass=doc.md.noteClass,
+            issueClass=doc.md.issueClass,
+            assertionClass=doc.md.assertionClass,
+            advisementClass=doc.md.advisementClass,
         )
 
 

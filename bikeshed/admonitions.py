@@ -18,7 +18,7 @@ class GitHubIssue(t.NamedTuple):
 def processIssuesAndExamples(doc: t.SpecT) -> None:
     # Add an auto-genned and stable-against-changes-elsewhere id to all issues and
     # examples, and link to remote issues if possible:
-    for el in h.findByClass(doc, "issue"):
+    for el in h.findByClass(doc, doc.md.issueClass):
         if not el.hasAttr("id"):
             el.set("id", h.safeID(doc, "issue-" + h.hashContents(el)))
     for el in h.findByClass(doc, "example"):
@@ -66,7 +66,7 @@ def processIssuesAndExamples(doc: t.SpecT) -> None:
                 el.set("href", remoteIssueURL)
             else:
                 el.appendChild(" ", h.E.a({"href": remoteIssueURL}, text))
-    h.fixupIDs(doc, h.findByClass(doc, "issue", "example"))
+    h.fixupIDs(doc, h.findByClass(doc, doc.md.issueClass, "example"))
 
 
 def inlineRemoteIssues(doc: t.SpecT) -> None:
@@ -211,9 +211,9 @@ def addNoteHeaders(doc: t.SpecT) -> None:
     # Finds <foo heading="bar"> and turns it into a marker-heading
     for el in h.findByBs(doc, "bs-heading"):
         el.addClass("no-marker")
-        if el.hasClass("note"):
+        if el.hasClass(doc.md.noteClass):
             preText = _t("NOTE: ")
-        elif el.hasClass("issue"):
+        elif el.hasClass(doc.md.issueClass):
             preText = _t("ISSUE: ")
         elif el.hasClass("example"):
             preText = _t("EXAMPLE: ")

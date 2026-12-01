@@ -651,20 +651,6 @@ def canonicalizeExpiryDate(base: date, expires: timedelta | datetime | date | No
 
 def parseDoc(doc: t.SpecT) -> None:
     # Look through the doc for any additional metadata information that might be needed.
-
-    for el in h.findByClass(doc, "replace-with-note-class"):
-        el.removeClass("replace-with-note-class")
-        el.addClass(doc.md.noteClass)
-    for el in h.findByClass(doc, "replace-with-issue-class"):
-        el.removeClass("replace-with-issue-class")
-        el.addClass(doc.md.issueClass)
-    for el in h.findByClass(doc, "replace-with-assertion-class"):
-        el.removeClass("replace-with-assertion-class")
-        el.addClass(doc.md.assertionClass)
-    for el in h.findByClass(doc, "replace-with-advisement-class"):
-        el.removeClass("replace-with-advisement-class")
-        el.addClass(doc.md.advisementClass)
-
     if (
         "feedback-header" in doc.md.boilerplate
         and "issues-index" in doc.md.boilerplate

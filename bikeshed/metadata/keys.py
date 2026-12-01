@@ -18,8 +18,18 @@ class Metadata:
 
 KNOWN_KEYS = {
     "Abstract": Metadata("Abstract", "abstract", joins.joinList, parsers.parseLiteralList, multiline=True),
-    "Advisement Class": Metadata("Advisement Class", "advisementClass", joins.joinValue, parsers.parseLiteral),
-    "Assertion Class": Metadata("Assertion Class", "assertionClass", joins.joinValue, parsers.parseLiteral),
+    "Advisement Class": Metadata(
+        "Advisement Class",
+        "advisementClass",
+        joins.joinValue,
+        partial(parsers.parseHtmlClass, default="advisement"),
+    ),
+    "Assertion Class": Metadata(
+        "Assertion Class",
+        "assertionClass",
+        joins.joinValue,
+        partial(parsers.parseHtmlClass, default="assertion"),
+    ),
     "Assume Explicit For": Metadata("Assume Explicit For", "assumeExplicitFor", joins.joinValue, parsers.parseBoolean),
     "At Risk": Metadata("At Risk", "atRisk", joins.joinList, parsers.parseLiteralList),
     "Audience": Metadata("Audience", "audience", joins.joinList, parsers.parseAudience),
@@ -133,7 +143,12 @@ KNOWN_KEYS = {
         joins.joinDict,
         parsers.parseInlineTagCommand,
     ),
-    "Issue Class": Metadata("Issue Class", "issueClass", joins.joinValue, parsers.parseLiteral),
+    "Issue Class": Metadata(
+        "Issue Class",
+        "issueClass",
+        joins.joinValue,
+        partial(parsers.parseHtmlClass, default="issue"),
+    ),
     "Issue Tracker Template": Metadata(
         "Issue Tracker Template",
         "issueTrackerTemplate",
@@ -180,7 +195,12 @@ KNOWN_KEYS = {
     "Metadata Order": Metadata("Metadata Order", "metadataOrder", joins.joinValue, parsers.parseMetadataOrder),
     "No Abstract": Metadata("No Abstract", "noAbstract", joins.joinValue, parsers.parseBoolean),
     "No Editor": Metadata("No Editor", "noEditor", joins.joinValue, parsers.parseBoolean),
-    "Note Class": Metadata("Note Class", "noteClass", joins.joinValue, parsers.parseLiteral),
+    "Note Class": Metadata(
+        "Note Class",
+        "noteClass",
+        joins.joinValue,
+        partial(parsers.parseHtmlClass, default="note"),
+    ),
     "Opaque Elements": Metadata("Opaque Elements", "opaqueElements", joins.joinList, parsers.parseCommaSeparated),
     "Org": Metadata("Org", "rawOrg", joins.joinValue, parsers.parseLiteral),
     "Prepare For Tr": Metadata("Prepare For Tr", "prepTR", joins.joinValue, parsers.parseBoolean),
