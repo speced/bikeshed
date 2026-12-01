@@ -146,6 +146,69 @@ class TestMarkdownHeadingsListsAndIndents(unittest.TestCase):
                 dl = next(el for el in body.elementChildren() if el.tag == "dl")
                 self.assertEqual(len([d for d in h.findByTag(dl, "dl") if d is not dl]), 1)
 
+    def test_atx_heading_ids_and_closing_hashes(self) -> None:
+        validSrc = textwrap.dedent(
+            """\
+            # No Closing Hashes {#no-close}
+            ## Matching No Id ##
+            ### No Space Closing### {#no-space}
+            ## C# {#csharp}
+            ## C#
+            ## <code>C</code># {#code-csharp}
+            ### <code>Foo</code>### {#code-match}
+            ## Escaped \\#\\# {#esc}
+            """,
+        )
+        body, console = _parseMd(validSrc)
+        self.assertEqual(console, "")
+        self.assertEqual(
+            [(el.tag, el.get("id"), el.textContent()) for el in h.findByTag(body, "h2", "h3", "h4", "h5", "h6")],
+            [
+                ("h2", "no-close", "No Closing Hashes"),
+                ("h3", None, "Matching No Id"),
+                ("h4", "no-space", "No Space Closing"),
+                ("h3", "csharp", "C#"),
+                ("h3", None, "C#"),
+                ("h3", "code-csharp", "C#"),
+                ("h4", "code-match", "Foo"),
+                ("h3", "esc", "Escaped ##"),
+            ],
+        )
+
+        mismatchedSrc = textwrap.dedent(
+            """\
+            ### Too Few ## {#few}
+            ## Too Many ###
+            ### <code>Inline</code> ## {#inline}
+            """,
+        )
+        buf = io.StringIO()
+        cfg = ParseConfig(markdownBlock=True, markdownInline=True, markdownEscapes=True)
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            nodes = initialDocumentParse(mismatchedSrc, cfg)
+            _, _, mismatchedBody = buildDocument(nodes)
+            fatalCount = m.state.categoryCounts["fatal"]
+        self.assertEqual(
+            [
+                (el.tag, el.get("id"), el.textContent())
+                for el in h.findByTag(mismatchedBody, "h2", "h3", "h4", "h5", "h6")
+            ],
+            [
+                ("h4", "few", "Too Few"),
+                ("h3", None, "Too Many"),
+                ("h4", "inline", "Inline"),
+            ],
+        )
+        self.assertEqual(fatalCount, 3)
+        self.assertEqual(
+            buf.getvalue().splitlines(),
+            [
+                "LINE 1: Markdown heading started with '###', but ended with '##'.",
+                "LINE 2: Markdown heading started with '##', but ended with '###'.",
+                "LINE 3: Markdown heading started with '###', but ended with '##'.",
+            ],
+        )
+
     def test_lists_inside_html_containers_do_not_overclaim(self) -> None:
         src = textwrap.dedent(
             """\

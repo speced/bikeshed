@@ -147,7 +147,8 @@ def transformPre(el: t.ElementT, atomicTags: frozenset[str]) -> None:
         atomicTags=atomicTags,
         unwrapOuterCode=unwrapOuterCode,
     )
-    el.set("bs-line-number-content-adjustment", str(lineNumAdjustment))
+    if lineNumAdjustment:
+        el.set("bs-line-number-content-adjustment", str(lineNumAdjustment))
 
 
 def transformOpaque(el: t.ElementT, atomicTags: frozenset[str]) -> None:
@@ -172,8 +173,7 @@ def dedentElement(
     # Fast path when `el` contains only plain text (no child elements).
     children = el.children
     if not children:
-        # Match historical `"".split("\n") == [""]` stripping 1 empty line when `stripLeadingBlankLines` is True.
-        return 1 if stripLeadingBlankLines else 0
+        return 0
     if len(children) == 1 and isinstance(children[0], str):
         lines = children[0].split("\n")
         lineNumAdjustment = 0

@@ -72,14 +72,8 @@ class _OpenFence(t.NamedTuple):
 _EQUALS_LINE_RE = re.compile(r"={3,}[ \t]*$")
 _DASH_LINE_RE = re.compile(r"-{3,}[ \t]*$")
 _HEADING_START_RE = re.compile(r"(#{1,5})[ \t]+(?=\S)")
-_HEADING_ID_RE = re.compile(r"\{#([^ }]+)\}$")
-_HEADING_CLOSING_RES = {
-    "#": re.compile(r"#\s*\{#[^ }]+\}$"),
-    "##": re.compile(r"##\s*\{#[^ }]+\}$"),
-    "###": re.compile(r"###\s*\{#[^ }]+\}$"),
-    "####": re.compile(r"####\s*\{#[^ }]+\}$"),
-    "#####": re.compile(r"#####\s*\{#[^ }]+\}$"),
-}
+_HEADING_ID_RE = re.compile(r"[ \t]*\{#([^ }]+)\}$")
+_HEADING_CLOSING_HASHES_RE = re.compile(r"([ \t]*)(#+)$")
 _MULTILINE_HEADING_ID_RE = re.compile(r"\s*\{\s*#([^ }]+)\s*\}\s*$")
 _NOTE_START_RE = re.compile(r"(note[:,])(\s*)(.*)", re.I)
 _ISSUE_PAREN_START_RE = re.compile(r"issue\(([^)]+)\):(.*)", re.I)
@@ -348,23 +342,36 @@ def peekSetextUnderline(
     return None
 
 
-def extractSingleLineHeadingId(nodes: list[ParserNode], hashes: str) -> str | None:
-    """Extract a trailing `{#id}` from `nodes`, stripping closing `#`s and `{#id}` in-place when matched."""
+def extractSingleLineHeadingId(
+    nodes: list[ParserNode],
+    hashes: str,
+    loc: str | int,
+) -> str | None:
+    """Extract any trailing `{#id}` and strip optional closing `#`s from `nodes` in-place."""
     if not nodes or not isinstance(nodes[-1], RawText):
         return None
     lastNode = nodes[-1]
     lastText = lastNode.text
-    idMatch = _HEADING_ID_RE.search(lastText)
-    if not idMatch:
-        return None
-    headingId = idMatch.group(1)
-    # Legacy Bikeshed rule: `{#id}` is extracted even without closing `#`s, but is only stripped
-    # from the heading text when matching closing `#`s precede it and non-empty text remains.
-    closingMatch = _HEADING_CLOSING_RES[hashes].search(lastText)
-    if not closingMatch:
-        return headingId
-    prefix = lastText[: closingMatch.start()]
-    if len(nodes) == 1 and not prefix.strip():
+    prefix = lastText
+
+    headingId: str | None = None
+    idMatch = _HEADING_ID_RE.search(prefix)
+    if idMatch:
+        headingId = idMatch.group(1)
+        prefix = prefix[: idMatch.start()]
+
+    hashMatch = _HEADING_CLOSING_HASHES_RE.search(prefix)
+    if hashMatch:
+        ws, closingHashes = hashMatch.group(1), hashMatch.group(2)
+        if ws or closingHashes == hashes:
+            prefix = prefix[: hashMatch.start()]
+            if closingHashes != hashes:
+                m.die(
+                    f"Markdown heading started with '{hashes}', but ended with '{closingHashes}'.",
+                    lineNum=loc,
+                )
+
+    if prefix == lastText:
         return headingId
     if prefix:
         nodes[-1] = RawText(
@@ -382,10 +389,12 @@ def buildSingleLineHeading(
     lineNum: int,
     hashes: str,
     contentNodes: list[ParserNode],
+    *,
+    loc: str | int | None = None,
 ) -> list[ParserNode]:
     """Wrap ATX heading content in `<h2>`-`<h6>` (level = `len(hashes) + 1`), extracting any trailing `{#id}`."""
     headingNodes = list(stripWsNodes(contentNodes))
-    headingId = extractSingleLineHeadingId(headingNodes, hashes)
+    headingId = extractSingleLineHeadingId(headingNodes, hashes, lineNum if loc is None else loc)
     headingNodes = stripWsNodes(headingNodes)
     attrs: dict[str, str] = {}
     if headingId:
@@ -1307,7 +1316,14 @@ def parseBlocks(
                     )
                 finally:
                     openEls.popBlockParent()
-                nodes.extend(buildSingleLineHeading(headingLineNum, rawMatch.group(1), headingContent))
+                nodes.extend(
+                    buildSingleLineHeading(
+                        headingLineNum,
+                        rawMatch.group(1),
+                        headingContent,
+                        loc=lineLoc(s, headingLineNum),
+                    ),
+                )
                 canStartParagraph = False
                 continue
             if rawKind in ("rule", "dash-line"):
