@@ -11,7 +11,7 @@ to isolate it.)
 This way your local changes will be reflected when you run the `bikeshed` command,
 making it easy to test.
 
-(I recommend `pipenv`;
+(I recommend `pyenv`;
 I find it simple to use,
 and it's what I use to develop Bikeshed,
 so it has a high chance of working correctly.)
