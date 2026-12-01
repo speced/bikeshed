@@ -10,13 +10,13 @@ from ... import messages as m
 from .. import elements
 from . import html, markdown
 from .nodes import RawElement, StartTag
-from .stream import ParseConfig, Stream
+from .stream import MetadataSpansT, ParseConfig, Stream
 
 _METADATA_SCAN_RE = re.compile(
     r"<!--|<(?P<tag>pre|xmp|script|style|h1)(?=[\t\n\x0c />])|^[ \t]*(?:`{3,}|~{3,})",
     re.I | re.M,
 )
-_H1_LINE_RE = re.compile(r"<h1[^>]*>(.*?)</h1>")
+_H1_LINE_RE = re.compile(r"<h1[^>]*>(.*?)</h1>", re.I)
 
 
 @dataclasses.dataclass
@@ -24,7 +24,7 @@ class ExtractedMetadata:
     """Metadata blocks and optional fallback `<h1>` title extracted from near the start of a document."""
 
     blocks: list[RawElement] = dataclasses.field(default_factory=list)
-    spans: dict[int, int] = dataclasses.field(default_factory=dict)
+    spans: MetadataSpansT = dataclasses.field(default_factory=dict)
     h1Title: str | None = None
     h1Line: int | None = None
 
@@ -45,6 +45,8 @@ def extractMetadata(text: str, config: ParseConfig | None = None) -> ExtractedMe
     limit = s.config.metadataScanLimit
     i = 0
 
+    # Silence errors from non-metadata scanning (those will be reported during the main parse),
+    # restoring the caller's message state only when parsing an extracted metadata block (which is skipped later).
     with m.newMessageState(io.StringIO(), dieOn="nothing", silent=True) as savedState:
         while i < length and i < limit:
             match = _METADATA_SCAN_RE.search(chars, i)
@@ -91,6 +93,7 @@ def extractMetadata(text: str, config: ParseConfig | None = None) -> ExtractedMe
                 if el is not None:
                     result.blocks.append(el)
                     result.spans[el.start] = el.end
+                    # Scan limit counts non-metadata characters, so extend past extracted blocks.
                     limit += el.end - el.start
                     i = nextI
                     continue

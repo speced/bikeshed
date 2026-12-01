@@ -121,7 +121,7 @@ def updateByManifest(path: str, dryRun: bool = False, updateMode: UpdateMode = U
         if not (updateMode & UpdateMode.FORCE):
             # If the update isn't forced, allow it to be skipped
             # if the data is already sufficiently fresh.
-            if localManifest.dt == remoteManifest.dt and localManifest.dt == dtZero():
+            if localManifest.dt == remoteManifest.dt and localManifest.dt != dtZero():
                 if not dryRun:
                     ensureLocalIndices(path)
                 m.say(f"Local data is already up-to-date with remote ({printDt(localManifest.dt)})")
@@ -187,8 +187,9 @@ def updateByManifest(path: str, dryRun: bool = False, updateMode: UpdateMode = U
 
 def ensureLocalIndices(path: str, updatedRelPaths: t.Collection[str] = ()) -> None:
     """
-    Ensure derived local `*.idx` files exist and are current for `anchors.data`,
-    `fors.json`, and `methods.json`.
+    Ensure derived local caches exist and are current: `*.idx` binary hash indices for
+    `anchors.data`, `fors.json`, and `methods.json`, plus the `doctypes.json` cache for
+    `boilerplate/doctypes.kdl`.
     """
     updated = set(updatedRelPaths)
 
@@ -200,6 +201,7 @@ def ensureLocalIndices(path: str, updatedRelPaths: t.Collection[str] = ()) -> No
             refSource.buildAnchorIndex(anchorsData, anchorsIdx)
         anchorsDir = os.path.join(path, "anchors")
         if os.path.isdir(anchorsDir):
+            # Remove the now-empty legacy per-prefix `anchors/` directory (ignore if non-empty).
             with contextlib.suppress(OSError):
                 os.rmdir(anchorsDir)
     elif os.path.isfile(anchorsIdx):
@@ -333,10 +335,6 @@ def localizePath(root: str, relPath: str) -> str:
 
 def printDt(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%d %H:%M")
-
-
-def formatDt(dt: datetime) -> str:
-    return datetime.strftime(dt, "%Y-%m-%d %H:%M:%S.%f")
 
 
 def dtNow() -> datetime:

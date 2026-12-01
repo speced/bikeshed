@@ -399,6 +399,8 @@ def main() -> None:
         action="store_true",
         help="Rebase the specified files. (Defaults to rebasing all tests if no filters are specified.)",
     )
+    # Store `TestGroup` flag names as strings here (resolved in `handleTest`) so `bikeshed.test`
+    # stays lazy-loaded and off CLI startup (enforced by ruff TID253).
     testParser.add_argument(
         "--unit",
         dest="groupNames",
@@ -643,7 +645,7 @@ def main() -> None:
 
     m.printOpener()
 
-    if options.subparserName in ("spec", "echnida", "watch", "serve", "refs"):
+    if options.subparserName in ("spec", "echidna", "watch", "serve", "refs"):
         from . import update
 
         updateMode = UpdateMode.NONE if options.skipUpdate else UpdateMode.BOTH
@@ -844,32 +846,36 @@ def handleRefs(options: argparse.Namespace, extras: list[str]) -> None:
     m.state.dieOn = "nothing"
     m.state.printOn = "nothing"
     with Spec(inputFilename=options.infile) as doc:
-        if doc.valid:
-            doc.mdCommandLine = metadata.fromCommandLine(extras)
-            doc.preprocess()
-            rm = doc.refs
-        else:
-            rm = ReferenceManager()
-            rm.initializeRefs(datablocks=datablocks)
-        if options.text:
-            options.text = options.text
-        refs = rm.queryAllRefs(
-            text=options.text,
-            linkFor=options.linkFor,
-            linkType=options.linkType,
-            status=options.status,
-            spec=options.spec,
-            latestOnly=options.latestOnly,
-            exact=options.exact,
-        )
-        if m.state.printMode == "json":
-            dumped = json.dumps(refs, indent=2, default=printjson.getjson)
-            dumped = dumped[1:]  # Remove the opening [ since that's printed by printOpener()
-            m.p(dumped)  # Go straight to m.p() so no formatting happens.
-            sys.exit(0)  # Exit early so printCloser() doesn't run
-        else:
-            m.state.printOn = "everything"
-            m.say(printjson.printjson(refs))
+        standaloneRm: ReferenceManager | None = None
+        try:
+            if doc.valid:
+                doc.mdCommandLine = metadata.fromCommandLine(extras)
+                doc.preprocess()
+                rm = doc.refs
+            else:
+                standaloneRm = ReferenceManager()
+                standaloneRm.initializeRefs(datablocks=datablocks)
+                rm = standaloneRm
+            refs = rm.queryAllRefs(
+                text=options.text,
+                linkFor=options.linkFor,
+                linkType=options.linkType,
+                status=options.status,
+                spec=options.spec,
+                latestOnly=options.latestOnly,
+                exact=options.exact,
+            )
+            if m.state.printMode == "json":
+                dumped = json.dumps(refs, indent=2, default=printjson.getjson)
+                dumped = dumped[1:]  # Remove the opening [ since that's printed by printOpener()
+                m.p(dumped)  # Go straight to m.p() so no formatting happens.
+                sys.exit(0)  # Exit early so printCloser() doesn't run
+            else:
+                m.state.printOn = "everything"
+                m.say(printjson.printjson(refs))
+        finally:
+            if standaloneRm is not None:
+                standaloneRm.close()
 
 
 def handleIssuesList(options: argparse.Namespace) -> None:

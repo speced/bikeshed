@@ -615,6 +615,7 @@ def processBiblioLinks(doc: t.SpecT) -> None:
         linkText = h.foldWhitespace(linkText)
         if len(linkText) == 0:
             m.die(f"Autolink {h.outerHTML(el)} has no linktext.", el=el)
+            continue
         if linkText[0] == "[" and linkText[-1] == "]":
             linkText = linkText[1:-1]
 
@@ -662,7 +663,9 @@ def processBiblioLinks(doc: t.SpecT) -> None:
             # This is the first time I've reffed this particular biblio.
             # Register this as the preferred name...
             doc.refs.preferredBiblioNames[ref.linkText] = linkText
-            # Use it on the current ref. Future ones will use the preferred name automatically.
+            # Record the canonical base name in `originalLinkText` before overwriting `linkText`
+            # with the author's chosen alias; this both preserves the base name for conflict
+            # messages and acts as the "already seen" flag on subsequent citations of this entry.
             ref.originalLinkText = ref.linkText
             ref.linkText = linkText
         registerBiblioUsage(doc, ref, el=el, type=el.get("bs-biblio-type"))

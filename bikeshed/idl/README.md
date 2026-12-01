@@ -24,9 +24,9 @@ tokenizer
   └─> ast
         ├─> parser (also imports tokenizer)
         │     └─> markers (also imports tokenizer, ast)
-        └─> productions
-              └─> main (also imports ast, markers, merge, parser)
-                    └─> __init__ (lazy facade)
+        │           └─> main (also imports ast, parser; lazy-imports merge)
+        ├─> productions
+        └─> __init__ (lazy facade for all submodules)
 ```
 
 ---
@@ -62,7 +62,7 @@ Every node uses `__slots__` and carries `(stream, startTok, endTok)` token spans
 - **`Construct` hierarchy**:
   - Top-level containers: `Interface` (covers both `interface` and `interface mixin` via `isMixin`; seeds `members` with any constructor extended attributes before body members), `Namespace`, `Dictionary` (with cycle-safe `hasRequiredMembers(symbolTable)`), `Callback` (either callback function with `returnType`/`arguments`, or `callback interface` wrapping an `Interface`).
   - Top-level definitions/statements: `Enum`, `Typedef`, `Const` (also valid as a member), `IncludesStatement`, `ImplementsStatement` (legacy), `SyntaxErrorConstruct`.
-  - Members: `Attribute` (regular, mixin, `readonly`, `inherit`, `static`, `stringifier`), `Operation` (regular, `SpecialOperation` with `specialToks`, `static`, `stringifier`, and `constructor` with `isConstructor=True`), `IterableMember` (`iterable`, `legacyiterable`, `async_iterable`), `MaplikeMember`, `SetlikeMember`, `DictionaryMember`.
+  - Members: `Attribute` (regular, mixin, `readonly`, `inherit`, `static`, `stringifier`), `Operation` (regular, special with `specialToks`, `static`, `stringifier`, and `constructor` with `isConstructor=True`), `IterableMember` (`iterable`, `legacyiterable`, `async_iterable`), `MaplikeMember`, `SetlikeMember`, `DictionaryMember`.
   - Shared query interface on `Construct` / `_ContainerConstruct`: `idlType`, `name`, `methodName`, `methodNames`, `normalName`, `fullName`, `findMember(s)`, `findMethod(s)`, `findArgument(s)`, `matchesArgumentNames()`. Leading `_` escapes are stripped in `.name` while preserved in `stream.texts[nameTok]`.
 
 ### Parser & Queries (`parser.py`)
@@ -94,7 +94,7 @@ Called from `Spec.processDocument()` before local dfns are collected:
 2. **Parse phase**: Parses every normative block once via `doc.widl.parse(text, ui=IDLUI.fromEl(el, buffered=True))` (accounting for `bs-line-number-content-adjustment` for exact source lines) so every block's symbols are registered in `doc.widl.symbolTable` before dictionary validation runs.
 3. **Validation & deferral**: Flushes buffered parse diagnostics in document order:
    - **Plain-text blocks (the common case, `!el.hasChildElements()`):** Runs `validateIDLConstructs()` (`[Constructor]` deprecation and required-dictionary-argument checks with exact line numbers) and queues `(el, ui, blockConstructs)` in `doc.pendingParsedIdlBlocks` — deferring DOM emission until after `dfns.processDfns()` so no intermediate `<idl>` elements are created.
-   - **Blocks with manual author HTML (`el.hasChildElements()`) or `doc.debug`:** Eagerly builds nodes via `IDLBuilder` / `DebugIDLBuilder` and merges via `mergeMarkup()` before `dfns.processDfns()`, queueing any remaining `<idl>` elements in `doc.pendingIdlBlocks`.
+   - **Blocks with manual author HTML (`el.hasChildElements()`) or `doc.debug`:** Eagerly builds nodes via `IDLBuilder` / `DebugIDLBuilder` (merging via `mergeMarkup()` when `el.hasChildElements()`, or building directly into `el` for plain-text `doc.debug` blocks) before `dfns.processDfns()`, queueing any remaining `<idl>` elements in `doc.pendingIdlBlocks`.
 
 ### 2. Direct DOM Emission & Definition Registration (`main.py:processIDL`, `markers.py`)
 
@@ -117,12 +117,12 @@ Called from `Spec.processDocument()` right after manual `<dfn>` elements are ind
 - [`datablocks.py`](../datablocks.py) (`formatArgumentdefTables`) — Resolves methods via `doc.widl.findMethods()`, checks `arg.type.nullable`, and renders parameter types via `idl.nodesFromType(arg.type)`.
 - [`dfns/main.py`](../dfns/main.py) (`classifyDfns`) — Calls `doc.widl.normalizedMethodNames()` for `<dfn method>` and inferred `<dfn argument>` linking texts.
 - [`boilerplate.py`](../boilerplate.py) (`addIDLSection`) — Reuses `doc.normativeIdlBlocks` and clones children detached in a single pass via `Element.cloneChildrenForIDLIndex()`.
-- [`lint/missingExposed.py`](../lint/missingExposed.py) — Inspects `doc.widl.constructs` for `[Exposed]` / `[NoInterfaceObject]` on interfaces and namespaces, emitting exact line numbers via `construct.stream.formatLineAt(...)`.
+- [`lint/missingExposed.py`](../lint/missingExposed.py) — Inspects `doc.widl.constructs` for `[Exposed]` / `[NoInterfaceObject]` on interfaces and namespaces, emitting exact line numbers via `construct.nameLineNum`.
 
 ---
 
 ## Practical Notes
 
-- **Lazy-import hygiene**: All submodules (`bikeshed.idl.tokenizer`, `ast`, `parser`, `markers`, `productions`, `main`) are listed in `banned-module-level-imports` in `pyproject.toml`. External callers should import `from bikeshed import idl` (or put type-only imports behind `if t.TYPE_CHECKING:`).
+- **Lazy-import hygiene**: All submodules (`bikeshed.idl.tokenizer`, `ast`, `parser`, `markers`, `merge`, `productions`, `main`) are listed in `banned-module-level-imports` in `pyproject.toml`. External callers should import `from bikeshed import idl` (or put type-only imports behind `if t.TYPE_CHECKING:`).
 - **Adding new WebIDL types/keywords**: Update the classification sets in [`tokenizer.py`](tokenizer.py), type parsing in [`parser.py`](parser.py), markup specs in [`markers.py`](markers.py), and type rendering in [`productions.py`](productions.py) together.
 - **Tests**: Unit tests live in [`tests/unit/test_idl_parser.py`](../../tests/unit/test_idl_parser.py) (tokenizer, parser, AST, queries, error recovery, dictionary validation, `IDLBuilder`, `DebugIDLBuilder`, `nodesFromType`), [`tests/unit/test_idl_cddl_highlight.py`](../../tests/unit/test_idl_cddl_highlight.py) (end-to-end Spec IDL processing), and [`tests/unit/test_spec_and_passes.py`](../../tests/unit/test_spec_and_passes.py) (`TestWebIdlMethods`).

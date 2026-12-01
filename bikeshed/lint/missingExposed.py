@@ -26,26 +26,13 @@ def missingExposed(doc: t.SpecT) -> None:
         else:
             extendedAttrs = [x.name for x in construct.extendedAttributes if x.name is not None]
         if construct.idlType == "namespace":
-            good = False
-            for attr in extendedAttrs:
-                if attr == "Exposed":
-                    good = True
-                    break
-            if not good:
+            if "Exposed" not in extendedAttrs:
                 m.lint(
                     f"The '{construct.name}' namespace is missing an [Exposed] extended attribute. Does it need [Exposed=Window], or something more?",
                     lineNum=construct.nameLineNum,
                 )
         elif construct.idlType == "interface":
-            good = False
-            for attr in extendedAttrs:
-                if attr == "Exposed":
-                    good = True
-                    break
-                if attr == "NoInterfaceObject":
-                    good = True
-                    break
-            if not good:
+            if "Exposed" not in extendedAttrs and "NoInterfaceObject" not in extendedAttrs:
                 m.lint(
                     f"The '{construct.name}' interface is missing an [Exposed] extended attribute. Does it need [Exposed=Window], or something more?",
                     lineNum=construct.nameLineNum,

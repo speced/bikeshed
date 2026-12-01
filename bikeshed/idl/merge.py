@@ -7,7 +7,7 @@ from .. import h, t
 from .. import messages as m
 
 
-@dataclasses.dataclass(eq=False)
+@dataclasses.dataclass(eq=False, slots=True)
 class _OrigElement:
     element: t.ElementT
     start: int
@@ -20,7 +20,7 @@ class _OrigElement:
         return self.start == self.end
 
 
-@dataclasses.dataclass(eq=False)
+@dataclasses.dataclass(eq=False, slots=True)
 class _PostElement:
     element: t.ElementT
     start: int
@@ -30,68 +30,39 @@ class _PostElement:
     remove: bool = False
 
 
-def _extractPostElements(tree: t.ElementT | list[t.NodeT]) -> tuple[str, list[_PostElement]]:
+_MergeNodeT = t.TypeVar("_MergeNodeT", _OrigElement, _PostElement)
+
+
+def _extractElements(
+    tree: t.ElementT | list[t.NodeT],
+    cls: type[_MergeNodeT],
+) -> tuple[str, list[_MergeNodeT]]:
     """
-    Extracts all elements from the post-parsing tree along with their character offsets,
-    and returns the concatenated text and the list of extracted elements.
+    Extract all elements from `tree` along with their character offsets, returning the
+    concatenated text and the flat list of extracted wrapper nodes.
     """
-    elements: list[_PostElement] = []
+    elements: list[_MergeNodeT] = []
     textPieces: list[str] = []
     currentOffset = 0
 
-    def walk(nodeList: list[t.NodeT], parent: _PostElement | None) -> None:
+    def walk(nodeList: list[t.NodeT], parent: _MergeNodeT | None) -> None:
         nonlocal currentOffset
         for child in nodeList:
             if isinstance(child, str):
                 textPieces.append(child)
                 currentOffset += len(child)
             else:
-                postEl = _PostElement(
+                node = cls(
                     element=child,
                     start=currentOffset,
                     end=currentOffset,
                     parent=parent,
                 )
                 if parent is not None:
-                    parent.children.append(postEl)
-                elements.append(postEl)
-                walk(child.childNodes(), postEl)
-                postEl.end = currentOffset
-
-    if h.isElement(tree):
-        walk(tree.childNodes(), None)
-    else:
-        walk(tree, None)
-    return "".join(textPieces), elements
-
-
-def _extractOrigElements(tree: t.ElementT | list[t.NodeT]) -> tuple[str, list[_OrigElement]]:
-    """
-    Extracts all elements from the original markup tree along with their character offsets,
-    and returns the concatenated text and the list of extracted elements.
-    """
-    elements: list[_OrigElement] = []
-    textPieces: list[str] = []
-    currentOffset = 0
-
-    def walk(nodeList: list[t.NodeT], parent: _OrigElement | None) -> None:
-        nonlocal currentOffset
-        for child in nodeList:
-            if isinstance(child, str):
-                textPieces.append(child)
-                currentOffset += len(child)
-            else:
-                origEl = _OrigElement(
-                    element=child,
-                    start=currentOffset,
-                    end=currentOffset,
-                    parent=parent,
-                )
-                if parent is not None:
-                    parent.children.append(origEl)
-                elements.append(origEl)
-                walk(child.childNodes(), origEl)
-                origEl.end = currentOffset
+                    parent.children.append(node)
+                elements.append(node)
+                walk(child.childNodes(), node)
+                node.end = currentOffset
 
     if h.isElement(tree):
         walk(tree.childNodes(), None)
@@ -260,21 +231,15 @@ def _reconstructPostElement(
 
     origItems = origByPost.get(postEl, [])
 
-    items: list[tuple[str, _OrigElement | _PostElement, int, int]] = []
-    for cp in childPosts:
-        items.append(("post", cp, cp.start, cp.end))
-    for orig in origItems:
-        items.append(("orig", orig, orig.start, orig.end))
-
-    items.sort(key=lambda x: (x[2], x[3]))
+    items: list[_OrigElement | _PostElement] = [*childPosts, *origItems]
+    items.sort(key=lambda x: (x.start, x.end))
 
     current = start
     nodes: list[t.NodeT] = []
-    for itemType, item, itemStart, itemEnd in items:
-        if itemStart > current:
-            nodes.append(fullText[current:itemStart])
-        if itemType == "post":
-            assert isinstance(item, _PostElement)
+    for item in items:
+        if item.start > current:
+            nodes.append(fullText[current : item.start])
+        if isinstance(item, _PostElement):
             newEl = item.element.clone(deep=False)
             childContent = _reconstructPostElement(item, fullText, allPostElements, origByPost)
             # Removed post elements leave themselves out and just drop in their contents.
@@ -284,9 +249,8 @@ def _reconstructPostElement(
                 newEl.appendChild(*childContent, allowEmpty=True)
                 nodes.append(newEl)
         else:
-            assert isinstance(item, _OrigElement)
             nodes.append(_reconstructOrigElement(item, fullText))
-        current = max(current, itemEnd)
+        current = max(current, item.end)
     if end > current:
         nodes.append(fullText[current:end])
     return nodes
@@ -302,11 +266,11 @@ def mergeMarkup(
     or fully-contained within an element emitted by the IDL parser.
     Otherwise, they are dropped with a fatal error.
     """
-    origText, allOrigElements = _extractOrigElements(el)
+    origText, allOrigElements = _extractElements(el, _OrigElement)
     if not allOrigElements:
         return postParseContents
 
-    postText, allPostElements = _extractPostElements(postParseContents)
+    postText, allPostElements = _extractElements(postParseContents, _PostElement)
     if origText != postText:
         m.warn(
             "PROGRAMMING ERROR: IDL parsing changed the text of the element, so I can't merge the IDL-parser markup with the original markup. Dropping the original markup...",

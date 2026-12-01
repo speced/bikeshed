@@ -29,8 +29,17 @@ def defaultTestDir() -> str:
     return os.path.abspath("tests")
 
 
-TEST_DIR = defaultTestDir()
 TEST_FILE_EXTENSIONS = (".bs", ".tar")
+
+
+class TestTiming(t.NamedTuple):
+    elapsed: float
+    testName: str
+
+
+class UnitTestResult(t.NamedTuple):
+    passed: bool
+    testsRun: int
 
 
 @dataclasses.dataclass
@@ -137,7 +146,7 @@ def allowedPath(filePath: str, filters: TestFilter) -> bool:
     if extension not in TEST_FILE_EXTENSIONS:
         return False
 
-    if re.search(r"\d{3}-files$", pathSegs[-2]):
+    if len(pathSegs) >= 2 and re.search(r"\d{3}-files$", pathSegs[-2]):
         # support files for a manual test
         return False
 
@@ -195,7 +204,7 @@ class TimingTestResult(unittest.TextTestResult):
         onStop: t.Callable[[unittest.TestCase], None] | None = None,
     ) -> None:
         super().__init__(stream, descriptions, verbosity)
-        self.times: list[tuple[float, str]] = []
+        self.times: list[TestTiming] = []
         self._startTimes: dict[str, float] = {}
         self._onStart = onStart
         self._onStop = onStop
@@ -209,7 +218,7 @@ class TimingTestResult(unittest.TextTestResult):
     def stopTest(self, test: unittest.TestCase) -> None:
         start = self._startTimes.pop(test.id(), None)
         if start is not None:
-            self.times.append((time.perf_counter() - start, test.id()))
+            self.times.append(TestTiming(time.perf_counter() - start, test.id()))
         if self._onStop is not None:
             self._onStop(test)
         super().stopTest(test)
@@ -256,20 +265,20 @@ def discoverUnitTests(filters: TestFilter) -> list[unittest.TestCase] | None:
     return tests
 
 
-def runUnitTests(filters: TestFilter, profile: bool = False) -> tuple[bool, int]:
+def runUnitTests(filters: TestFilter, profile: bool = False) -> UnitTestResult:
     unitOnly = filters.groups == TestGroup.UNIT
     tests = discoverUnitTests(filters)
     if tests is None:
         if unitOnly:
             unitDir = os.path.join(filters.resolvedTestDir, "unit")
             m.p(m.printColor(f"No unit tests directory found at '{unitDir}'.", color="red"))
-            return False, 0
-        return True, 0
+            return UnitTestResult(False, 0)
+        return UnitTestResult(True, 0)
 
     if not tests:
         if unitOnly:
             m.p("No unit tests were found.")
-        return True, 0
+        return UnitTestResult(True, 0)
 
     suite = unittest.TestSuite(tests)
     buf = io.StringIO()
@@ -300,7 +309,7 @@ def runUnitTests(filters: TestFilter, profile: bool = False) -> tuple[bool, int]
 
     if result.wasSuccessful():
         m.p(m.printColor(f"✔ All {result.testsRun} unit tests passed ({elapsed:.2f}s).", color="green"))
-        return True, result.testsRun
+        return UnitTestResult(True, result.testsRun)
 
     output = buf.getvalue().rstrip()
     if output:
@@ -311,7 +320,7 @@ def runUnitTests(filters: TestFilter, profile: bool = False) -> tuple[bool, int]
             color="red",
         ),
     )
-    return False, result.testsRun
+    return UnitTestResult(False, result.testsRun)
 
 
 def run(
@@ -325,8 +334,6 @@ def run(
     unitRan = 0
     if runUnit:
         unitPassed, unitRan = runUnitTests(filters, profile=profile)
-        if not runSpecs:
-            return unitPassed
     if not runSpecs:
         return unitPassed
     testDir = filters.resolvedTestDir
@@ -338,7 +345,7 @@ def run(
     numPassed = 0
     total = 0
     fails = []
-    times: list[tuple[float, str]] = []
+    times: list[TestTiming] = []
     pathProgress = alive_it(paths, dual_line=True, length=20)
     try:
         for path in pathProgress:
@@ -352,7 +359,7 @@ def run(
                 testConsole = consoleFh.getvalue()
             with doc:
                 testOutput = doc.serialize()
-            times.append((time.perf_counter() - start, testName))
+            times.append(TestTiming(time.perf_counter() - start, testName))
             if testOutput is None:
                 m.p(m.printColor("Serialization failed.", color="red"))
                 fails.append(testName)
@@ -378,7 +385,7 @@ def run(
         if unitPassed:
             m.p(m.printColor("✔ All tests passed.", color="green"))
         else:
-            m.p(m.printColor("✔ All integration tests passed, but unit tests failed (see above).", color="red"))
+            m.p(m.printColor("✔ All spec tests passed, but unit tests failed (see above).", color="red"))
         return unitPassed
     m.p(m.printColor(f"✘ {numPassed}/{total} tests passed.", color="red"))
     m.p(m.printColor("Failed Tests:", color="red"))
@@ -397,7 +404,7 @@ def rebase(
     if len(paths) == 0:
         m.p("No tests were found.")
         return True
-    times: list[tuple[float, str]] = []
+    times: list[TestTiming] = []
     pathProgress = alive_it(paths, dual_line=True, length=20)
     try:
         for path in pathProgress:
@@ -408,7 +415,7 @@ def rebase(
                 doc = processTest(path, md)
             with doc, m.messagesSilent() as _:
                 doc.finish(newline="\n")
-            times.append((time.perf_counter() - start, testName))
+            times.append(TestTiming(time.perf_counter() - start, testName))
     except Exception as e:
         print(f"Python threw an error when running '{testName}':\n{e}")  # noqa: T201
         raise e
@@ -417,9 +424,9 @@ def rebase(
     return True
 
 
-def printProfile(times: list[tuple[float, str]]) -> None:
-    for dt, testName in sorted(times, reverse=True):
-        m.p(f"{dt:6.3f}s\t{testName}")
+def printProfile(times: list[TestTiming]) -> None:
+    for timing in sorted(times, reverse=True):
+        m.p(f"{timing.elapsed:6.3f}s\t{timing.testName}")
 
 
 def processTest(

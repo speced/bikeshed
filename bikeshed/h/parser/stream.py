@@ -5,8 +5,11 @@ import dataclasses
 from dataclasses import dataclass, field
 
 from ... import t
-from .nodes import Comment, Doctype, EmphDelim, RawText, SafeText, TagStack
+from .nodes import Comment, Doctype, EmphDelim, RawText, SafeText, ShorthandSigils, TagStack
 from .result import Err, Ok, isOk
+
+# Pre-extracted metadata block spans mapping opening-tag start offset -> closing-tag end offset.
+type MetadataSpansT = dict[int, int]
 
 if t.TYPE_CHECKING:
     from .nodes import ParserNode, StartTag
@@ -39,6 +42,12 @@ if t.TYPE_CHECKING:
 
         def __call__(self, s: Stream) -> list[ParserNode]:
             """Parse block-level Markdown and inline markup from `s`."""
+
+    class MacroNodesCallback(t.Protocol):
+        """Callback notified when inline parsing expands a `[MACRO]` into child-stream nodes."""
+
+        def __call__(self, nodes: list[ParserNode], atLineStart: bool, /) -> None:
+            """Inspect macro-expanded `nodes`; `atLineStart` is True when the macro began at column 1."""
 
 
 @dataclass(slots=True)
@@ -88,7 +97,7 @@ class ParseConfig:
     # Extra opaque tag names whose contents skip shorthands, block Markdown, and curly apostrophes.
     opaqueElements: set[str] = field(default_factory=set)
     # Parse strictly as plain HTML: disables shorthands, macros, attr shortcuts,
-    # curly apostrophes, em-dashes, TagStack errors, and synthetic bs-line-number attrs.
+    # curly apostrophes, em-dashes, and synthetic bs-line-number attrs.
     rawHtml: bool = False
     # Parse CSS production grammar symbols (active inside <pre class=prod> and propdef/descdef Value cells).
     inProd: bool = False
@@ -161,7 +170,7 @@ class Stream:
     depth: int
     openEls: TagStack
     blockParser: BlockParserFn | None
-    metadataSpans: dict[int, int] | None
+    metadataSpans: MetadataSpansT | None
 
     def __init__(
         self,
@@ -173,7 +182,7 @@ class Stream:
         colOffsets: list[int] | None = None,
         openEls: TagStack | None = None,
         blockParser: BlockParserFn | None = None,
-        metadataSpans: dict[int, int] | None = None,
+        metadataSpans: MetadataSpansT | None = None,
     ) -> None:
         """Initialize a stream over `chars`, pre-indexing newline positions for line/column lookups."""
         if depth > 10:
@@ -213,6 +222,8 @@ class Stream:
     ) -> Stream:
         """Create a child stream inheriting this stream's config (with an updated `context` and incremented depth)."""
         inProd = self.config.inProd
+        # A shared `openEls` already tracks `_prodCount` dynamically; only a fresh `TagStack`
+        # (e.g. inline `[MACRO]` expansion inside `<pre class=prod>`) needs `config.inProd` copied.
         if openEls is None and self.openEls.inProdElement() and not self.openEls.inTagContext("a"):
             inProd = True
         newConfig = dataclasses.replace(self.config, context=context, inProd=inProd)
@@ -255,6 +266,8 @@ class Stream:
 
     def lineIndex(self, index: int) -> int:
         """Return the zero-based line number containing `index` (newlines belong to the line they end)."""
+        # Sequential fast-path (same line, +1 line, +2 lines) handles monotonic parsing in O(1),
+        # falling back to bisect_left (O(log N)). Keep in sync with `treebuilder.consumeNodes()`.
         # bisect_left places a "\n" index on the line it terminates, while the char after "\n" starts the next line.
         if self._locLineStart <= index <= self._locLineEnd:
             return self._locLineIdx
@@ -413,11 +426,11 @@ class Stream:
                 continue
             update(node)
 
-    def observeShorthandOpen(self, startTag: StartTag, sigils: tuple[str, str]) -> None:
+    def observeShorthandOpen(self, startTag: StartTag, sigils: ShorthandSigils) -> None:
         """Push an open shorthand wrapper onto `openEls`."""
         self.openEls.updateShorthandOpen(startTag, sigils)
 
-    def observeShorthandClose(self, i: int, startTag: StartTag, sigils: tuple[str, str]) -> list[ParserNode]:
+    def observeShorthandClose(self, i: int, startTag: StartTag, sigils: ShorthandSigils) -> list[ParserNode]:
         """Close a shorthand wrapper on `openEls`, returning any auto-closed inner `EndTag`s."""
         return list(self.openEls.updateShorthandClose(self, i, startTag, sigils))
 

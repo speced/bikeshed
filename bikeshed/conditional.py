@@ -6,6 +6,11 @@ import re
 from . import h, t
 from . import messages as m
 
+if t.TYPE_CHECKING:
+    from typing import Literal
+
+    ConditionTypeT: t.TypeAlias = Literal["status", "text macro", "boilerplate"]
+
 # Any element can have an include-if or exclude-if attribute,
 # containing a comma-separated list of conditions (described below).
 # If an element has include-if, it must match at least one condition,
@@ -96,9 +101,9 @@ def evalConditions(doc: t.SpecT, el: t.ElementT, conditionString: str) -> t.Gene
             yield False
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(slots=True)
 class Condition:
-    type: str
+    type: ConditionTypeT
     value: str
 
 

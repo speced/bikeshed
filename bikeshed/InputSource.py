@@ -42,6 +42,7 @@ def inputFromName(sourceName: str, **kwargs: t.Any) -> InputSource:
     if sourceName.startswith("https:"):
         return UrlInputSource(sourceName)
     if not sourceName.endswith((".bs", ".src.html")) and os.path.exists(sourceName):
+        # Lazy-loaded so ordinary `.bs`/`.src.html` builds don't pay `tarfile` import cost.
         import tarfile as _tarfile  # noqa: PLC0415
 
         if _tarfile.is_tarfile(sourceName):
@@ -157,11 +158,13 @@ class UrlInputSource(InputSource):
         return self.sourceName
 
     def _fetch(self) -> requests.Response:
+        # Lazy-loaded so local builds don't pay `requests`/`tenacity` import cost (ruff TID253).
         import requests as _requests
         import tenacity
 
         @tenacity.retry(
             reraise=True,
+            retry=tenacity.retry_if_not_exception_type(FileNotFoundError),
             stop=tenacity.stop_after_attempt(3),
             wait=tenacity.wait_random(1, 2),
         )

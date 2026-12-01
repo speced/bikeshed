@@ -4,7 +4,7 @@ import contextlib
 import errno
 import os
 
-from .. import config, t
+from .. import config
 from .. import messages as m
 from . import manifest
 from .mode import UpdateMode
@@ -188,7 +188,7 @@ def cleanupFiles(root: str, touchedPaths: dict[str, set[str] | None], dryRun: bo
     m.say("Cleaning up old data files...")
     normalizedPaths = {os.path.normpath(p) for p in paths}
     oldPaths = []
-    for absPath, relPath in getDatafilePaths(root):
+    for absPath, relPath in manifest.getDatafilePaths(root):
         if "/" not in relPath and relPath not in deletableFiles:
             continue
         if "/" in relPath and relPath.partition("/")[0] not in deletableFolders:
@@ -226,16 +226,6 @@ def livePath(*segs: str) -> str:
 
 def readonlyPath(*segs: str) -> str:
     return config.scriptPath("spec-data", "readonly", *segs)
-
-
-def getDatafilePaths(basePath: str) -> t.Generator[tuple[str, str], None, None]:
-    for root, _, files in os.walk(basePath):
-        for filename in files:
-            filePath = os.path.join(root, filename)
-            relPath = os.path.relpath(filePath, basePath)
-            if os.sep != "/":
-                relPath = relPath.replace(os.sep, "/")
-            yield filePath, relPath
 
 
 def probablyHaveInternet() -> bool:

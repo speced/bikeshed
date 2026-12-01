@@ -7,8 +7,8 @@ This package implements Bikeshed's bespoke Python HTML DOM, live document index,
 - [`tree.py`](tree.py) — Core `__slots__`-based `Element` node (including tree mutation, attribute/class, traversal, and text methods) and live inverted `DocumentIndex` (`INDEXED_ATTRS`, `INDEXED_BS_ATTRS`, `PROMOTED_BS_ATTRS`, `_orderKey`).
 - [`dom.py`](dom.py) — Standalone document/spec-scoped query and helper functions (`findByTag`, `findByClass`, `findByAttr`, `findByBs`, `findHeadings`, `findDfns`, `dedupIDs`, `isNormative`, `E.*`, `outerHTML`/`innerHTML`, string/escaping utilities, and a pure-Python CSS selector fallback `findAll`/`find` for `bs-extensions.include`).
 - [`serializer.py`](serializer.py) — Pretty-printing HTML5 `Serializer` that streams directly from `Element.children`, `attrs`, and `classes`.
-- [`elements.py`](elements.py) — HTML/SVG/MathML element classification sets (`VOID_ELEMENTS`, `RAW_ELEMENTS`, `INLINE_ELEMENTS`, `HEAD_ELEMENTS`, auto-closing rules, etc.).
-- [`merge.py`](merge.py) — Markup merging utilities.
+- [`elements.py`](elements.py) — HTML/Bikeshed element classification sets (`VOID_ELEMENTS`, `RAW_ELEMENTS`, `INLINE_ELEMENTS`, `HEAD_ELEMENTS`, auto-closing rules, etc.). (SVG camelCase tag/attribute fixups live in [`serializer.py`](serializer.py).)
+- [`merge.py`](merge.py) — Unused WIP markup-merging prototype (active IDL markup merging lives in `bikeshed/idl/merge.py`).
 - [`parser/`](parser/README.md) — Unified Markdown/HTML/shorthand parser and direct `TreeBuilder` (`buildDocument`, `buildFragment`).
 - [`__init__.py`](__init__.py) — Public re-exports exposed as `from bikeshed import h`.
 
@@ -38,7 +38,7 @@ Documents built with `h.buildDocument()` carry a live `DocumentIndex` on `doc.do
 Indexed buckets (all insertion-ordered `dict[Element, None]` for O(1) insert/delete/membership):
 
 - `byTag` — All element tags.
-- `byClass` — All CSS classes, plus `langClassEls` for `lang-*` / `language-*` syntax-highlighting classes.
+- `byClass` — All CSS classes, plus `langClassEls` for classes containing `lang-` or `language-` (matching `[class*=lang-], [class*=language-]`).
 - `byId` — All `id` values, plus `dupeIds: set[str]` so `h.dedupIDs(doc)` runs in O(duplicates) instead of scanning the document.
 - `byAttr` — Watched HTML attributes listed in `INDEXED_ATTRS` in [`tree.py`](tree.py).
 - `byBs` — Watched `bs-*` attributes listed in `INDEXED_BS_ATTRS` in [`tree.py`](tree.py) (all live in `rareBs`).
@@ -49,7 +49,7 @@ During `buildDocument()`, `registerDuringBuild()` inserts elements in strict pre
 
 **All invariants are maintained automatically if you use `Element`'s mutator methods (and standalone `h.*` helpers for doc-scoped operations):**
 
-- **Tree mutations**: `el.appendChild`, `el.appendElement`, `el.appendText`, `el.prependChild`, `el.insertBefore`, `el.insertAfter`, `el.insertAfterText`, `el.remove`, `el.removeTrailingWhitespaceSibling`, `el.replaceWith`, `el.replaceWithContents`, `el.clearContents`, `el.clearChildren`, `el.appendContents`, `el.replaceContents`, `el.wrapContents`, `el.copy`, `el.clone`, and `h.parseInto`.
+- **Tree mutations**: `el.appendChild`, `el.appendElement`, `el.appendText`, `el.prependChild`, `el.insertBefore`, `el.insertAfter`, `el.insertAfterText`, `el.remove`, `el.removeTrailingWhitespaceSibling`, `el.replaceWith`, `el.replaceWithContents`, `el.clearContents`, `el.clearChildren`, `el.appendContents`, `el.replaceContents`, `el.setFreshChildren`, `el.wrapContents`, `el.copy`, `el.clone`, `el.cloneChildrenForIDLIndex`, `el.fixSurroundingTypography`, `el.dispose`, `Element.newEmpty`, and `h.parseInto`.
 - **Attribute, class, and tag mutations**: `el.set(k, v)`, `el.removeAttr(*names)`, `el.renameAttr(old, new)`, `el.transferAttributes(target, ...)`, `el.addClass(cls)`, `el.removeClass(cls)`, and `el.tag = newTag`.
 - **Traversal & inspection**: `el.childNodes`, `el.childElements`, `el.elementChildren`, `el.firstChildElement`, `el.nextSiblingElement`, `el.iterElements`, `el.iterAncestors`, `el.iterSiblings`, `el.nodeIter`, `el.hasChildElements`, `el.isEmpty`, `el.hasOnlyChild`, `el.isOnlyChild`, `el.closestAncestor`, `el.closestAncestorTag`, `el.filterAncestors`, `el.hasAncestor`, `el.hasAncestorTag`, `el.hasAncestorClass`, `el.treeAttr`, `el.closestAttr`, `el.textContent`, `el.hasAttr`, `el.hasAnyAttr`, `el.hasAttrs`, `el.hasClass`.
 - **Direct reads** of any `Element` field (`children`, `attrs`, `classes`, `rareBs`, `parent`, `tag`, promoted slots) are always safe.
@@ -61,7 +61,7 @@ During `buildDocument()`, `registerDuringBuild()` inserts elements in strict pre
 | --- | --- | --- |
 | `el.children` | Leaves `parent`, sibling links (`_firstChildEl`/`_lastChildEl`/`_prevEl`/`_nextEl`), `_sibOrder`, `DocumentIndex`, and text normalization (no `""`, no adjacent `str`) out of sync. *(Replacing an existing `str` in place with a non-empty `str` is safe.)* | `el.appendChild`, `el.insertBefore`, `el.remove`, `el.appendText`, etc. |
 | `el.attrs` | Bypasses `DocumentIndex.byId` / `dupeIds` and `byAttr`. Never put `class` or `bs-*` into `el.attrs`—they would be serialized as raw HTML attributes. | `el.set(k, v)`, `el.removeAttr(*names)` |
-| `el.classes` | Bypasses `DocumentIndex.byClass` + `langClassEls`, and leaves `el._normative` caches stale across the subtree. | `el.addClass(cls)`, `el.removeClass(cls)`, `el.set("class", ...)` |
+| `el.classes` | Bypasses `DocumentIndex.byClass` + `langClassEls`, and leaves `el._normative` caches stale across the subtree. | `el.addClass(cls)`, `el.removeClass(cls)`, `el.set("class", ...)`, `el.removeAttr("class")` |
 | `el.rareBs` | Bypasses `DocumentIndex.byBs`, and risks shadowing a promoted `bs-*` slot. | `el.set(k, v)`, `el.removeAttr(*names)` |
 | `el._tag` | Bypasses `DocumentIndex.byTag`. | `el.tag = newTag` |
 

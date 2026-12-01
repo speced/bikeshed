@@ -43,22 +43,17 @@ sys.modules[__name__].__class__ = _BikeshedModule
 
 
 def __getattr__(name: str) -> t.Any:
-    if name in ("cli", "config", "update"):
+    # Lazily expose top-level entrypoints (`cli`, `config`, `update`, `main`, `Spec`) so
+    # lightweight CLI invocations (e.g. `--version` or `bikeshed update`) avoid importing `Spec`.
+    if name in ("cli", "config", "update", "main", "Spec"):
         import importlib  # noqa: PLC0415
 
-        mod = importlib.import_module(f".{name}", __name__)
-        globals()[name] = mod
-        return mod
-    if name == "main":
-        import importlib  # noqa: PLC0415
-
-        val = importlib.import_module(".cli", __name__).main
-        globals()[name] = val
-        return val
-    if name == "Spec":
-        import importlib  # noqa: PLC0415
-
-        val = importlib.import_module(".Spec", __name__).Spec
+        if name in ("cli", "config", "update"):
+            val: t.Any = importlib.import_module(f".{name}", __name__)
+        elif name == "main":
+            val = importlib.import_module(".cli", __name__).main
+        else:
+            val = importlib.import_module(".Spec", __name__).Spec
         globals()[name] = val
         return val
     msg = f"module {__name__!r} has no attribute {name!r}"

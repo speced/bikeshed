@@ -47,11 +47,14 @@ def _adjacentOnlyWhitespace(prevEl: t.ElementT, el: t.ElementT) -> bool:
     if parent is None:
         return False
     children = parent.children
-    idx = children.index(prevEl)
-    if idx + 1 < len(children) and children[idx + 1] is el:
-        return True
-    if idx + 2 < len(children) and isinstance(children[idx + 1], str) and children[idx + 2] is el:
-        return children[idx + 1].isspace()  # type: ignore[union-attr]
+    idx = children.index(prevEl) + 1
+    while idx < len(children):
+        child = children[idx]
+        if child is el:
+            return True
+        if not isinstance(child, str) or (child != "" and not child.isspace()):
+            return False
+        idx += 1
     return False
 
 
@@ -310,7 +313,7 @@ def appendTestList(
                 )
                 continue
             testListEl.appendChild(singleTestEl)
-    if title:
+    if title is not None:
         blockEl.appendChild(h.E.hr())
 
 
@@ -334,22 +337,6 @@ def testNamesFromEl(el: t.ElementT, pathPrefix: str | None = None) -> list[str]:
         else:
             testNames.append(pathPrefix + name)
     return testNames
-
-
-def prefixPlusPath(prefix: str | None, path: str) -> str:
-    # Join prefix to path, normalizing slashes
-    if path.startswith("/"):
-        return path[1:]
-    prefix = normalizePathSegment(prefix)
-    if prefix is None:
-        return path
-    return prefix + path
-
-
-def prefixInPath(prefix: str | None, path: str) -> bool:
-    if prefix is None:
-        return False
-    return path.startswith(normalizePathSegment(prefix))
 
 
 @t.overload
@@ -518,10 +505,6 @@ def loadTestData(doc: t.SpecT) -> WptData:
     if doc.dataFile not in WPT_DATA_CACHE:
         WPT_DATA_CACHE[doc.dataFile] = WptData(doc.dataFile)
     return WPT_DATA_CACHE[doc.dataFile]
-
-
-def xor(a: t.Any, b: t.Any) -> bool:
-    return bool(a) != bool(b)
 
 
 def commonPathPrefixes(paths: t.Iterable[str]) -> list[str]:

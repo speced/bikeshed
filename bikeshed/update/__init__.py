@@ -4,6 +4,14 @@ from .. import t
 from .mode import UpdateMode
 
 if t.TYPE_CHECKING:
+    from . import (
+        updateBackRefs,
+        updateBiblio,
+        updateCanIUse,
+        updateCrossRefs,
+        updateLanguages,
+        updateLinkDefaults,
+    )
     from .main import fixupDataFiles, update, updateReadonlyDataFiles
     from .manifest import Manifest
     from .updateManifest import createManifest
@@ -23,24 +31,30 @@ __all__ = [
     "updateReadonlyDataFiles",
 ]
 
+# Lazy-loaded to keep CLI startup fast (update submodules pull in aiohttp/kdl/requests).
+_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
+    "Manifest": (".manifest", "Manifest"),
+    "createManifest": (".updateManifest", "createManifest"),
+    "fixupDataFiles": (".main", "fixupDataFiles"),
+    "update": (".main", "update"),
+    "updateReadonlyDataFiles": (".main", "updateReadonlyDataFiles"),
+    "updateBackRefs": (".updateBackRefs", None),
+    "updateBiblio": (".updateBiblio", None),
+    "updateCanIUse": (".updateCanIUse", None),
+    "updateCrossRefs": (".updateCrossRefs", None),
+    "updateLanguages": (".updateLanguages", None),
+    "updateLinkDefaults": (".updateLinkDefaults", None),
+}
+
 
 def __getattr__(name: str) -> t.Any:
-    if name in ("fixupDataFiles", "update", "updateReadonlyDataFiles"):
+    target = _LAZY_EXPORTS.get(name)
+    if target is not None:
         import importlib  # noqa: PLC0415
 
-        val = getattr(importlib.import_module(".main", __name__), name)
-        globals()[name] = val
-        return val
-    if name == "Manifest":
-        import importlib  # noqa: PLC0415
-
-        val = importlib.import_module(".manifest", __name__).Manifest
-        globals()[name] = val
-        return val
-    if name == "createManifest":
-        import importlib  # noqa: PLC0415
-
-        val = importlib.import_module(".updateManifest", __name__).createManifest
+        modName, attrName = target
+        mod = importlib.import_module(modName, __name__)
+        val = getattr(mod, attrName) if attrName is not None else mod
         globals()[name] = val
         return val
     msg = f"module {__name__!r} has no attribute {name!r}"

@@ -43,6 +43,13 @@ INDEXED_BS_ATTRS: frozenset[str] = frozenset(
 
 # High-frequency internal `bs-*` attributes promoted to direct typed slots on `Element`.
 # All remaining low-frequency `bs-*` attributes live in `Element.rareBs`.
+# Invariants:
+# - None of these are in `INDEXED_BS_ATTRS` (so direct slot writes never bypass `DocumentIndex`).
+# - Boolean presence flags (`bs-deco`, `bs-ignore`, `bs-nohighlight`, `bs-silently-dedup`) discard
+#   attribute values on set and always return `""` from `.get()`.
+# - Adding/renaming an entry requires updating: `Element` slots/`__init__`/`newEmpty`/`get`/`set`/
+#   `_deleteAttr`/`hasAttr`/`hasAttrs`/`transferAttributes`/`clone`/`_cloneElForIDLIndex`,
+#   `dom._allAttrItems`, and `parser/nodes.py` (`buildElementFromRawAttrs`, `sortAttrs`).
 PROMOTED_BS_ATTRS: frozenset[str] = frozenset(
     {
         "bs-autolink-syntax",
@@ -62,6 +69,7 @@ def _orderKey(el: Element) -> tuple[float, ...]:
     """
     Compute the lexicographic document-order path of `el` from root using per-parent
     monotonic `_sibOrder` floats. Runs in O(depth) (~2-6 hops) with zero full-tree walks.
+    Depths 0-5 are unrolled directly to avoid temp list + reverse + tuple allocations for ~99% of nodes.
     """
     p1 = el.parent
     if p1 is None:
@@ -124,17 +132,24 @@ def _spliceChildren(parent: Element, pos: int, nodes: list[t.NodeT], nextEl: Ele
     idx = parent.index
 
     # Coalesce right boundary with pChildren[pos] if both are strings.
-    if pos < len(pChildren) and isinstance(nodes[-1], str) and isinstance(pChildren[pos], str):
-        pChildren[pos] = nodes.pop() + pChildren[pos]  # type: ignore[operator]
-        if not nodes:
-            return
+    if pos < len(pChildren):
+        right = pChildren[pos]
+        lastNode = nodes[-1]
+        if isinstance(lastNode, str) and isinstance(right, str):
+            nodes.pop()
+            pChildren[pos] = lastNode + right
+            if not nodes:
+                return
 
     # Coalesce left boundary with pChildren[pos - 1] if both are strings.
-    if pos > 0 and isinstance(nodes[0], str) and isinstance(pChildren[pos - 1], str):
-        pChildren[pos - 1] += nodes[0]  # type: ignore[operator]
-        nodes = nodes[1:]
-        if not nodes:
-            return
+    if pos > 0:
+        left = pChildren[pos - 1]
+        firstNode = nodes[0]
+        if isinstance(firstNode, str) and isinstance(left, str):
+            pChildren[pos - 1] = left + firstNode
+            nodes = nodes[1:]
+            if not nodes:
+                return
 
     pChildren[pos:pos] = nodes
     newEls = [n for n in nodes if isinstance(n, Element)]
@@ -254,8 +269,11 @@ class Element:
                             self.bsIgnore = True
                         elif k == "bs-line-number":
                             self.lineNumber = v
-                        else:
+                        elif k == "bs-parse-context":
                             self.parseContext = v
+                        else:
+                            msg = f"Unhandled promoted bs-* attr: {k}"
+                            raise AssertionError(msg)
                     elif rareBsAttrs is None:
                         rareBsAttrs = {k: v}
                     else:
@@ -343,7 +361,10 @@ class Element:
                     return "" if self.bsDeco else default
                 if name == "bs-ignore":
                     return "" if self.bsIgnore else default
-                return self.parseContext if self.parseContext is not None else default
+                if name == "bs-parse-context":
+                    return self.parseContext if self.parseContext is not None else default
+                msg = f"Unhandled promoted bs-* attr: {name}"
+                raise AssertionError(msg)
             rareBs = self.rareBs
             if rareBs is not None and name.startswith("bs-"):
                 val = rareBs.get(name)
@@ -390,8 +411,11 @@ class Element:
                     self.bsIgnore = True
                 elif name == "bs-line-number":
                     self.lineNumber = value
-                else:
+                elif name == "bs-parse-context":
                     self.parseContext = value
+                else:
+                    msg = f"Unhandled promoted bs-* attr: {name}"
+                    raise AssertionError(msg)
                 return
             if self.rareBs is None:
                 self.rareBs = {name: value}
@@ -453,8 +477,11 @@ class Element:
                     self.bsIgnore = False
                 elif name == "bs-line-number":
                     self.lineNumber = None
-                else:
+                elif name == "bs-parse-context":
                     self.parseContext = None
+                else:
+                    msg = f"Unhandled promoted bs-* attr: {name}"
+                    raise AssertionError(msg)
                 return
             if self.rareBs is not None and name in self.rareBs:
                 del self.rareBs[name]
@@ -512,7 +539,10 @@ class Element:
                     return self.bsIgnore
                 if name == "bs-line-number":
                     return self.lineNumber is not None
-                return self.parseContext is not None
+                if name == "bs-parse-context":
+                    return self.parseContext is not None
+                msg = f"Unhandled promoted bs-* attr: {name}"
+                raise AssertionError(msg)
             return self.rareBs is not None and name in self.rareBs
         if c0 == "c" and name == "class":
             return self.classes is not None
@@ -670,7 +700,12 @@ class Element:
         return self
 
     def invalidateNormative(self) -> None:
-        """Clear cached `_normative` flags on this subtree (pruning branches where already None)."""
+        """
+        Clear cached `_normative` flags on this subtree (pruning branches where already None).
+        Pruning is sound because an attached descendant can only have a cached `_normative` while
+        an ancestor is None if a nearer ancestor had an explicit normative/informative class that
+        already overrides `self`.
+        """
         stack = [self]
         while stack:
             node = stack.pop()
@@ -765,17 +800,17 @@ class Element:
         self._linkAppendEl(child)
         idx = self.index
         if idx is not None:
-            if idx.building:
+            if idx.building and child._firstChildEl is None:
                 idx.registerDuringBuild(child)
             else:
                 idx.attachSubtree(child)
         return child
 
     @t.overload
-    def appendChild(self, *children: t.NodeT | None, allowEmpty: t.Literal[False] = False) -> Element: ...
+    def appendChild(self, first: Element, /, *rest: Element, allowEmpty: bool = False) -> Element: ...
 
     @t.overload
-    def appendChild(self, *children: t.NodeT | None, allowEmpty: bool) -> Element | None: ...
+    def appendChild(self, *children: t.NodeT | None, allowEmpty: bool = False) -> Element | None: ...
 
     def appendChild(self, *children: t.NodeT | None, allowEmpty: bool = False) -> Element | None:
         if len(children) == 0:
@@ -887,8 +922,12 @@ class Element:
         children = parent.children
         i = children.index(self)
         del children[i]
-        if 0 < i < len(children) and isinstance(children[i - 1], str) and isinstance(children[i], str):
-            children[i - 1] += children.pop(i)  # type: ignore[operator]
+        if 0 < i < len(children):
+            left = children[i - 1]
+            right = children[i]
+            if isinstance(left, str) and isinstance(right, str):
+                children[i - 1] = left + right
+                del children[i]
         self.parent = None
         idx = self.index
         if idx is not None:
@@ -941,18 +980,28 @@ class Element:
 
         if not nodes:
             del pChildren[pos]
-            if 0 < pos < len(pChildren) and isinstance(pChildren[pos - 1], str) and isinstance(pChildren[pos], str):
-                pChildren[pos - 1] += pChildren.pop(pos)  # type: ignore[operator]
+            if 0 < pos < len(pChildren):
+                left = pChildren[pos - 1]
+                right = pChildren[pos]
+                if isinstance(left, str) and isinstance(right, str):
+                    pChildren[pos - 1] = left + right
+                    del pChildren[pos]
             return replacements[0]
 
         start = pos
         end = pos + 1
-        if end < len(pChildren) and isinstance(nodes[-1], str) and isinstance(pChildren[end], str):
-            nodes[-1] += pChildren[end]  # type: ignore[operator]
-            end += 1
-        if start > 0 and isinstance(nodes[0], str) and isinstance(pChildren[start - 1], str):
-            nodes[0] = pChildren[start - 1] + nodes[0]  # type: ignore[operator]
-            start -= 1
+        if end < len(pChildren):
+            right = pChildren[end]
+            lastNode = nodes[-1]
+            if isinstance(lastNode, str) and isinstance(right, str):
+                nodes[-1] = lastNode + right
+                end += 1
+        if start > 0:
+            left = pChildren[start - 1]
+            firstNode = nodes[0]
+            if isinstance(firstNode, str) and isinstance(left, str):
+                nodes[0] = left + firstNode
+                start -= 1
         pChildren[start:end] = nodes
 
         newEls = [n for n in nodes if isinstance(n, Element)]
@@ -1021,7 +1070,10 @@ class Element:
     def setFreshChildren(self, nodes: list[Element | str]) -> None:
         """
         Fast-path replacement of children with freshly constructed, detached `Element | str` nodes.
-        Assumes no `Element` in `nodes` has a parent or live `DocumentIndex`.
+        Preconditions:
+        - `nodes` is already text-normalized (no `""` entries and no adjacent `str` items).
+        - No `Element` in `nodes` has a parent or live `DocumentIndex`.
+        - Takes ownership of `nodes` directly without copying.
         """
         self.clearChildren()
         if not nodes:
@@ -1037,10 +1089,13 @@ class Element:
                 order += 1.0
                 if prevEl is None:
                     self._firstChildEl = n
+                    n._prevEl = None
                 else:
                     prevEl._nextEl = n
                     n._prevEl = prevEl
                 prevEl = n
+        if prevEl is not None:
+            prevEl._nextEl = None
         self._lastChildEl = prevEl
         if idx is not None and self._firstChildEl is not None:
             cur: Element | None = self._firstChildEl
@@ -1186,12 +1241,14 @@ class Element:
         return list(self.children)
 
     def childElements(self) -> t.Iterator[Element]:
+        """Lazy iterator over direct Element children (do not mutate siblings while iterating)."""
         cur = self._firstChildEl
         while cur is not None:
             yield cur
             cur = cur._nextEl
 
     def elementChildren(self) -> list[Element]:
+        """Materialized list snapshot of direct Element children (safe to mutate DOM while iterating)."""
         res: list[Element] = []
         cur = self._firstChildEl
         while cur is not None:
@@ -1214,6 +1271,7 @@ class Element:
     def hasOnlyChild(self, *, wsAllowed: bool = True) -> Element | None:
         children = self.children
         n = len(children)
+        # Under text normalization (no adjacent strings), a single element has at most [ws, el, ws].
         if n == 0 or n > 3:
             return None
         single: Element | None = None
@@ -1436,8 +1494,10 @@ class Element:
             self.index = None
             return
 
-        if idx is not None:
-            idx.dispose()
+        if self.parent is not None:
+            # Unlink from enclosing parent (and detach this subtree from any enclosing DocumentIndex
+            # without destroying the parent document's index).
+            self.remove()
         stack = [self]
         pop = stack.pop
         append = stack.append
@@ -1495,7 +1555,9 @@ class DocumentIndex:
     root: Element | None
     byTag: defaultdict[str, dict[Element, None]]
     byClass: defaultdict[str, dict[Element, None]]
+    # Elements with a class containing "lang-" or "language-" (matches `[class*=lang-], [class*=language-]`).
     langClassEls: dict[Element, None]
+    # Plain dict (not defaultdict) deleting empty buckets so keys accurately reflect all live IDs.
     byId: dict[str, dict[Element, None]]
     dupeIds: set[str]
     byAttr: defaultdict[str, dict[Element, None]]
@@ -1524,7 +1586,10 @@ class DocumentIndex:
         self.dirtyBs = set()
         self.dirtyIds = set()
         self.dirtyLangClass = False
-        self.registerDuringBuild(root)
+        if root._firstChildEl is None:
+            self.registerDuringBuild(root)
+        else:
+            self.attachSubtree(root)
 
     def registerAttrsDuringBuild(self, el: Element) -> None:
         """Register an element's classes, attrs, and rareBs during `buildDocument` (tag/index already set)."""
@@ -1533,6 +1598,7 @@ class DocumentIndex:
             byClass = self.byClass
             for c in classes:
                 byClass[c][el] = None
+                # Fast "lang" short-circuit; substring match mirrors `[class*=lang-], [class*=language-]`.
                 if "lang" in c and ("lang-" in c or "language-" in c):
                     self.langClassEls[el] = None
         attrs = el.attrs
@@ -1878,6 +1944,7 @@ class DocumentIndex:
         self.dirtyAttrs.clear()
         self.dirtyBs.clear()
         self.dirtyIds.clear()
+        self.dirtyLangClass = False
         self.root = None
 
     def idMap(self) -> dict[str, Element]:

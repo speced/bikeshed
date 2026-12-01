@@ -7,6 +7,47 @@ import re
 from . import datablocks, h, t
 from . import messages as m
 
+if t.TYPE_CHECKING:
+    from .InputSource import InputContent
+
+
+class _IncludedSource(t.NamedTuple):
+    path: str
+    inputContent: InputContent
+
+
+class LineRange(t.NamedTuple):
+    start: int | None
+    end: int | None
+
+
+def _readIncludedSource(el: t.ElementT, doc: t.SpecT, blockKind: str) -> _IncludedSource | None:
+    path = el.get("bs-path")
+    if not path:
+        m.die(
+            f"Whoops, an {blockKind} block didn't get parsed correctly, so I can't include anything.",
+            el=el,
+        )
+        el.remove()
+        return None
+    includedInputSource = doc.inputSource.relative(path)
+    if includedInputSource is None:
+        m.die(f"Tried to include a file at '{path}', but the current input type can't resolve relative paths.", el=el)
+        el.remove()
+        return None
+    doc.recordDependencies(includedInputSource)
+    try:
+        inputContent = includedInputSource.read()
+    except FileNotFoundError:
+        m.die(f"Couldn't find {blockKind} file '{path}'.", el=el)
+        el.remove()
+        return None
+    except Exception as err:
+        m.die(f"Couldn't find {blockKind} file '{path}'. Error was:\n{err}", el=el)
+        el.remove()
+        return None
+    return _IncludedSource(path, inputContent)
+
 
 def processInclusions(doc: t.SpecT) -> None:
     iters = 0
@@ -37,92 +78,51 @@ def handleBikeshedInclude(el: t.ElementT, doc: t.SpecT) -> None:
             break
         k, _, v = macroLine.partition(" ")
         macros[k.lower()] = v
-    if path := el.get("bs-path"):
-        assert path is not None
-        includedInputSource = doc.inputSource.relative(path)
-        if includedInputSource is None:
-            m.die(f"Tried to include a file at '{path}', but the current input type can't resolve relative paths.")
+    included = _readIncludedSource(el, doc, "include")
+    if included is None:
+        return
+    path = included.path
+    content = included.inputContent.content
+    # hash the content + path together for identity
+    # can't use just path, because they're relative; including "foo/bar.txt" might use "foo/bar.txt" further nested
+    # can't use just content, because then you can't do the same thing twice.
+    # combined does a good job unless you purposely pervert it
+    hash = hashlib.md5((path + content).encode("ascii", "xmlcharrefreplace")).hexdigest()
+    if hashAttr := el.get("bs-hash"):
+        # This came from another included file, check if it's a loop-include
+        if hash in hashAttr:
+            # WHOOPS
+            m.die(f"Include loop detected - “{path}” is included in itself.", el=el)
             el.remove()
             return
-        doc.recordDependencies(includedInputSource)
-        try:
-            content = includedInputSource.read().content
-        except FileNotFoundError:
-            m.die(f"Couldn't find include file '{path}'.", el=el)
-            el.remove()
-            return
-        except Exception as err:
-            m.die(f"Couldn't find include file '{path}'. Error was:\n{err}", el=el)
-            el.remove()
-            return
-        # hash the content + path together for identity
-        # can't use just path, because they're relative; including "foo/bar.txt" might use "foo/bar.txt" further nested
-        # can't use just content, because then you can't do the same thing twice.
-        # combined does a good job unless you purposely pervert it
-        hash = hashlib.md5((path + content).encode("ascii", "xmlcharrefreplace")).hexdigest()
-        if hashAttr := el.get("bs-hash"):
-            # This came from another included file, check if it's a loop-include
-            if hash in hashAttr:
-                # WHOOPS
-                m.die(f"Include loop detected - “{path}” is included in itself.", el=el)
-                el.remove()
-                return
-            hash += " " + hashAttr
-        depth = int(el.get("bs-depth") or "0")
-        if depth > 100:
-            # Just in case you slip past the nesting restriction
-            m.die("Nesting depth > 100, literally wtf are you doing.", el=el)
-            el.remove()
-            return
-        parseConfig = h.ParseConfig.fromSpec(
-            doc,
-            context=f"file '{path}' (included by a block on {h.approximateLineNumber(el)})",
-        )
-        parseConfig.macros = {**parseConfig.macros, **macros}
-        nodes = h.nodesFromHtml(content, parseConfig, context=el, blockMarkdown=True)
-        subtree = h.buildFragment(nodes)
-        datablocks.transformDataBlocks(doc, subtree)
-        for childInclude in subtree.iterElements("pre"):
-            if childInclude.hasClass("include"):
-                childInclude.set("bs-hash", hash)
-                childInclude.set("bs-depth", str(depth + 1))
-        el.replaceWith(*subtree.clearChildren())
-    else:
-        m.die(
-            "Whoops, an include block didn't get parsed correctly, so I can't include anything.",
-            el=el,
-        )
+        hash += " " + hashAttr
+    depth = int(el.get("bs-depth") or "0")
+    if depth > 100:
+        # Just in case you slip past the nesting restriction
+        m.die("Nesting depth > 100, literally wtf are you doing.", el=el)
         el.remove()
         return
+    parseConfig = h.ParseConfig.fromSpec(
+        doc,
+        context=f"file '{path}' (included by a block on {h.approximateLineNumber(el)})",
+    )
+    parseConfig.macros = {**parseConfig.macros, **macros}
+    nodes = h.nodesFromHtml(content, parseConfig, context=el, blockMarkdown=True)
+    subtree = h.buildFragment(nodes)
+    datablocks.transformDataBlocks(doc, subtree)
+    for childInclude in subtree.iterElements("pre"):
+        if childInclude.hasClass("include"):
+            childInclude.set("bs-hash", hash)
+            childInclude.set("bs-depth", str(depth + 1))
+    el.replaceWith(*subtree.clearChildren())
 
 
 def handleCodeInclude(el: t.ElementT, doc: t.SpecT) -> None:
-    if not (path := el.get("bs-path")):
-        m.die(
-            "Whoops, an include-code block didn't get parsed correctly, so I can't include anything.",
-            el=el,
-        )
-        el.remove()
+    included = _readIncludedSource(el, doc, "include-code")
+    if included is None:
         return
-    includedInputSource = doc.inputSource.relative(path)
-    if includedInputSource is None:
-        m.die(f"Tried to include a file at '{path}', but the current input type can't resolve relative paths.")
-        el.remove()
-        return
-    doc.recordDependencies(includedInputSource)
-    try:
-        lines = includedInputSource.read().lines
-    except FileNotFoundError:
-        m.die(f"Couldn't find include-code file '{path}'.", el=el)
-        el.remove()
-        return
-    except Exception as err:
-        m.die(f"Couldn't find include-code file '{path}'. Error was:\n{err}", el=el)
-        el.remove()
-        return
-    if el.get("bs-code-show"):
-        codeShow = el.get("bs-code-show")
-        assert codeShow is not None
+    lines = included.inputContent.lines
+    if codeShow := el.get("bs-code-show"):
         showLines = parseRangeString(codeShow)
         if len(showLines) == 0:
             pass
@@ -143,47 +143,23 @@ def handleCodeInclude(el: t.ElementT, doc: t.SpecT) -> None:
 
 
 def handleRawInclude(el: t.ElementT, doc: t.SpecT) -> None:
-    if not (path := el.get("bs-path")):
-        m.die(
-            "Whoops, an include-raw block didn't get parsed correctly, so I can't include anything.",
-            el=el,
-        )
-        el.remove()
+    included = _readIncludedSource(el, doc, "include-raw")
+    if included is None:
         return
-    includedInputSource = doc.inputSource.relative(path)
-    if includedInputSource is None:
-        m.die(f"Tried to include a file at '{path}', but the current input type can't resolve relative paths.")
-        el.remove()
-        return
-    doc.recordDependencies(includedInputSource)
-    try:
-        content = includedInputSource.read().content
-    except FileNotFoundError:
-        m.die(f"Couldn't find include-raw file '{path}'.", el=el)
-        el.remove()
-        return
-    except Exception as err:
-        m.die(f"Couldn't find include-raw file '{path}'. Error was:\n{err}", el=el)
-        el.remove()
-        return
+    path = included.path
+    content = included.inputContent.content
     elLine = h.approximateLineNumber(el)
     rawContext = f"file '{path}' (included by an include-raw block on line {elLine})" if elLine else f"file '{path}'"
     subtree = h.parseRawHTML(content, context=rawContext)
     el.replaceWith(*subtree)
 
 
-if t.TYPE_CHECKING:
-    RangeItem: t.TypeAlias = list[int | None]
-    # UGH I DON'T UNDERSTAND THE ERROR HERE
-    # fuck it, replace this with a tiny dataclass anyway
-
-
-def parseRangeString(rangeStr: str) -> list[RangeItem]:
+def parseRangeString(rangeStr: str) -> list[LineRange]:
     rangeStr = re.sub(r"\s*", "", rangeStr)
     return [_f for _f in (parseSingleRange(x) for x in rangeStr.split(",")) if _f is not None]
 
 
-def parseSingleRange(item: str) -> RangeItem | None:
+def parseSingleRange(item: str) -> LineRange | None:
     if "-" in item:
         # Range, format of DDD-DDD
         low: int | None
@@ -208,12 +184,12 @@ def parseSingleRange(item: str) -> RangeItem | None:
         if low is not None and high is not None and low >= high:
             m.die(f"include-code 'show' ranges must be well-formed lo-hi - got '{item}'.")
             return None
-        return [low, high]
+        return LineRange(low, high)
     if item == "*":
         return None
     try:
         val = int(item)
-        return [val, val]
+        return LineRange(val, val)
     except ValueError:
         m.die(f"Error parsing include-code 'show' value '{item}' - must be an int or *.")
         return None

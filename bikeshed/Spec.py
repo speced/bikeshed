@@ -48,9 +48,11 @@ from . import messages as m
 if t.TYPE_CHECKING:
     import types
 
-    from .idl import ast as idl_ast
-    from .idl.markers import IDLUI
+    from .idl.main import PendingIdlBlock, PendingParsedIdlBlock
     from .idl.parser import IDLParser
+
+
+_DEFAULT_INFORMATIVE_CLASSES: frozenset[str] = frozenset(("note", "example", "non-normative", "informative"))
 
 
 @dataclasses.dataclass
@@ -146,15 +148,15 @@ class Spec:
         self.typeExpansions: dict[str, str | None] = {}
 
         self.cachedLinksFromHref: OrderedDict[str, list[t.ElementT]] = OrderedDict()
-        self.cachedLinkSectionNames: dict[t.ElementT, str | None] = {}
-        self.informativeClassSet: frozenset[str] = frozenset(("note", "example", "non-normative", "informative"))
+        self.cachedLinkSectionNames: dict[t.ElementT, str | None] | None = None
+        self.informativeClassSet: frozenset[str] = _DEFAULT_INFORMATIVE_CLASSES
 
         defaultMacro: t.Callable[[], str] = lambda: "???"
         self.macros: t.DefaultDict[str, str] = defaultdict(defaultMacro)
 
         self._widl: IDLParser | None = None
-        self.pendingIdlBlocks: list[tuple[t.ElementT, list[t.ElementT]]] = []
-        self.pendingParsedIdlBlocks: list[tuple[t.ElementT, IDLUI, list[idl_ast.Construct]]] = []
+        self.pendingIdlBlocks: list[PendingIdlBlock] = []
+        self.pendingParsedIdlBlocks: list[PendingParsedIdlBlock] = []
         self.normativeIdlBlocks: list[t.ElementT] = []
         self.preResolvedRefs: dict[t.ElementT, refs.Ref] = {}
         self.pendingCddlEls: list[t.ElementT] = []
@@ -194,6 +196,8 @@ class Spec:
         self.metadataSpans = extracted.spans
         self.indentInfo = metadata.inferIndent(inputContent.content, excludeSpans=extracted.spans)
         self.mdDocument = metadata.parse(inputContent.content, extracted=extracted)
+        # In test mode, pin explicit `Date: now` in document metadata to epoch so golden outputs stay deterministic
+        # (unless the caller explicitly overrode `Date` on the command line).
         if (
             self.testing
             and (self.mdCommandLine is None or "Date" not in self.mdCommandLine.manuallySetKeys)
@@ -241,9 +245,7 @@ class Spec:
         self.md.fillTextMacros(self.macros, doc=self)
 
         self.md.validate(doc=self)
-        self.informativeClassSet = frozenset(
-            ("note", "example", "non-normative", "informative", *self.md.informativeClasses),
-        )
+        self.informativeClassSet = _DEFAULT_INFORMATIVE_CLASSES | frozenset(self.md.informativeClasses)
         m.retroactivelyCheckErrorLevel()
 
     def checkValidity(self) -> bool:
@@ -254,10 +256,12 @@ class Spec:
 
     @property
     def hasWidl(self) -> bool:
+        """Return True if the WebIDL parser has been instantiated for this spec (without triggering lazy import)."""
         return self._widl is not None
 
     @property
     def widl(self) -> IDLParser:
+        """Lazily create the spec's `IDLParser` so non-WebIDL specs avoid importing `bikeshed.idl.parser`."""
         if self._widl is None:
             self._widl = idl.getParser()
         return self._widl
@@ -314,6 +318,7 @@ class Spec:
         # Build the document
         with self.timer.phase("assembleDocument: buildDocument"):
             self.document, self.head, self.body = h.buildDocument(self.nodes)
+            # Break StartTag<->EndTag cycles right after DOM construction so nodes free via refcounting.
             _disposeNodes(self.nodes)
         if self.debugPrint == "boilerplate":
             print(h.printNodeTree(self.document))  # noqa: T201
@@ -469,6 +474,7 @@ class Spec:
             refsMgr.close()
         grammars = getattr(self, "highlightGrammars", None)
         if grammars is not None:
+            # Break the `Spec <-> HighlightGrammarManager` reference cycle.
             grammars.doc = None
         nodes = getattr(self, "nodes", None)
         if nodes:
@@ -487,6 +493,7 @@ class Spec:
             container = getattr(self, attr, None)
             if container is not None:
                 container.clear()
+        self.cachedLinkSectionNames = None
 
     def serialize(self) -> str | None:
         with self.timer.phase("serialize (HTML)"):
@@ -720,6 +727,8 @@ def fetchLanguages(dataFile: retrieve.DataFileRequester) -> dict[str, language.L
 
 
 def fetchDoctypes(dataFile: retrieve.DataFileRequester) -> doctypes.DoctypeManager:
+    # Walk the requester fallback chain to pair each `doctypes.kdl` with its sibling `doctypes.json`
+    # cache at the same requester tier, avoiding mixing a live KDL file with a readonly JSON cache.
     requester: retrieve.DataFileRequester | None = dataFile
     while requester is not None:
         kdlPath = requester.path("boilerplate", "doctypes.kdl")

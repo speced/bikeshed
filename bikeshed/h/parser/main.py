@@ -3,9 +3,19 @@ from __future__ import annotations
 from ... import t
 from .blocks import parseBlockStream
 from .indents import IndentChecker
-from .nodes import ParserNode, RawText, StartTag, Text
-from .parser import closeOpenElements, debugNode, nodesFromStream
-from .stream import ParseConfig, Stream
+from .nodes import (
+    EndTag,
+    ParserNode,
+    RawElement,
+    RawText,
+    SafeElement,
+    SafeText,
+    SelfClosedTag,
+    StartTag,
+    Text,
+)
+from .parser import closeOpenElements, nodesFromStream
+from .stream import MetadataSpansT, ParseConfig, Stream
 
 
 def nodesFromHtml(
@@ -24,8 +34,6 @@ def nodesFromHtml(
     else:
         yield from nodesFromStream(s, 0)
     if closeElements:
-        # FIXME: This start= value isn't accurate, but nodesFromStream
-        # doesn't give stream offsets...
         yield from closeOpenElements(s, start=None, context=context)
     if blockMarkdown and config.markdownBlock and data.endswith("\n"):
         # parseBlockStream joins blocks with "\n" without a trailing newline; preserve one if the input ended with one.
@@ -37,7 +45,7 @@ def initialDocumentParse(
     config: ParseConfig,
     startLine: int = 1,
     indentChecker: IndentChecker | None = None,
-    metadataSpans: dict[int, int] | None = None,
+    metadataSpans: MetadataSpansT | None = None,
 ) -> list[ParserNode]:
     """Run the full single-pass document parse, expanding block/inline syntax, checking indentation, and closing tags."""
     # Adds `bs-line-number` / `bs-parse-context` via the emitted StartTags,
@@ -56,6 +64,7 @@ def initialDocumentParse(
     if config.markdownBlock:
         nodes = parseBlockStream(s, indentChecker=indentChecker)
         nodes.extend(closeOpenElements(s, start=None, context=None))
+        # parseBlockStream omits the final "\n"; restore it only if the source ended with one.
         if text.endswith("\n"):
             nodes.append(RawText(text="\n"))
     else:
@@ -63,6 +72,7 @@ def initialDocumentParse(
         if indentChecker is not None:
             indentChecker.checkNodes(nodes)
         nodes.extend(closeOpenElements(s, start=None, context=None))
+        # Legacy non-block mode always appends a trailing newline when any nodes were emitted.
         if nodes:
             nodes.append(RawText(text="\n"))
     return nodes
@@ -71,6 +81,23 @@ def initialDocumentParse(
 def strFromNodes(nodes: t.Iterable[ParserNode]) -> str:
     """Serialize an iterable of `ParserNode`s back into an HTML string."""
     return "".join(str(node) for node in nodes)
+
+
+def debugNode(node: ParserNode | list[ParserNode]) -> str:
+    """Return a compact human-readable string representation of a `ParserNode` (or list of nodes) for debugging."""
+    if isinstance(node, list):
+        return "".join(debugNode(x) for x in node)
+    if isinstance(node, StartTag):
+        return f"<{node.tag} {node.loc}>"
+    if isinstance(node, EndTag):
+        return f"</{node.tag} {node.loc}>"
+    if isinstance(node, (RawText, SafeText)):
+        return f"<{type(node).__name__} {node.loc} {node.text!r}>"
+    if isinstance(node, (RawElement, SafeElement)):
+        return f"<{node.tag} {node.loc}>[omitted raw content]</>"
+    if isinstance(node, SelfClosedTag):
+        return f"<{node.tag} {node.loc} />"
+    return repr(node)
 
 
 def debugNodes(nodes: t.Iterable[ParserNode]) -> list[ParserNode]:

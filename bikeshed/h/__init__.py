@@ -84,7 +84,6 @@ from .parser import (
     IndentChecker,
     ParseConfig,
     ParserNode,
-    ParserNodeT,
     RawElement,
     RawText,
     SafeElement,

@@ -62,7 +62,9 @@ def addExternalDfnPanel(termEl: t.ElementT, ref: t.Ref, doc: t.SpecT) -> None:
 
     # Calculate and cache the doc's external links and section names in one pass,
     # so I'm not iterating the doc for links or walking headings constantly.
-    if not doc.cachedLinksFromHref:
+    if doc.cachedLinkSectionNames is None:
+        # Preserve raw heading text (`collapseWhitespace=False`) and include nested links
+        # (`includeNestedLinks=True`) to match the historical `findAll("a")` + `sectionName()` behavior.
         sectionNames = h.collectLinksWithSectionNames(doc, collapseWhitespace=False, includeNestedLinks=True)
         doc.cachedLinkSectionNames = sectionNames
         for a in sectionNames:
@@ -90,7 +92,7 @@ def addExternalDfnPanel(termEl: t.ElementT, ref: t.Ref, doc: t.SpecT) -> None:
     termEl.addClass("dfn-paneled")
     termID = termEl.get("id")
     if termID is None:
-        m.warn("An external reference index entry ended up without an ID:\n{ref}")
+        m.warn(f"An external reference index entry ended up without an ID:\n{ref}")
         return
     termText = termEl.textContent()
     sectionsJson = []

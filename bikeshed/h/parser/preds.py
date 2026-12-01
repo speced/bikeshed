@@ -229,7 +229,7 @@ _DIGIT = frozenset("0123456789")
 _HEX_DIGIT = _DIGIT | frozenset("abcdefABCDEF")
 _ASCII_ALPHANUM = _ASCII_ALPHA | _DIGIT
 _ASCII_TAGNAME = _ASCII_ALPHANUM | frozenset("-._")
-_ASCII_ATTRNAME = _ASCII_TAGNAME | frozenset(":")
+ASCII_ATTRNAME_CHARS = _ASCII_TAGNAME | frozenset(":")
 WHITESPACE_CHARS = frozenset("\t\n\x0c ")
 _WHITESPACE_CPS = frozenset((0x9, 0xA, 0xC, 0x20))
 
@@ -240,13 +240,13 @@ def isXMLishTagname(tagname: str) -> bool:
 
 
 def isTagnameChar(ch: str) -> bool:
-    """Return True if `ch` is a valid HTML/XML tag name character (following XML NameChar ranges for LXML)."""
+    """Return True if `ch` is a valid tag name character (following XML 1.0 NameChar ranges)."""
     if ch in _ASCII_TAGNAME:
         return True
     if len(ch) != 1:
         return False
     cp = ord(ch)
-    # Non-ASCII ranges follow XML 1.0 NameStartChar / NameChar so output stays valid for LXML.
+    # Non-ASCII ranges follow XML 1.0 NameStartChar / NameChar to avoid misparsing stray `<` or punctuation.
     if cp < 0xB7:
         return False
     if cp == 0xB7:
@@ -271,12 +271,10 @@ def isTagnameChar(ch: str) -> bool:
 
 
 def isAttrNameChar(ch: str) -> bool:
-    """Return True if `ch` is a valid XML attribute name character (stricter than HTML for LXML compatibility)."""
-    # Technically, HTML is super forgiving of attr name chars, for some reason.
-    # But since I eventually pass this into LXML, I need to abide by XML name rules,
-    # where attr names follow the same rules as tag names (plus ":").
-    # For example, <foo \=val> is valid in HTML, but not in XML.
-    if ch in _ASCII_ATTRNAME:
+    """Return True if `ch` is a valid attribute name character (stricter XML NameChar rules plus `:`)."""
+    # HTML itself is very permissive for attribute names, but intentionally abiding by XML name rules
+    # (tag name chars plus ":") prevents typos like `<foo \=val>` or stray `<` from parsing as attributes.
+    if ch in ASCII_ATTRNAME_CHARS:
         return True
     return isTagnameChar(ch)
     # This is the real requirements for HTML attr names:

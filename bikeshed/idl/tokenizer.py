@@ -107,7 +107,6 @@ KEYWORDS: frozenset[str] = frozenset(
 PRIMITIVE_SIMPLE_KEYWORDS: frozenset[str] = frozenset(
     {"undefined", "boolean", "byte", "octet", "bigint"},
 )
-INTEGER_KEYWORDS: frozenset[str] = frozenset({"short", "long"})
 FLOAT_KEYWORDS: frozenset[str] = frozenset({"float", "double"})
 BUFFER_TYPES: frozenset[str] = frozenset(
     {
@@ -253,6 +252,8 @@ class TokenStream:
             appendStart(start)
             appendEnd(end)
 
+        # Append a trailing TOK_EOF sentinel at index `self.n` (len == n + 1) so the parser
+        # can index `kinds[pos]` / `texts[pos]` without bounds checks, and `lineAt(n)` maps to EOF.
         textLen = len(text)
         appendKind(TOK_EOF)
         appendText("")
@@ -350,10 +351,9 @@ class TokenStream:
                     if lastCh == ";" or (endTok - startTok > 1 and lastCh == "}"):
                         msgEnd = endTok - 1
                 if msgEnd > startTok:
-                    skippedText = self.raw[self.starts[startTok] : self.ends[msgEnd - 1]]
                     # Match widlparser's trailing trivia inclusion when skipping up to ';' or '}'
-                    if msgEnd < endTok:
-                        skippedText = self.raw[self.starts[startTok] : self.starts[msgEnd]]
+                    endChar = self.starts[msgEnd] if msgEnd < endTok else self.ends[msgEnd - 1]
+                    skippedText = self.raw[self.starts[startTok] : endChar]
                     self.ui.error(f'{prefix}skipped: "{skippedText}"', lineNum)
             else:
                 self.ui.error(prefix.rstrip() if prefix else "", lineNum)

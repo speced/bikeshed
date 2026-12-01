@@ -13,20 +13,19 @@ def processDfns(doc: t.SpecT) -> None:
     doc.refs.addLocalDfns(dfn for dfn in dfns if dfn.get("id") is not None)
 
 
-def determineDfnType(doc: t.SpecT, dfn: t.ElementT, inferCSS: bool = False) -> str:  # pylint: disable=unused-argument
+def determineDfnType(dfn: t.ElementT, inferCSS: bool = False) -> str:
     # 1. Look at data-dfn-type
-    if dfn.get("data-dfn-type"):
-        return t.cast(str, dfn.get("data-dfn-type"))
+    if explicitType := dfn.get("data-dfn-type"):
+        return explicitType
     # 2. Look for a prefix on the id
-    if dfn.get("id"):
-        id = t.cast(str, dfn.get("id"))
+    if dfnId := dfn.get("id"):
         for prefix, type in config.dfnClassToType.items():
-            if id.startswith(prefix):
+            if dfnId.startswith(prefix):
                 return type
     # 3. Look for a class or data-dfn-type on the ancestors
     for ancestor in dfn.iterAncestors():
-        if ancestor.get("data-dfn-type"):
-            return t.cast(str, ancestor.get("data-dfn-type"))
+        if ancType := ancestor.get("data-dfn-type"):
+            return ancType
         if ancestor.classes:
             ancClasses = ancestor.classes
             for cls, type in config.dfnClassToType.items():
@@ -80,7 +79,7 @@ def determineDfnType(doc: t.SpecT, dfn: t.ElementT, inferCSS: bool = False) -> s
 def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
     dfnTypeToPrefix = {v: k for k, v in config.dfnClassToType.items()}
     for el in dfns:
-        dfnType = determineDfnType(doc, el, inferCSS=doc.md.inferCSSDfns)
+        dfnType = determineDfnType(el, inferCSS=doc.md.inferCSSDfns)
         if dfnType not in config.dfnTypes:
             m.die(f"Unknown dfn type '{dfnType}':\n{h.outerHTML(el)}", el=el)
             continue
@@ -146,7 +145,7 @@ def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
                     )
         # If type=argument, try to infer what it's for.
         if dfnType == "argument" and el.get("data-dfn-for") is None:
-            parent = h.parentElement(el)
+            parent = el.parent
             assert parent is not None
             parentFor = parent.get("data-dfn-for")
             if parent.get("data-dfn-type") in config.functionishTypes and parentFor is not None:

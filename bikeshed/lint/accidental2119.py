@@ -18,6 +18,9 @@ def accidental2119(doc: t.SpecT) -> None:
     if not doc.md.complainAbout["accidental-2119"]:
         return
 
+    # Query only elements carrying an informative class via `DocumentIndex.byClass` instead of
+    # walking the entire DOM; `isTopLevelNonNormInBody` filters out nested informative blocks
+    # (already covered by their ancestor's walk) and anything outside `<body>`.
     informativeClasses = doc.informativeClassSet
     nonNormRoots = h.findByClass(doc, *informativeClasses)
     if not nonNormRoots:

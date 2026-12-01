@@ -37,7 +37,7 @@ def _nodesFromType(idlType: ast.IdlType) -> list[t.NodeT]:
     head: list[t.NodeT] = []
     if idlType.extAttrs is not None:
         head.append("[")
-        head.extend(config.flatIntersperse([_nodesFromExtAttr(ea) for ea in idlType.extAttrs.attributes], [" or "]))
+        head.extend(config.flatIntersperse([_nodesFromExtAttr(ea) for ea in idlType.extAttrs.attributes], [", "]))
         head.append("]")
         head.append(" ")
 
@@ -56,9 +56,11 @@ def _nodesFromType(idlType: ast.IdlType) -> list[t.NodeT]:
 
     if kind == ast.TYPE_SEQUENCE:
         assert idlType.innerType is not None
+        seqName = idlType.name or "sequence"
+        linkType = "interface" if seqName in ("FrozenArray", "ObservableArray") else "dfn"
         return [
             *head,
-            h.E.a({"data-link-type": "dfn"}, "sequence"),
+            h.E.a({"data-link-type": linkType}, seqName),
             "<",
             *_nodesFromType(idlType.innerType),
             ">",

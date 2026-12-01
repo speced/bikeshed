@@ -2,11 +2,17 @@ from __future__ import annotations
 
 import json
 import re
-from collections import namedtuple
 
 from . import config, h, printjson, repository, t
 from . import messages as m
 from .translate import _t
+
+
+class GitHubIssue(t.NamedTuple):
+    user: str
+    repo: str
+    num: str
+    el: t.ElementT
 
 
 def processIssuesAndExamples(doc: t.SpecT) -> None:
@@ -56,7 +62,7 @@ def processIssuesAndExamples(doc: t.SpecT) -> None:
             m.die(f"Can't parse '{remoteIssueID}' as an issue ID.", el=el)
             continue
         if remoteIssueURL:
-            if h.tagName(el) == "a":
+            if el.tag == "a":
                 el.set("href", remoteIssueURL)
             else:
                 el.appendChild(" ", h.E.a({"href": remoteIssueURL}, text))
@@ -74,8 +80,7 @@ def inlineRemoteIssues(doc: t.SpecT) -> None:
         return
 
     # Collect all the inline issues in the document
-    inlineIssues = []
-    GitHubIssue = namedtuple("GitHubIssue", ["user", "repo", "num", "el"])
+    inlineIssues: list[GitHubIssue] = []
     for el in h.findByBs(doc, "bs-inline-github"):
         user, repo, num = el.get("bs-inline-github", "").split()
         inlineIssues.append(GitHubIssue(user, repo, num, el=el))
@@ -90,7 +95,7 @@ def inlineRemoteIssues(doc: t.SpecT) -> None:
 
     responses = json.loads(doc.dataFile.fetch("github-issues.json", str=True))
     for i, issue in enumerate(inlineIssues):
-        issueUserRepo = "{}/{}".format(*issue)
+        issueUserRepo = f"{issue.user}/{issue.repo}"
         key = f"{issueUserRepo}/{issue.num}"
         href = "https://github.{}/{}/issues/{}".format(doc.md.repository.ns, issueUserRepo, issue.num)
         url = "{}/repos/{}/issues/{}".format(doc.md.repository.api, issueUserRepo, issue.num)
@@ -214,7 +219,7 @@ def addNoteHeaders(doc: t.SpecT) -> None:
             preText = _t("EXAMPLE: ")
         else:
             preText = ""
-        lineNum = lineNumberFromBsLineNumber(el.get("bs-line-number"))
+        lineNum = h.parseLineNumber(el) or 1
         parsedHeading = h.parseBikeshedHTML(
             doc,
             el.get("bs-heading", ""),
@@ -222,19 +227,3 @@ def addNoteHeaders(doc: t.SpecT) -> None:
             startLine=lineNum,
         )
         el.prependChild(h.E.div({"class": "marker"}, preText, *parsedHeading))
-
-
-def lineNumberFromBsLineNumber(value: str | None) -> int:
-    if value is None:
-        return 1
-    try:
-        return int(value)
-    except:
-        pass
-    try:
-        # If it's a 'loc' value: line:col + maybe other context
-        num, _, _ = value.partition(":")
-        return int(num)
-    except:
-        pass
-    return 1

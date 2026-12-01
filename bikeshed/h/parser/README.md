@@ -7,16 +7,16 @@ This package implements Bikeshed's unified single-pass parser, turning raw spec 
 - [`main.py`](main.py) — Top-level public entrypoints (`initialDocumentParse`, `nodesFromHtml`, `parseText`, `parseTitle`, `strFromNodes`, `debugNodes`).
 - [`blocks.py`](blocks.py) — Block-level Markdown parser (`parseBlockStream`, `parseBlocks`, `parseBlockquote`, `parseBlockBsMacro`, `parseParagraph`, heading builders).
 - [`lists.py`](lists.py) — Markdown and mixed HTML/Markdown list parsing (`ListStop`, `shouldStopForList`, `blankEndsList`, `matchHtmlListParent`, `parseHtmlListItem`, `parseList`).
-- [`indents.py`](indents.py) — Line/indentation scanning primitives (`skipHws`, `findLineEnd`, `prefixCountAt`, `consumeIndentAt`) and mixed-indentation linter (`IndentChecker`).
+- [`indents.py`](indents.py) — Line/indentation scanning primitives (`skipHws`, `findLineEnd`, `scanLineIndent`, `prefixCountAt`, `consumeIndentAt`) and mixed-indentation linter (`IndentChecker`).
 - [`metadata.py`](metadata.py) — Bounded front-of-document metadata block and fallback `<h1>` extraction (`ExtractedMetadata`, `extractMetadata`).
 - [`parser.py`](parser.py) — Core inline stream driver (`parseInlineNodes`, `_parseRawHtmlNodes`, `nodesFromStream`, `parseAnything`, `generateResults`, `generateExperimentalNodes`), top-level syntax dispatchers (`parseNode`, `parseAngleStart`, `parseLToEnd`, `parseBsMacro`), and `closeOpenElements`.
-- [`html.py`](html.py) — HTML lexical and tag-level parsing: tags, attributes, Bikeshed attribute shortcut canonicalization, character references, whitespace, comments, doctypes, lookahead helpers (`peekHtmlTagAt`, `trySkipCommentOrDoctypeAt`), raw-text elements (`<script>`, `<style>`, `<xmp>`, `<title>`, datablock `<pre>`), `<bs-macro>` balanced body scanning, datablocks, and metadata blocks.
-- [`autolinks.py`](autolinks.py) — Non-CSS Bikeshed autolinks and shorthands (`[=dfn=]`, `[$abstract$]`, `[:Header:]`, `{{idl}}`, `{^cddl^}`, `<{element}>`, `|var|`, `[[biblio]]` / `[[#section]]`, `<#123>` / `<org/repo#123>`), plus shared `LinkData`, `parseLinkInfo`, and `parseLinkText`.
+- [`html.py`](html.py) — HTML lexical and tag-level parsing: tags, attributes, Bikeshed attribute shortcut canonicalization, character references, comments, doctypes, lookahead helpers (`peekHtmlTagAt`, `trySkipCommentOrDoctypeAt`), raw-text elements (`<script>`, `<style>`, `<xmp>`, `<title>`, datablock `<pre>`), `<bs-macro>` balanced body scanning, datablocks, and metadata blocks.
+- [`autolinks.py`](autolinks.py) — Non-CSS Bikeshed autolinks and shorthands (`[=dfn=]`, `[$abstract$]`, `[:Header:]`, `{{idl}}`, `{^cddl^}`, `<{element}>`, `|var|`, `[[biblio]]` / `[[#section]]`, `<#123>` / `<org/repo#123>`), plus shared target parsing and `parseLinkText`.
 - [`css.py`](css.py) — CSS autolink shorthands (`<<production>>`, `''maybe''` declarations/values, `'propdesc'`) and `.prod` production grammar symbol links (`parseCSSProductionGrammar()`, `parseCSSProductionGrammarInText()`).
 - [`markdown.py`](markdown.py) — Inline Markdown constructs and fenced code blocks (CommonMark `*`/`**` emphasis via `parseEmphasisRun()` and `resolveEmphasis()`, backtick code spans, fenced code blocks, `[text](dest "title")` links, backslash escapes).
 - [`macros.py`](macros.py) — `[MACRO]` / `[MACRO?]` and `<bs-macro>` lookup and expansion in node, block, attribute-list, and plain-text contexts.
-- [`nodes.py`](nodes.py) — `ParserNode` AST types (`RawText`, `EmphDelim`, `SafeText`, `StartTag`, `EndTag`, `SelfClosedTag`, `Comment`, `Doctype`, `RawElement`, `SafeElement`), HTML/attribute escaping, and `TagStack`.
-- [`stream.py`](stream.py) — `ParseConfig` and `Stream` (character buffer, O(log N) line/column mapping, `subStream`, and open-element delegation).
+- [`nodes.py`](nodes.py) — `ParserNode` AST types (`RawText`, `EmphDelim`, `SafeText`, `StartTag`, `EndTag`, `SelfClosedTag`, `Comment`, `Doctype`, `RawElement`, `SafeElement`), pre-built `Element` helpers (`buildElementFromRawAttrs`, `makeStartTag`), HTML/attribute escaping, and `TagStack`.
+- [`stream.py`](stream.py) — `ParseConfig` and `Stream` (character buffer, O(1) sequential / O(log N) bisect line/column mapping, `subStream`, and open-element delegation).
 - [`treebuilder.py`](treebuilder.py) — Direct Python DOM `TreeBuilder` (`buildDocument`, `buildFragment`, `consumeNodes`).
 - [`preds.py`](preds.py) — Character classification predicates, SVG/MathML tag table, and HTML named character reference table.
 - [`result.py`](result.py) — Lightweight `(value, next_index, is_error)` result tuple helpers (`Ok`, `Err`, `isOk`, `isErr`).
@@ -27,18 +27,20 @@ The parser modules form an acyclic dependency graph (recursive inline sub-parser
 
 ```text
 result, preds
-  └─> nodes <──(TYPE_CHECKING)──> stream
-        ├─> indents
-        └─> macros
-              └─> html (also imports indents)
-                    ├─> markdown
-                    │     └─> metadata (also imports html)
-                    └─> autolinks
-                          └─> css
-                                └─> parser (also imports html, macros, markdown, autolinks)
-                                      └─> lists (also imports indents, html)
-                                            └─> blocks (also imports indents, html, macros, markdown, lists)
-                                                  └─> main (also imports indents, parser)
+  └─> nodes (TYPE_CHECKING -> stream)
+        ├─> treebuilder
+        └─> stream
+              ├─> indents
+              └─> macros
+                    └─> html (also imports indents)
+                          ├─> markdown
+                          │     └─> metadata (also imports html)
+                          └─> autolinks
+                                └─> css
+                                      └─> parser (also imports html, macros, markdown, autolinks)
+                                            └─> lists (also imports indents, html)
+                                                  └─> blocks (also imports indents, html, macros, markdown, lists)
+                                                        └─> main (also imports indents, parser)
 ```
 
 ---
@@ -49,20 +51,20 @@ result, preds
 
 1. `Spec.assembleDocument()` extracts metadata first (`initMetadata()` → `extractMetadata()`), creates an optional `IndentChecker`, and invokes **`initialDocumentParse()`** with the extracted `metadataSpans`.
 2. **`ParseConfig.fromSpec()`** builds the configuration snapshot (enabled shorthand/Markdown flags, macros, indent width, block/opaque element sets).
-3. **`Stream(...)`** wraps the input text, pre-indexes newline offsets (`_lineBreaks` for O(log N) `line()`/`col()`/`loc()` lookups), and initializes a **`TagStack`** (`s.openEls`) for tracking open elements and opacity.
+3. **`Stream(...)`** wraps the input text, pre-indexes newline offsets (`_lineBreaks` with an O(1) sequential cache falling back to O(log N) `bisect_left` for `line()`/`col()`/`loc()`), and initializes a **`TagStack`** (`s.openEls`) for tracking open elements and opacity.
 4. Fragment callers (`h.parseRawHTML()`, `h.parseBikeshedHTML()`, `includes.py`, `boilerplate.py`, `datablocks.py`, metadata helpers) enter through **`nodesFromHtml()`**, **`parseText()`**, or **`parseTitle()`** instead, optionally enabling `blockMarkdown=True` or `rawHtml=True`.
 
 ### 2. Block-Level Pass (`blocks.py`, `lists.py`, `indents.py`)
 
 When `config.markdownBlock` is enabled, `initialDocumentParse()` runs **`parseBlockStream()` → `parseBlocks()`** (when disabled, it skips directly to inline **`nodesFromStream()`**).
 
-`parseBlocks()` scans the stream line by line using `_prepareBlockLine()` (handling metadata spans, blanks, standalone comments/doctypes, list exits, and indentation frames via `minIndent`, `ListStop`, and `IndentChecker.checkLine()`), dispatching raw openers or falling through to `_parseInlineBlockLine()`:
+`parseBlocks()` scans the stream line by line inline using `scanLineIndent()` (handling metadata spans, blanks, standalone comments/doctypes, list exits, and indentation frames via `minIndent`, `ListStop`, and `IndentChecker.checkLine()`), dispatching raw openers or falling through to `_parseInlineBlockLine()`:
 
 1. **Opaque element passthrough**: If `s.inOpaqueElement()` is true (e.g. inside an unclosed `<pre>`, `<xmp>`, or `bs-opaque` element), block Markdown is skipped and the line goes straight to **`parseInlineNodes(..., stopAtNewline=True)`**.
 2. **Blank lines & standalone comments/doctypes**: Blank lines either terminate an active list (`blankEndsList()`) or set `canStartParagraph = True`. Standalone `<!-- ... -->` and `<!doctype ...>` lines are skipped (`trySkipCommentOrDoctypeAt()`).
 3. **Raw Markdown block openers** (`matchRawBlockStart()`):
    - `#` ATX heading → `parseInlineNodes()` for heading content → **`buildSingleLineHeading()`**.
-   - `***` / `---` horizontal rule → `SelfClosedTag("hr")`.
+   - `***` / `---` horizontal rule → `SelfClosedTag.fromElement(Element.newEmpty("hr"))`.
    - `*` / `1.` / `:` / `::` list item → **`parseList()`**, which inspects `s.openEls` (`matchHtmlListParent()`) to merge directly into an enclosing matching HTML `<ul>`/`<ol>`/`<dl>` (or `<dl> > <div>`) when present, otherwise opens a synthetic container pushed onto `s.openEls` as a `TagStackSyntheticEntry`, emits `<li>`/`<dt>`/`<dd>` (also supporting interleaved HTML list items via `parseHtmlListItem()`), and recurses into **`parseBlocks()`** with `minIndent = baseIndent + 1`, `minTagDepth = len(s.openEls.tags)`, `firstLineTrimmed=True`, and a chained `ListStop`.
    - `>` blockquote → **`parseBlockquote()`**, which collects consecutive `>` lines (plus CommonMark §5.1 lazy continuations via `bqLineAllowsLazyContinuation()` / `matchFenceAt()`), strips prefixes while recording per-line `colOffsets`, and recurses into **`parseBlocks()`** on a child `Stream` sharing `s.openEls`.
 4. **Block-level `<bs-macro>`** (`parseBlockBsMacro()`): Expands `<bs-macro name="...">fallback</bs-macro>` (always requiring a closing tag) in block Markdown mode via `parseBlocks()` sharing `s.openEls` (supporting HTML/Markdown list merging and direct-child checks, with optional fallback content parsed only when the macro is absent/empty).
@@ -76,11 +78,11 @@ When `config.markdownBlock` is enabled, `initialDocumentParse()` runs **`parseBl
 
 Both `parseBlocks()` (with `stopAtNewline=True`) and `nodesFromStream()` (whole stream) call **`parseInlineNodes()`** (which delegates immediately to **`_parseRawHtmlNodes()`** when `config.rawHtml` is true).
 
-`parseInlineNodes()` jumps between `ACTUAL_NODE_START_CHARS` (`& < > \` ' ~ [ { | \ — -`):
+`parseInlineNodes()` jumps between `ACTUAL_NODE_START_CHARS` (`& < \` ' ~ [ { | \ — -`) using mode-specific scan regexes (`_INLINE_MODE_SEARCH_TABLE`, with single-charset line-stop regexes) and inline fast paths for bare `<tag>`/`</tag>`, `|var|`, and 3/5-node balanced autolinks:
 
 - Contiguous plain text is accumulated via `textStart`, dedented after newlines when `minIndent > 0` (`_stripIndentAfterNewlines()`), curlified (`RawText.curlifyApostrophes()`), and merged into adjacent `RawText` nodes whenever their emitted newlines match their source line span.
 - At each candidate start character, it invokes **`parseNode()`**:
-  - **`s.observeResult()`** updates `s.openEls` (`TagStack.update()` in `nodes.py`) for every emitted node, maintaining O(1) opacity/tag counters (`_opaqueCount`, `_tagCounts`), checking required ancestor contexts (`verifyTagContext()`), and applying HTML auto-closing rules (`autoCloseStart()` / `autoCloseEnd()`).
+  - `openEls.update()` / `s.observeNodes()` (and inlined fast-path updates in `parseInlineNodes()`) update `s.openEls` (`TagStack` in `nodes.py`) for every emitted node, maintaining O(1) counters (`_opaqueCount`, `_prodCount`, `_containerCount`, `_pCount`, `_tagCounts`) and `_blockParents`, checking required ancestor contexts (`verifyTagContext()`), and applying HTML auto-closing rules (`autoCloseStart()` / `autoCloseEnd()`).
   - Macro expansions (identified because their nodes belong to a child `Stream`) are forwarded to `onMacroNodes` (`IndentChecker.checkMacroNodes()`).
 
 ### 4. Syntax Dispatch from `parseNode()`
@@ -97,7 +99,7 @@ Both `parseBlocks()` (with `stopAtNewline=True`) and `nodesFromStream()` (whole 
   - Fallback `<#123>` → `autolinks.parseRepositoryLink()`; `<<` and `<{` fall through to CSS/markup shorthands below; any other unrecognized `<` is emitted as escaped `SafeText`.
 - **`` ` `` / `~`**: **`markdown.parseFencedCodeBlock()`** and **`markdown.parseCodeSpan()`**.
 - **`''` / `'` / `<<` / `.prod` grammar symbols**: **`css.parseCSSMaybe()`** (`parseMaybeDecl()` / `parseMaybeValue()`), **`css.parseCSSPropdesc()`**, **`css.parseCSSProduction()`**, and (when `css` is enabled inside `<pre class=prod>`, `<xmp class=prod>`, ```` ```prod ````, or `propdef`/`descdef` `Value` cells via `ParseConfig.inProd`) **`css.parseCSSProductionGrammar()`** / **`css.parseCSSProductionGrammarInText()`**.
-- **`[=` / `[$` / `[:` / `{{` / `{^` / `<{` / `|` / `[[`**: **`autolinks.parseAutolink*()`** and **`parseShorthandVariable()`** — target data is parsed with `parseLinkInfo()`, and optional `|custom text` is parsed with `parseLinkText()`.
+- **`[=` / `[$` / `[:` / `{{` / `{^` / `<{` / `|` / `[[`**: **`autolinks.parseAutolink*()`** and **`parseShorthandVariable()`** — target data is parsed with `_parseLinkTarget()`, and optional `|custom text` is parsed with `parseLinkText()`.
 - **`[text](url)` / `*` / `\`**: **`markdown.parseMarkdownLink()`**, **`markdown.parseEmphasisRun()`** (emits `EmphDelim` runs resolved per HTML element scope by **`markdown.resolveEmphasis()`** at the end of `parseBlockStream()` / `parseInlineNodes()`), and **`markdown.isMarkdownEscape()`**.
 - **`[MACRO]`**: **`macros.parseMacroToNodes()`** — resolves the macro into a child `Stream` and recurses via `nodesFromStream()` (similarly, `html.parseAttributeList()` calls `macros.parseMacroToAttrs()`, and `html.parseTitleToEnd()` calls `macros.parseMacroToText()`).
 
@@ -113,4 +115,4 @@ Four constructs can contain arbitrary nested inline markup:
 
 1. At the end of `initialDocumentParse()`, **`closeOpenElements()`** pops any tags still on `s.openEls` (silently closing a trailing `<p>`, logging errors for anything else) and appends synthetic `EndTag` nodes.
 2. Back in `Spec.assembleDocument()`, `boilerplate.addHeaderFooter()` prepends and appends parsed header/footer `ParserNode`s to `self.nodes`.
-3. **`buildDocument(self.nodes)`** (or **`buildFragment()`** for subtrees) creates a **`TreeBuilder`**, runs **`consumeNodes()`** to construct `Element` nodes directly (partitioning HTML attributes, CSS classes, promoted `bs-*` slots, and `rareBs`, unescaping entities, and handling HTML `<head>`/`<body>` placement and auto-closing) while registering elements in pre-order into the document's live `DocumentIndex`, and **`TreeBuilder.finish()`** merges deferred `<html>`/`<head>`/`<body>` attributes and returns `(document, head, body)`.
+3. **`buildDocument(self.nodes)`** (or **`buildFragment()`** for subtrees) creates a **`TreeBuilder`**, runs **`consumeNodes()`** to adopt pre-built `Element` nodes from `StartTag._el`/`SelfClosedTag._el` (cloning only on reuse, lazily stamping `lineNumber`/`parseContext` via a sequential `Stream` cache, and handling HTML `<head>`/`<body>` placement and auto-closing) while registering elements in pre-order into the document's live `DocumentIndex`, and **`TreeBuilder.finish()`** merges deferred `<html>`/`<head>`/`<body>` attributes and returns `BuiltDocument(document, head, body)` (after which `Spec._disposeNodes()` breaks `StartTag <-> EndTag` cycles).

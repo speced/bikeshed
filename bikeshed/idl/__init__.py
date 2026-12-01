@@ -7,9 +7,8 @@ if t.TYPE_CHECKING:
         combineIdlLinkingTexts,
         getParser,
         markupIDLBlock,
-        normalizeIdlWhitespace,
     )
-    from .markers import IDLUI, DebugIDLBuilder, IDLBuilder, IDLSilent, IDLTreeBuilder
+    from .markers import IDLUI, DebugIDLBuilder, IDLBuilder, IDLSilent, IDLTreeBuilder, normalizeIdlWhitespace
     from .merge import mergeMarkup
     from .parser import IDLParser
     from .productions import nodesFromType
@@ -19,7 +18,7 @@ _EXPORTS: dict[str, str] = {
     "combineIdlLinkingTexts": "main",
     "getParser": "main",
     "markupIDLBlock": "main",
-    "normalizeIdlWhitespace": "main",
+    "normalizeIdlWhitespace": "markers",
     "IDLUI": "markers",
     "DebugIDLBuilder": "markers",
     "IDLBuilder": "markers",

@@ -12,6 +12,8 @@ from .. import elements
 from ..tree import Element
 from .html import CharRefContext, isDatablockClass, parseCharRef
 from .nodes import (
+    _AUTO_CLOSE_END_TAGS,
+    _AUTO_CLOSE_START_TAGS,
     EmphDelim,
     EndTag,
     ParserNode,
@@ -41,13 +43,9 @@ fencedStartRe = re.compile(r"`{3,}|~{3,}")
 
 _MARKDOWN_ESCAPE_CHARS = frozenset(r"""\!"#$%&'()*+,-./:;<=>?@[]^_`{|}~""")
 _BLANK_LINE_RE = re.compile(r"\n[ \t]*\n")
+# `<ins>` and `<del>` are HTML transparent edit markers commonly wrapped inside emphasis.
 _INLINE_EMPH_EXTRA_TAGS = frozenset({"ins", "del"})
-_AUTO_CLOSE_START_TAGS = (
-    elements.AUTO_CLOSE_P_START_ELEMENTS
-    | frozenset(elements.AUTO_CLOSE_P_SCOPED_START_ELEMENTS)
-    | frozenset(elements.AUTO_CLOSE_START_RULES)
-)
-_AUTO_CLOSE_END_TAGS = elements.AUTO_CLOSE_P_END_ELEMENTS | frozenset(elements.AUTO_CLOSE_END_RULES)
+_LINK_TITLE_END_CHARS: dict[str, str] = {"'": "'", '"': '"', "(": ")"}
 _AUTO_CLOSABLE_TAGS: frozenset[str] = frozenset(
     {"p"}
     | {tag for rules in elements.AUTO_CLOSE_START_RULES.values() for closeTags, _ in rules for tag in closeTags}
@@ -96,6 +94,8 @@ class _DelimEntry:
     rightPos: int
     prev: _DelimEntry | None = None
     next: _DelimEntry | None = None
+    openTags: list[StartTag] | None = None
+    closeTags: list[EndTag] | None = None
 
 
 def _isInlineEmphTag(node: TagNodeT, blockElements: t.Collection[str]) -> bool:
@@ -103,13 +103,8 @@ def _isInlineEmphTag(node: TagNodeT, blockElements: t.Collection[str]) -> bool:
     return isInlineTag(node, blockElements, _INLINE_EMPH_EXTRA_TAGS)
 
 
-def _resolveDelimFrame(
-    delims: list[_DelimEntry],
-    openTagsAfter: dict[int, list[StartTag]],
-    closeTagsBefore: dict[int, list[EndTag]],
-    remaining: dict[int, tuple[int, int]],
-) -> None:
-    """Run the CommonMark emphasis-matching algorithm on `delims`, recording tag insertions by `nodeIdx`."""
+def _resolveDelimFrame(delims: list[_DelimEntry]) -> None:
+    """Run the CommonMark emphasis-matching algorithm on `delims`, storing emitted tags on each `_DelimEntry`."""
     if not delims:
         return
 
@@ -141,6 +136,8 @@ def _resolveDelimFrame(
         foundOpener: _DelimEntry | None = None
         while opener is not None and opener.pos > bottom:
             if opener.canOpen and opener.count > 0:
+                # CommonMark §6.2 "multiple of 3" rule: if either run can both open and close,
+                # prevent matching when the sum of original lengths is a multiple of 3 (unless both are).
                 oddMatch = (
                     (opener.canClose or closer.canOpen)
                     and closer.origCount % 3 != 0
@@ -162,6 +159,8 @@ def _resolveDelimFrame(
         useDelims = 2 if (foundOpener.count >= 2 and closer.count >= 2) else 1
         tagName = "strong" if useDelims == 2 else "em"
 
+        # Consume inward-to-outward: openers shrink from `rightPos` (innermost first, reversed on emission),
+        # closers shrink from `leftPos` (innermost first, emitted forward); unconsumed `*` stay in `[leftPos:rightPos]`.
         openEnd = foundOpener.rightPos
         openStart = openEnd - useDelims
         foundOpener.rightPos = openStart
@@ -175,8 +174,14 @@ def _resolveDelimFrame(
         assert foundOpener.delim.s is not None and closer.delim.s is not None
         startTag = StartTag.fromElement(Element.newEmpty(tagName), foundOpener.delim.s, openStart, openEnd)
         endTag = EndTag.fromStream(closer.delim.s, closeStart, closeEnd, startTag)
-        openTagsAfter.setdefault(foundOpener.nodeIdx, []).append(startTag)
-        closeTagsBefore.setdefault(closer.nodeIdx, []).append(endTag)
+        if foundOpener.openTags is None:
+            foundOpener.openTags = [startTag]
+        else:
+            foundOpener.openTags.append(startTag)
+        if closer.closeTags is None:
+            closer.closeTags = [endTag]
+        else:
+            closer.closeTags.append(endTag)
 
         # Drop all delimiters strictly between opener and closer in O(1).
         foundOpener.next = closer
@@ -189,29 +194,18 @@ def _resolveDelimFrame(
             unlink(closer)
             closer = nextCloser
 
-    for entry in delims:
-        remaining[entry.nodeIdx] = (entry.leftPos, entry.rightPos)
-
 
 def _autoCloseTagTop(
     frameTags: list[str | None],
     delimsByDepth: dict[int, list[_DelimEntry]],
     closeTags: tuple[str, ...],
-    *,
-    openTagsAfter: dict[int, list[StartTag]],
-    closeTagsBefore: dict[int, list[EndTag]],
-    remaining: dict[int, tuple[int, int]],
-    stopTags: tuple[str, ...] | None = None,
 ) -> None:
-    """Flush and pop the top frame if its tag matches `closeTags` (without crossing `stopTags`)."""
+    """Flush and pop the top frame if its tag matches `closeTags` (buried unclosed tags were handled by `TagStack`)."""
     if len(frameTags) <= 1:
         return
-    topTag = frameTags[-1]
-    if stopTags and topTag in stopTags:
-        return
-    if topTag in closeTags:
+    if frameTags[-1] in closeTags:
         if delims := delimsByDepth.pop(len(frameTags) - 1, None):
-            _resolveDelimFrame(delims, openTagsAfter, closeTagsBefore, remaining)
+            _resolveDelimFrame(delims)
         frameTags.pop()
 
 
@@ -219,88 +213,38 @@ def _autoCloseEmphFramesForStart(
     tag: str,
     frameTags: list[str | None],
     delimsByDepth: dict[int, list[_DelimEntry]],
-    *,
-    openTagsAfter: dict[int, list[StartTag]],
-    closeTagsBefore: dict[int, list[EndTag]],
-    remaining: dict[int, tuple[int, int]],
 ) -> None:
     """Apply HTML optional-end-tag auto-closing rules for opening `tag` on the emphasis frame stack."""
     if len(frameTags) <= 1:
         return
-    if tag in elements.AUTO_CLOSE_P_START_ELEMENTS:
-        _autoCloseTagTop(
-            frameTags,
-            delimsByDepth,
-            ("p",),
-            openTagsAfter=openTagsAfter,
-            closeTagsBefore=closeTagsBefore,
-            remaining=remaining,
-        )
-    if pScopes := elements.AUTO_CLOSE_P_SCOPED_START_ELEMENTS.get(tag):
-        _autoCloseTagTop(
-            frameTags,
-            delimsByDepth,
-            ("p",),
-            openTagsAfter=openTagsAfter,
-            closeTagsBefore=closeTagsBefore,
-            remaining=remaining,
-            stopTags=pScopes,
-        )
+    if tag in elements.AUTO_CLOSE_P_START_ELEMENTS or tag in elements.AUTO_CLOSE_P_SCOPED_START_ELEMENTS:
+        _autoCloseTagTop(frameTags, delimsByDepth, ("p",))
     if rules := elements.AUTO_CLOSE_START_RULES.get(tag):
-        for closeTags, stopTags in rules:
-            _autoCloseTagTop(
-                frameTags,
-                delimsByDepth,
-                closeTags,
-                openTagsAfter=openTagsAfter,
-                closeTagsBefore=closeTagsBefore,
-                remaining=remaining,
-                stopTags=stopTags,
-            )
+        for closeTags, _ in rules:
+            _autoCloseTagTop(frameTags, delimsByDepth, closeTags)
 
 
 def _autoCloseEmphFramesForEnd(
     tag: str,
     frameTags: list[str | None],
     delimsByDepth: dict[int, list[_DelimEntry]],
-    *,
-    openTagsAfter: dict[int, list[StartTag]],
-    closeTagsBefore: dict[int, list[EndTag]],
-    remaining: dict[int, tuple[int, int]],
 ) -> None:
     """Apply HTML optional-end-tag auto-closing rules for closing `tag` on the emphasis frame stack."""
     if len(frameTags) <= 1:
         return
     if tag in elements.AUTO_CLOSE_P_END_ELEMENTS:
-        _autoCloseTagTop(
-            frameTags,
-            delimsByDepth,
-            ("p",),
-            openTagsAfter=openTagsAfter,
-            closeTagsBefore=closeTagsBefore,
-            remaining=remaining,
-        )
+        _autoCloseTagTop(frameTags, delimsByDepth, ("p",))
     if rules := elements.AUTO_CLOSE_END_RULES.get(tag):
-        for closeTags, stopTags in rules:
-            _autoCloseTagTop(
-                frameTags,
-                delimsByDepth,
-                closeTags,
-                openTagsAfter=openTagsAfter,
-                closeTagsBefore=closeTagsBefore,
-                remaining=remaining,
-                stopTags=stopTags,
-            )
+        for closeTags, _ in rules:
+            _autoCloseTagTop(frameTags, delimsByDepth, closeTags)
 
 
 def resolveEmphasis(nodes: list[ParserNode], blockElements: t.Collection[str] = ()) -> list[ParserNode]:
     """Resolve `EmphDelim` nodes in `nodes` into balanced `<em>`/`<strong>` tags using CommonMark rules scoped per HTML element."""
     # pylint: disable=unidiomatic-typecheck  # Exact concrete-node checks avoid isinstance() overhead on the hot path.
-    delimIndices: list[int] = []
-    openTagsAfter: dict[int, list[StartTag]] = {}
-    closeTagsBefore: dict[int, list[EndTag]] = {}
-    remaining: dict[int, tuple[int, int]] = {}
+    delimEntries: list[_DelimEntry] = []
 
+    # Root sentinel `None` occupies depth 0 so open HTML element frames live at `frameTags[1:]`.
     frameTags: list[str | None] = [None]
     depth = 0
     delimsByDepth: dict[int, list[_DelimEntry]] = {}
@@ -316,43 +260,29 @@ def resolveEmphasis(nodes: list[ParserNode], blockElements: t.Collection[str] = 
             text = node.text
             if "\n" in text:
                 if _BLANK_LINE_RE.search(text) or (trailingNewline and text.split("\n", 1)[0].strip(" \t") == ""):
-                    _resolveDelimFrame(delimsByDepth.pop(depth), openTagsAfter, closeTagsBefore, remaining)
+                    _resolveDelimFrame(delimsByDepth.pop(depth))
                 trailingNewline = text.rsplit("\n", 1)[1].strip(" \t") == ""
             elif text.strip(" \t") != "":
                 trailingNewline = False
         elif type(node) is StartTag:
             tag = node.tag
             if depth > 0 and frameTags[-1] in autoClosableTags and tag in autoCloseStartTags:
-                _autoCloseEmphFramesForStart(
-                    tag,
-                    frameTags,
-                    delimsByDepth,
-                    openTagsAfter=openTagsAfter,
-                    closeTagsBefore=closeTagsBefore,
-                    remaining=remaining,
-                )
+                _autoCloseEmphFramesForStart(tag, frameTags, delimsByDepth)
                 depth = len(frameTags) - 1
             if delimsByDepth and depth in delimsByDepth and not _isInlineEmphTag(node, blockElements):
-                _resolveDelimFrame(delimsByDepth.pop(depth), openTagsAfter, closeTagsBefore, remaining)
+                _resolveDelimFrame(delimsByDepth.pop(depth))
             frameTags.append(tag)
             depth += 1
             trailingNewline = False
         elif type(node) is EndTag:
             tag = node.tag
             if depth > 0 and frameTags[-1] in autoClosableTags and tag in autoCloseEndTags:
-                _autoCloseEmphFramesForEnd(
-                    tag,
-                    frameTags,
-                    delimsByDepth,
-                    openTagsAfter=openTagsAfter,
-                    closeTagsBefore=closeTagsBefore,
-                    remaining=remaining,
-                )
+                _autoCloseEmphFramesForEnd(tag, frameTags, delimsByDepth)
                 depth = len(frameTags) - 1
             if depth > 0:
                 if frameTags[-1] == tag:
                     if delimsByDepth and (delims := delimsByDepth.pop(depth, None)):
-                        _resolveDelimFrame(delims, openTagsAfter, closeTagsBefore, remaining)
+                        _resolveDelimFrame(delims)
                     frameTags.pop()
                     depth -= 1
                 else:
@@ -360,15 +290,14 @@ def resolveEmphasis(nodes: list[ParserNode], blockElements: t.Collection[str] = 
                         if frameTags[matchIdx] == tag:
                             while depth >= matchIdx:
                                 if delimsByDepth and (delims := delimsByDepth.pop(depth, None)):
-                                    _resolveDelimFrame(delims, openTagsAfter, closeTagsBefore, remaining)
+                                    _resolveDelimFrame(delims)
                                 frameTags.pop()
                                 depth -= 1
                             break
             if delimsByDepth and depth in delimsByDepth and not _isInlineEmphTag(node, blockElements):
-                _resolveDelimFrame(delimsByDepth.pop(depth), openTagsAfter, closeTagsBefore, remaining)
+                _resolveDelimFrame(delimsByDepth.pop(depth))
             trailingNewline = False
         elif type(node) is EmphDelim:
-            delimIndices.append(idx)
             count = len(node.text)
             entry = _DelimEntry(
                 pos=0,
@@ -381,6 +310,7 @@ def resolveEmphasis(nodes: list[ParserNode], blockElements: t.Collection[str] = 
                 leftPos=node.start,
                 rightPos=node.end,
             )
+            delimEntries.append(entry)
             frameDelims = delimsByDepth.get(depth)
             if frameDelims is None:
                 delimsByDepth[depth] = [entry]
@@ -388,61 +318,56 @@ def resolveEmphasis(nodes: list[ParserNode], blockElements: t.Collection[str] = 
                 frameDelims.append(entry)
             trailingNewline = False
         elif type(node) is SafeText:
+            # Mirrors the `RawText` branch above; kept separate so `type(node) is RawText` wins the first hot check.
             if not delimsByDepth or depth not in delimsByDepth:
                 continue
             text = node.text
             if "\n" in text:
                 if _BLANK_LINE_RE.search(text) or (trailingNewline and text.split("\n", 1)[0].strip(" \t") == ""):
-                    _resolveDelimFrame(delimsByDepth.pop(depth), openTagsAfter, closeTagsBefore, remaining)
+                    _resolveDelimFrame(delimsByDepth.pop(depth))
                 trailingNewline = text.rsplit("\n", 1)[1].strip(" \t") == ""
             elif text.strip(" \t") != "":
                 trailingNewline = False
         elif type(node) is SelfClosedTag or type(node) is RawElement or type(node) is SafeElement:
             tag = node.tag
             if depth > 0 and frameTags[-1] in autoClosableTags and tag in autoCloseStartTags:
-                _autoCloseEmphFramesForStart(
-                    tag,
-                    frameTags,
-                    delimsByDepth,
-                    openTagsAfter=openTagsAfter,
-                    closeTagsBefore=closeTagsBefore,
-                    remaining=remaining,
-                )
+                _autoCloseEmphFramesForStart(tag, frameTags, delimsByDepth)
                 depth = len(frameTags) - 1
             if delimsByDepth and depth in delimsByDepth and not _isInlineEmphTag(node, blockElements):
-                _resolveDelimFrame(delimsByDepth.pop(depth), openTagsAfter, closeTagsBefore, remaining)
+                _resolveDelimFrame(delimsByDepth.pop(depth))
             trailingNewline = False
 
-    if not delimIndices:
+    if not delimEntries:
         return nodes
 
     if delimsByDepth:
         for depth in sorted(delimsByDepth, reverse=True):
-            _resolveDelimFrame(delimsByDepth[depth], openTagsAfter, closeTagsBefore, remaining)
+            _resolveDelimFrame(delimsByDepth[depth])
 
     out: list[ParserNode] = []
     prevIdx = 0
     nNodes = len(nodes)
-    for idx in delimIndices:
+    for entry in delimEntries:
+        idx = entry.nodeIdx
         if idx > prevIdx:
             out.extend(nodes[prevIdx:idx])
-        delimNode = nodes[idx]
-        assert isinstance(delimNode, EmphDelim)
-        closes = closeTagsBefore.get(idx)
+        closes = entry.closeTags
         if closes:
             out.extend(closes)
-        leftPos, rightPos = remaining[idx]
-        opens = openTagsAfter.get(idx)
+        opens = entry.openTags
         justClosedEmph: EndTag | None = None
-        if rightPos > leftPos:
-            assert delimNode.s is not None
-            out.append(RawText.fromStream(delimNode.s, leftPos, rightPos))
+        if entry.rightPos > entry.leftPos:
+            assert entry.delim.s is not None
+            out.append(RawText.fromStream(entry.delim.s, entry.leftPos, entry.rightPos))
         elif closes and not opens:
             justClosedEmph = closes[-1]
         if opens:
+            # Openers were recorded innermost-first, so emit in reverse to wrap outermost-first.
             out.extend(reversed(opens))
         prevIdx = idx + 1
         if justClosedEmph is not None and prevIdx < nNodes:
+            # Retroactively curlify `*foo*'s` now that `EmphDelim` became `</em>`/`</strong>`
+            # (during inline scanning, `curlifyApostrophes` saw `EmphDelim("*")`, not `EndTag`).
             nextNode = nodes[prevIdx]
             if type(nextNode) is RawText and nextNode.text.startswith("'"):
                 nextNode.curlifyApostrophes(justClosedEmph)
@@ -453,6 +378,7 @@ def resolveEmphasis(nodes: list[ParserNode], blockElements: t.Collection[str] = 
 
 def parseCodeSpan(s: Stream, start: int) -> ResultT[list[ParserNode]]:
     """Parse an inline Markdown backtick code span (`` `code` ``) into an opaque `<code>` element."""
+    # Reject mid-run backticks so an unclosed ```` ``` ```` doesn't re-match at its 2nd/3rd backtick (while allowing `\``).
     if s[start - 1] == "`" and s.slice(start - 2, start) != "\\`":
         return Err(start)
     if s[start] != "`":
@@ -570,9 +496,11 @@ def parseMarkdownLink(
 
     # At this point, we're still not committed to this being
     # an autolink, so it should silently fail.
+    # Cap speculative lookahead at 3 lines so an unclosed `[` doesn't scan the rest of the document.
+    startLine = s.line(start)
     nodes: list[ParserNode] = []
     for i in generateExperimentalNodes(s, linkTextStart, nodes):
-        if s.chars.count("\n", start, i) > 3:
+        if s.line(i) - startLine > 3:
             return Err(start)
         if s.slice(i, i + 2) == "](":
             linkTextEnd = i
@@ -610,8 +538,6 @@ def parseMarkdownLinkDestTitle(s: Stream, start: int) -> ResultT[tuple[str, str]
     if res is None:
         return Err(start)
 
-    TITLE_START_CHARS = ('"', "'", "(")
-
     dest: str | None = ""
     title: str | None = ""
     if s[i] == ")":
@@ -622,7 +548,7 @@ def parseMarkdownLinkDestTitle(s: Stream, start: int) -> ResultT[tuple[str, str]
     if s[i] == "<":
         dest, i, _ = parseMarkdownLinkAngleDest(s, i + 1)
         sawDest = True
-    elif s[i] in TITLE_START_CHARS:
+    elif s[i] in _LINK_TITLE_END_CHARS:
         # This indicates a title, so a skipped dest,
         # which is totally fine.
         sawDest = False
@@ -638,7 +564,7 @@ def parseMarkdownLinkDestTitle(s: Stream, start: int) -> ResultT[tuple[str, str]
     if s[i] == ")":
         return Ok((dest, ""), i + 1)
 
-    if s[i] in TITLE_START_CHARS:
+    if s[i] in _LINK_TITLE_END_CHARS:
         if ws == "" and sawDest:
             # If you do have a dest, you *must* have whitespace
             # between it and the title.
@@ -772,14 +698,7 @@ def parseMarkdownLinkIdentDest(s: Stream, start: int) -> ResultT[str]:
 def parseMarkdownLinkTitle(s: Stream, start: int, startChar: str) -> ResultT[str]:
     """Parse a `'...'`, `"..."`, or `(...)` Markdown link title starting after its opening delimiter."""
     i = start
-    if startChar == "'":
-        endChar = "'"
-    elif startChar == '"':
-        endChar = '"'
-    elif startChar == "(":
-        endChar = ")"
-    else:
-        assert False, "unreachable"
+    endChar = _LINK_TITLE_END_CHARS[startChar]
     val = ""
     startSeg = i
     while True:

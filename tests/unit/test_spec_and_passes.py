@@ -361,81 +361,80 @@ class TestDetermineDfnType(unittest.TestCase):
     """Covers dfn-inference001, dfn-inference002, and IDL class precedence."""
 
     def test_explicit_id_ancestor_and_idl_precedence(self) -> None:
-        dummyDoc: object = None
         # 1. Explicit data-dfn-type wins over ID prefix, ancestor type, and ancestor class
         dfnExplicit = E.dfn({"data-dfn-type": "property", "id": "interfacedef-foo"}, "property wins")
         E.span({"data-dfn-type": "element", "class": "funcdef"}, dfnExplicit)
-        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnExplicit), "property")  # type: ignore[arg-type]
+        self.assertEqual(dfns.determineDfnType(dfnExplicit), "property")
 
         # 2. ID prefix wins over ancestor type and ancestor class
         dfnId = E.dfn({"id": "interfacedef-bar"}, "interface wins")
         E.span({"data-dfn-type": "element", "class": "funcdef"}, dfnId)
-        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnId), "interface")  # type: ignore[arg-type]
+        self.assertEqual(dfns.determineDfnType(dfnId), "interface")
 
         # 3. Ancestor explicit type vs ancestor class precedence:
         #    - Class on the <dfn> itself does NOT trigger inference
-        self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn({"class": "propdef"}, "x")), "dfn")  # type: ignore[arg-type]
+        self.assertEqual(dfns.determineDfnType(E.dfn({"class": "propdef"}, "x")), "dfn")
         #    - Parent and grandparent explicit data-dfn-type / class work
         dfnGrandparentAttr = E.dfn("a")
         E.span({"data-dfn-type": "property"}, E.span(dfnGrandparentAttr))
-        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnGrandparentAttr), "property")  # type: ignore[arg-type]
+        self.assertEqual(dfns.determineDfnType(dfnGrandparentAttr), "property")
         dfnGrandparentCls = E.dfn("b")
         E.span({"class": "propdef"}, E.span(dfnGrandparentCls))
-        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnGrandparentCls), "property")  # type: ignore[arg-type]
+        self.assertEqual(dfns.determineDfnType(dfnGrandparentCls), "property")
         #    - Explicit type on ancestor beats class on the SAME ancestor
         dfnSameAnc = E.dfn("element wins")
         E.span({"data-dfn-type": "element", "class": "funcdef"}, dfnSameAnc)
-        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnSameAnc), "element")  # type: ignore[arg-type]
+        self.assertEqual(dfns.determineDfnType(dfnSameAnc), "element")
         #    - Class on CLOSER ancestor beats explicit type on FURTHER ancestor
         dfnCloserCls = E.dfn("function-wins()")
         E.span({"data-dfn-type": "element"}, E.span({"class": "funcdef"}, dfnCloserCls))
-        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnCloserCls), "function")  # type: ignore[arg-type]
+        self.assertEqual(dfns.determineDfnType(dfnCloserCls), "function")
 
         # 4. Ancestor class from dfnClassToType must beat `idl` fallback regardless of dict key order
         dfnMethod = E.dfn("foo()")
         E.div({"class": "idl methoddef"}, dfnMethod)
-        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnMethod), "method")  # type: ignore[arg-type]
+        self.assertEqual(dfns.determineDfnType(dfnMethod), "method")
 
         dfnDict = E.dfn("MyDict")
         E.div({"class": "idl dictdef"}, dfnDict)
-        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnDict), "dictionary")  # type: ignore[arg-type]
+        self.assertEqual(dfns.determineDfnType(dfnDict), "dictionary")
 
         # Pure `idl` ancestor falls back to "interface"; `idl extract` does not
         dfnIface = E.dfn("MyIface")
         E.pre({"class": "idl"}, dfnIface)
-        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnIface), "interface")  # type: ignore[arg-type]
+        self.assertEqual(dfns.determineDfnType(dfnIface), "interface")
 
         dfnExtract = E.dfn("Extracted")
         E.pre({"class": "idl extract"}, dfnExtract)
-        self.assertEqual(dfns.determineDfnType(dummyDoc, dfnExtract), "dfn")  # type: ignore[arg-type]
+        self.assertEqual(dfns.determineDfnType(dfnExtract), "dfn")
 
         # 5. CSS text introspection: off by default, enabled with inferCSS=True, loses to explicit/id/ancestor
         for txt in ("@media", "calc()", ":hover", "<length>"):
-            self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn(txt), inferCSS=False), "dfn")  # type: ignore[arg-type]
-        self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn("@media"), inferCSS=True), "at-rule")  # type: ignore[arg-type]
-        self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn("<length>"), inferCSS=True), "type")  # type: ignore[arg-type]
-        self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn("<integer [0, 10]>"), inferCSS=True), "value")  # type: ignore[arg-type]
-        self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn(":hover"), inferCSS=True), "selector")  # type: ignore[arg-type]
-        self.assertEqual(dfns.determineDfnType(dummyDoc, E.dfn("calc()"), inferCSS=True), "function")  # type: ignore[arg-type]
+            self.assertEqual(dfns.determineDfnType(E.dfn(txt), inferCSS=False), "dfn")
+        self.assertEqual(dfns.determineDfnType(E.dfn("@media"), inferCSS=True), "at-rule")
+        self.assertEqual(dfns.determineDfnType(E.dfn("<length>"), inferCSS=True), "type")
+        self.assertEqual(dfns.determineDfnType(E.dfn("<integer [0, 10]>"), inferCSS=True), "value")
+        self.assertEqual(dfns.determineDfnType(E.dfn(":hover"), inferCSS=True), "selector")
+        self.assertEqual(dfns.determineDfnType(E.dfn("calc()"), inferCSS=True), "function")
         self.assertEqual(
-            dfns.determineDfnType(dummyDoc, E.dfn({"id": "dom-foo"}, "foo()"), inferCSS=True),  # type: ignore[arg-type]
+            dfns.determineDfnType(E.dfn({"id": "dom-foo"}, "foo()"), inferCSS=True),
             "dfn",
         )
         # CSS inference loses to explicit type, ID prefix, ancestor class, and ancestor explicit type
         self.assertEqual(
-            dfns.determineDfnType(dummyDoc, E.dfn({"data-dfn-type": "property"}, "@p1"), inferCSS=True),  # type: ignore[arg-type]
+            dfns.determineDfnType(E.dfn({"data-dfn-type": "property"}, "@p1"), inferCSS=True),
             "property",
         )
         self.assertEqual(
-            dfns.determineDfnType(dummyDoc, E.dfn({"id": "propdef-bar"}, "@p2"), inferCSS=True),  # type: ignore[arg-type]
+            dfns.determineDfnType(E.dfn({"id": "propdef-bar"}, "@p2"), inferCSS=True),
             "property",
         )
         dP3 = E.dfn("@p3")
         E.span({"class": "propdef"}, dP3)
-        self.assertEqual(dfns.determineDfnType(dummyDoc, dP3, inferCSS=True), "property")  # type: ignore[arg-type]
+        self.assertEqual(dfns.determineDfnType(dP3, inferCSS=True), "property")
         dP4 = E.dfn("@p4")
         E.span({"data-dfn-type": "property"}, dP4)
-        self.assertEqual(dfns.determineDfnType(dummyDoc, dP4, inferCSS=True), "property")  # type: ignore[arg-type]
+        self.assertEqual(dfns.determineDfnType(dP4, inferCSS=True), "property")
 
     def test_infer_css_dfns_end_to_end_and_bad_grammar_errors(self) -> None:
         bsText = """<pre class=metadata>

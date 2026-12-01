@@ -46,6 +46,8 @@ TYPEWITHARGS_RE = re.compile(
 MAYBE_DECL_RE = re.compile(r"(@[\w-]+/)?([\w-]+)$")
 MAYBE_VAL_RE = re.compile(r"^(?:(\S*)/)?(\S[^!]*)(?:!!([\w-]+))?$")
 
+# Allow `[` and `]` inside names for `macros-in-autolinks` (e.g. `'[MACRO]'`),
+# and an empty `for` alternative `(@...|)/` for explicit empty-for `'/prop'`.
 AUTOLINK_PROPDESC_RE = re.compile(
     r"""
     (?:(@[\w\[\]-]+|)/)?
@@ -59,13 +61,21 @@ PROD_GRAMMAR_START_CHARS = "#{?!*+|&,"
 PROD_GRAMMAR_START_SET = frozenset(PROD_GRAMMAR_START_CHARS)
 
 _PROD_HASH_MULT_RE = re.compile(r"#\{\s*\d+(?:\s*,(?:\s*\d+)?)?\s*\}")
-_PROD_MULT_RE = re.compile(r"\{\s*\d+\s*\}")
-_PROD_MULT_RANGE_RE = re.compile(r"\{\s*\d+\s*,(?:\s*\d+)?\s*\}")
+_PROD_MULT_RE = re.compile(r"\{\s*\d+(?:\s*,(?:\s*\d+)?)?\s*\}")
+# Negative lookahead `(?!')` avoids linking quoted literal delim tokens like `','` or `'+'`.
+# Stream mode (`<pre class=prod>`) accepts HTML entity-encoded `&&`; raw-text mode (`<xmp>`/fenced) matches literal `&&`.
 _PROD_DOUBLE_AMP_RE = re.compile(r"(?:&&|&amp;&amp;|&#38;&#38;|&#[xX]0*26;&#[xX]0*26;)(?!')")
 _PROD_GRAMMAR_TEXT_RE = re.compile(
     r"#\{\s*\d+(?:\s*,(?:\s*\d+)?)?\s*\}|\{\s*\d+(?:\s*,(?:\s*\d+)?)?\s*\}|(?:&&|\|\||[?!#*+|,])(?!')",
 )
 _RANGE_NUM_RE = re.compile(r"(\d+)([\w-]*)")
+
+
+class RangeBound(t.NamedTuple):
+    """One parsed bound of a CSS range notation (`[min, max]`)."""
+
+    formatted: str
+    value: float | int
 
 
 def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNode]]:
@@ -90,7 +100,7 @@ def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[Parse
         # Allow <<boolean [<<foo>>]>>
         if "[" in text:
             argVal, endOfArg, _ = s.skipTo(textEnd, "]")
-            endVal, newTextEnd, _ = s.skipTo(endOfArg, ">>")
+            endVal, newTextEnd, _ = s.skipTo(endOfArg, ">>") if argVal is not None else (None, endOfArg, True)
             if argVal is None or endVal is None:
                 m.die(
                     "It seems like you wrote a CSS production with an argument (like <<foo [<<bar>>]>>), but either included more [] in the argument, or otherwise messed up the syntax.",
@@ -119,7 +129,7 @@ def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[Parse
             linkType = "property" if linkFor is None else "propdesc"
         elif linkType not in ("property", "descriptor"):
             m.die(
-                f"Shorthand <<{match[0]}>> gives type as '{match[3]}', but only 'property' and 'descriptor' are allowed.",
+                f"Shorthand <<{match[0]}>> gives type as '{linkType}', but only 'property' and 'descriptor' are allowed.",
                 lineNum=s.loc(start),
             )
             return Ok(SafeText.fromStream(s, start, nodeEnd), nodeEnd)
@@ -129,45 +139,47 @@ def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[Parse
             el.bsLinkFor = linkFor
         text = f"<'{lt}'>"
     elif match := PROD_FUNC_RE.match(text):
+        linkFor, lt = match.groups()
         el.attrs = {"data-link-type": "function"}
-        el.bsLt = match[2]
-        if match[1] is not None:
-            el.bsLinkFor = match[1]
-        text = f"<{match[2]}>"
+        el.bsLt = lt
+        if linkFor is not None:
+            el.bsLinkFor = linkFor
+        text = f"<{lt}>"
     elif match := PROD_ATRULE_RE.match(text):
+        linkFor, lt = match.groups()
         el.attrs = {"data-link-type": "at-rule"}
-        el.bsLt = match[2]
-        if match[1] is not None:
-            el.bsLinkFor = match[1]
-        text = f"<{match[2]}>"
+        el.bsLt = lt
+        if linkFor is not None:
+            el.bsLinkFor = linkFor
+        text = f"<{lt}>"
     elif match := PROD_TYPE_RE.match(text):
-        for_, term, rangeStart, rangeEnd = match.groups()
+        linkFor, term, rangeStart, rangeEnd = match.groups()
         el.attrs = {"data-link-type": "type"}
         el.bsLt = f"<{term}>"
-        if for_ is not None:
-            el.bsLinkFor = for_
+        if linkFor is not None:
+            el.bsLinkFor = linkFor
         if rangeStart is not None:
-            formattedStart, numStart = parseRangeComponent(s, textStart + match.start(3), rangeStart)
-            formattedEnd, numEnd = parseRangeComponent(s, textStart + match.start(4), rangeEnd)
-            if formattedStart is None or formattedEnd is None:
+            startBound = parseRangeComponent(s, textStart + match.start(3), rangeStart)
+            endBound = parseRangeComponent(s, textStart + match.start(4), rangeEnd)
+            if startBound is None or endBound is None:
                 m.die(f"Shorthand <<{text}>> has an invalid range.", lineNum=s.loc(start))
                 return Ok(SafeText.fromStream(s, start, nodeEnd), nodeEnd)
-            elif numStart >= numEnd:
+            elif startBound.value >= endBound.value:
                 m.die(
                     f"Shorthand <<{text}>> has a range whose start is equal or greater than its end.",
                     lineNum=s.loc(start),
                 )
                 # Getting this wrong is an error, but shouldn't stop
                 # the link from working, so continue on if you can.
-            text = f"<{term} [{formattedStart},{formattedEnd}]>"
+            text = f"<{term} [{startBound.formatted},{endBound.formatted}]>"
         else:
             text = f"<{term}>"
     elif match := TYPEWITHARGS_RE.match(text):
-        for_, term, arg = match.groups()
+        linkFor, term, arg = match.groups()
         el.bsLt = f"<{term}>"
         el.attrs = {"data-link-type": "type"}
-        if for_ is not None:
-            el.bsLinkFor = for_
+        if linkFor is not None:
+            el.bsLinkFor = linkFor
         if "<<" in arg:
             arg = arg.replace("<<", "<").replace(">>", ">")
         text = f"<{term}[{arg}]>"
@@ -181,8 +193,8 @@ def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[Parse
     return Ok([startTag, contents, endTag], nodeEnd)
 
 
-def parseRangeComponent(s: Stream, i: int, val: str) -> tuple[str | None, float | int]:
-    """Parse one bound of a CSS range notation (`[min, max]`), returning `(formatted_str, numeric_val)`."""
+def parseRangeComponent(s: Stream, i: int, val: str) -> RangeBound | None:
+    """Parse one bound of a CSS range notation (`[min, max]`), returning `RangeBound(formatted, value)` or `None`."""
     sign = ""
     signVal = 1
     num: float | int
@@ -192,25 +204,26 @@ def parseRangeComponent(s: Stream, i: int, val: str) -> tuple[str | None, float 
         signVal = -1
         val = val[1:]
 
-    if val.lower() == "infinity":
+    lowerVal = val.lower()
+    if lowerVal == "infinity":
         val = "∞"
-    if val.lower() in ("&infin;", "&#8734;"):
+    elif lowerVal in ("&infin;", "&#8734;"):
         m.warn(
             f"Infinite ranges should be written as 'infinity' or '∞', not an HTML entity. (Got {val})",
             lineNum=s.loc(i),
         )
         val = "∞"
     if val == "∞":
-        return sign + val, signVal * float("inf")
+        return RangeBound(sign + val, signVal * float("inf"))
 
     match = _RANGE_NUM_RE.match(val)
     if match is None:
-        return None, 0
+        return None
     digits, unit = match.groups()
     num = int(digits) * signVal
     val = str(num)
 
-    return val + unit, num
+    return RangeBound(val + unit, num)
 
 
 def parseCSSMaybe(
@@ -250,10 +263,9 @@ def parseMaybeDecl(
         return Err(textStart)
     colonEnd = colonStart + 1
 
-    if s.config.macrosInAutolinks:
+    if s.config.macrosInAutolinks and "[" in rawText:
         text = replaceMacrosInText(
             text=rawText,
-            macros=s.config.macros,
             s=s,
             start=textStart,
             context=f"''{rawText}: ...''",
@@ -264,7 +276,7 @@ def parseMaybeDecl(
     if not match:
         return Err(textStart)
 
-    for_, propdescname = match.groups()
+    linkFor, propdescname = match.groups()
 
     autolinkSyntax = f"''{rawText}: ...''"
     if rawText != text:
@@ -273,10 +285,10 @@ def parseMaybeDecl(
     el = Element.newEmpty("a")
     el.bsAutolinkSyntax = autolinkSyntax
     el.classes = {"css"}
-    el.attrs = {"data-link-type": "descriptor" if for_ else "propdesc"}
+    el.attrs = {"data-link-type": "descriptor" if linkFor else "propdesc"}
     el.bsLt = propdescname
-    if for_:
-        el.bsLinkFor = for_
+    if linkFor:
+        el.bsLinkFor = linkFor
     startTag = StartTag.fromElement(el, s, textStart - 2, textStart)
 
     declStart = RawText.fromStream(s, textStart, colonEnd, propdescname + ":")
@@ -317,10 +329,9 @@ def parseMaybeValue(
     nodeEnd = textEnd + 2
 
     rawText = s.slice(textStart, textEnd)
-    if s.config.macrosInAutolinks:
+    if s.config.macrosInAutolinks and "[" in rawText:
         text = replaceMacrosInText(
             text=rawText,
-            macros=s.config.macros,
             s=s,
             start=textStart,
             context=f"''{rawText}''",
@@ -331,10 +342,10 @@ def parseMaybeValue(
 
     match = MAYBE_VAL_RE.match(text)
     if match:
-        for_, valueName, linkType = match.groups()
-        probablyAutolink = (for_ is not None and not for_.endswith("<")) or match[3] is not None
+        linkFor, valueName, linkType = match.groups()
+        probablyAutolink = (linkFor is not None and not linkFor.endswith("<")) or linkType is not None
     else:
-        for_ = None
+        linkFor = None
         valueName = text
         linkType = None
         probablyAutolink = False
@@ -384,8 +395,8 @@ def parseMaybeValue(
                 lineNum=s.loc(start),
             )
             m.say("(See https://speced.github.io/bikeshed/#autolink-limits )")
-        if for_:
-            el.bsLinkFor = for_
+        if linkFor:
+            el.bsLinkFor = linkFor
     startTag = StartTag.fromElement(el, s, start, textStart)
 
     s.observeShorthandOpen(startTag, ("''", "''"))
@@ -409,19 +420,19 @@ def parseCSSPropdesc(s: Stream, start: int) -> ResultT[SafeText | list[ParserNod
     """Parse a single-quoted CSS property/descriptor autolink (`'prop'`, `'@rule/desc'`, `'--custom'`)."""
     if s[start] != "'":
         return Err(start)
+    # Reject quoted literal hyphen delimiter (`'-'`) so it isn't mistaken for a CSS property named `-`.
     if s.slice(start, start + 3) == "'-'":
         return Err(start)
 
     innerStart = start + 1
 
-    match, innerEnd, _ = s.matchRe(start + 1, AUTOLINK_PROPDESC_RE)
+    match, innerEnd, _ = s.matchRe(innerStart, AUTOLINK_PROPDESC_RE)
     if match is None:
         return Err(start)
 
     if s.config.macrosInAutolinks and "[" in match[0]:
         innerText = replaceMacrosInText(
             text=match[0],
-            macros=s.config.macros,
             s=s,
             start=innerStart,
             context=f"'{match[0]}'",
@@ -470,6 +481,7 @@ def parseCSSPropdesc(s: Stream, start: int) -> ResultT[SafeText | list[ParserNod
         )
         linkType = "propdesc"
 
+    # Wildcard property families (`'margin-*'`) and custom properties (`'--foo'`) aren't linkable; emit `<css>`.
     if "*" in lt or lt.startswith("--"):
         el = Element.newEmpty("css")
         el.bsAutolinkSyntax = "'" + innerText + "'"
@@ -481,7 +493,7 @@ def parseCSSPropdesc(s: Stream, start: int) -> ResultT[SafeText | list[ParserNod
         el.bsAutolinkSyntax = "'" + innerText + "'"
         if linkFor is not None:
             el.bsLinkFor = linkFor
-    startTag = StartTag.fromElement(el, s, start, start + 1)
+    startTag = StartTag.fromElement(el, s, start, innerStart)
 
     nodeEnd = innerEnd + 1
     middleText = SafeText.fromStream(s, innerStart, innerEnd, lt)
@@ -504,6 +516,7 @@ def _makeGrammarLink(s: Stream, start: int, end: int, lt: str, text: str) -> lis
 def parseCSSProductionGrammar(s: Stream, start: int) -> ResultT[list[ParserNode]]:
     """Parse a CSS production grammar combinator or multiplier at `start` (`?`, `!`, `#`, `*`, `+`, `|`, `||`, `&&`, `,`, `{A}`, `{A,B}`, `#{...}`)."""
     ch = s[start]
+    # Checking `!= "'"` avoids linking quoted literal delim tokens like `','`, `'+'`, `'#'`.
     if ch == "#":
         match, end, _ = s.matchRe(start, _PROD_HASH_MULT_RE)
         if match is not None:
@@ -514,10 +527,9 @@ def parseCSSProductionGrammar(s: Stream, start: int) -> ResultT[list[ParserNode]
     if ch == "{":
         match, end, _ = s.matchRe(start, _PROD_MULT_RE)
         if match is not None:
-            return Ok(_makeGrammarLink(s, start, end, "{A}", match.group(0)), end)
-        match, end, _ = s.matchRe(start, _PROD_MULT_RANGE_RE)
-        if match is not None:
-            return Ok(_makeGrammarLink(s, start, end, "{A,B}", match.group(0)), end)
+            tok = match.group(0)
+            lt = "{A,B}" if "," in tok else "{A}"
+            return Ok(_makeGrammarLink(s, start, end, lt, tok), end)
         return Err(start)
     if ch == "|":
         if s.slice(start, start + 2) == "||" and s[start + 2] != "'":
@@ -544,7 +556,11 @@ def parseCSSProductionGrammarInText(
     *,
     exactOffsets: bool = True,
 ) -> list[ParserNode]:
-    """Split raw `<xmp class=prod>` or fenced `prod` body text into `SafeText` and CSS grammar link nodes."""
+    """Split raw `<xmp class=prod>` or fenced `prod` body text into `SafeText` and CSS grammar link nodes.
+
+    Pass `exactOffsets=False` when `bs-macros` expansion altered `text`'s length, pinning node
+    offsets to `baseOffset` so line/column reporting stays valid.
+    """
     nodes: list[ParserNode] = []
     pos = 0
 

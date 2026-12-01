@@ -140,6 +140,8 @@ def splitForValues(forValues: str | None) -> list[str] | None:
     """
     if forValues is None:
         return None
+    # Fast path for the common case (a single normalized ASCII `for` value like "Window" or "color"):
+    # avoids regex substitution (`_WS_RE`) and splitting (`_FOR_SPLIT_RE`) on every autolink/dfn.
     if (
         forValues
         and "," not in forValues
@@ -203,10 +205,6 @@ def doEvery(s: float, action: t.Callable[[], t.Any], lastTime: float | None = No
         action()
         return newTime
     return lastTime
-
-
-if t.TYPE_CHECKING:
-    SafeIndexDefaultT = t.TypeVar("SafeIndexDefaultT")
 
 
 @t.overload

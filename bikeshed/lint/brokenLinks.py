@@ -6,6 +6,8 @@ from .. import h, t
 from .. import messages as m
 
 
+# Expose `requests` lazily on module lookup so tests using `mock.patch("bikeshed.lint.brokenLinks.requests...")`
+# continue to work while keeping `requests` off CLI startup (ruff TID253).
 def __getattr__(name: str) -> t.Any:
     if name == "requests":
         import requests

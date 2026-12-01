@@ -13,9 +13,13 @@ from .ref import Ref
 from .utils import LinkFailure
 
 if t.TYPE_CHECKING:
+    from ..idl.markers import NewIdlDfn
+
     SpecDataT: t.TypeAlias = dict[str, str]
 
 
+# Kept as a bare 8-tuple (not NamedTuple) because `getRef()` allocates and hashes it on every autolink lookup:
+# (linkType, text, spec, status, statusHint, linkFor, explicitFor, linkForHint).
 RefCacheKeyT: t.TypeAlias = tuple[
     str,
     str,
@@ -375,7 +379,7 @@ class ReferenceManager:
 
     def addIdlLocalDfns(
         self,
-        idlDfns: t.Iterable[tuple[t.ElementT, str, list[str], list[str]]],
+        idlDfns: t.Iterable[NewIdlDfn],
     ) -> None:
         """
         Fast-path local dfn registration for auto-generated IDL `<dfn>` elements whose

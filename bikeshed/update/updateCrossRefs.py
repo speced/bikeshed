@@ -111,7 +111,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
         try:
             p = os.path.join(path, "specs.json")
             writtenPaths.add(p)
-            with open(p, "w", encoding="utf-8") as f:
+            with open(p, "w", encoding="utf-8", newline="\n") as f:
                 f.write(json.dumps(specs, ensure_ascii=False, indent=2, sort_keys=True))
         except Exception as e:
             m.die(f"Couldn't save spec database to disk.\n{e}")
@@ -120,7 +120,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
             for specName, specHeadings in headings.items():
                 p = os.path.join(path, "headings", f"headings-{specName}.json")
                 writtenPaths.add(p)
-                with open(p, "w", encoding="utf-8") as f:
+                with open(p, "w", encoding="utf-8", newline="\n") as f:
                     f.write(json.dumps(specHeadings, ensure_ascii=False, indent=2, sort_keys=True))
         except Exception as e:
             m.die(f"Couldn't save headings database to disk.\n{e}")
@@ -133,7 +133,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
         try:
             p = os.path.join(path, "methods.json")
             writtenPaths.add(p)
-            with open(p, "w", encoding="utf-8") as f:
+            with open(p, "w", encoding="utf-8", newline="\n") as f:
                 f.write(json.dumps(methods, ensure_ascii=False, indent=2, sort_keys=True))
             idxPath = os.path.join(path, "methods.idx")
             refSource.buildJsonObjectIndex(p, idxPath)
@@ -144,7 +144,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
         try:
             p = os.path.join(path, "fors.json")
             writtenPaths.add(p)
-            with open(p, "w", encoding="utf-8") as f:
+            with open(p, "w", encoding="utf-8", newline="\n") as f:
                 f.write(json.dumps(fors, ensure_ascii=False, indent=2, sort_keys=True))
             idxPath = os.path.join(path, "fors.idx")
             refSource.buildJsonObjectIndex(p, idxPath)
@@ -207,7 +207,7 @@ def gatherWebrefData(specs: SpecsT, anchors: AnchorsT, headings: AllHeadingsT) -
                             addToHeadings(heading, specHeadings, spec, "snapshot")
 
 
-def specsFromWebref(status: t.Literal["current" | "snapshot"]) -> list[WebrefSpecT]:
+def specsFromWebref(status: t.Literal["current", "snapshot"]) -> list[WebrefSpecT]:
     url = ("ed" if status == "current" else "tr") + "/index.json"
     j = dataFromWebref(url)
     if j is None or j.get("results") is None:
@@ -222,7 +222,7 @@ def specsFromWebref(status: t.Literal["current" | "snapshot"]) -> list[WebrefSpe
     return filteredSpecs
 
 
-def anchorsFromWebref(status: t.Literal["current" | "snapshot"], urlSuffix: str) -> list[WebrefAnchorT]:
+def anchorsFromWebref(status: t.Literal["current", "snapshot"], urlSuffix: str) -> list[WebrefAnchorT]:
     url = ("ed" if status == "current" else "tr") + "/" + urlSuffix
     j = dataFromWebref(url)
     if j is None or j.get("dfns") is None:
@@ -231,7 +231,7 @@ def anchorsFromWebref(status: t.Literal["current" | "snapshot"], urlSuffix: str)
     return t.cast("list[WebrefAnchorT]", j["dfns"])
 
 
-def headingsFromWebref(status: t.Literal["current" | "snapshot"], urlSuffix: str) -> list[WebrefHeadingT]:
+def headingsFromWebref(status: t.Literal["current", "snapshot"], urlSuffix: str) -> list[WebrefHeadingT]:
     url = ("ed" if status == "current" else "tr") + "/" + urlSuffix
     j = dataFromWebref(url)
     if j is None or j.get("headings") is None:

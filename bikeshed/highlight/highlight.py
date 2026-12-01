@@ -1,9 +1,6 @@
-# pylint: disable=unused-argument
-
 from __future__ import annotations
 
 import dataclasses
-import itertools
 import re
 
 from .. import h, t
@@ -22,13 +19,12 @@ def addSyntaxHighlighting(doc: t.SpecT) -> None:
     for gName, gPath in doc.md.highlightGrammars.items():
         doc.highlightGrammars.addGrammarPath(gName, gPath)
 
+    # Note: `h.collectSyntaxHighlightables()` intentionally skips auto-generated `<code>` inside
+    # `.idl` `<pre>`/`<xmp>` blocks (already handled by the enclosing block's WebIDL highlight).
     for el in h.collectSyntaxHighlightables(doc.body):
         # Find whether to highlight, and what the lang is
         lang = determineHighlightLang(doc, el)
-        if lang is False:
-            # Element was already highlighted, but needs styles
-            doc.extraJC.addLegacySyntaxHighlighting()
-        elif lang == "none":
+        if lang == "none":
             el.set("data-language", "none")
         elif lang:
             if doc.highlightGrammars.hasGrammar(lang):
@@ -50,7 +46,7 @@ def addSyntaxHighlighting(doc: t.SpecT) -> None:
         # Find whether to add line numbers
         ln = determineLineNumbers(doc, el)
         if ln.addNumbers or ln.highlights:
-            addLineWrappers(doc, el, ln)
+            addLineWrappers(el, ln)
             if ln.addNumbers:
                 doc.extraJC.addLineNumbers()
             if ln.highlights:
@@ -62,10 +58,9 @@ def addSyntaxHighlighting(doc: t.SpecT) -> None:
         doc.extraJC.addSyntaxHighlighting(theme=theme, grammars=neededGrammars)
 
 
-def determineHighlightLang(doc: t.SpecT, el: t.ElementT) -> str | t.Literal[False] | None:
+def determineHighlightLang(doc: t.SpecT, el: t.ElementT) -> str | None:
     # Either returns a normalized highlight lang,
     # "none" indicating highlighting was explicitly suppressed,
-    # False indicating the element was already highlighted,
     # or None indicating the element shouldn't be highlighted.
     attr: str | None = None
     lang: str | None = None
@@ -78,7 +73,6 @@ def determineHighlightLang(doc: t.SpecT, el: t.ElementT) -> str | t.Literal[Fals
             attr, lang = "bs-highlight", cur.rareBs["bs-highlight"]
             break
         cur = cur.parent
-    lang = normalizeLanguageName(lang)
     if el.tag == "code":
         # If an ancestor <pre> triggers highlighting, don't *also* trigger it
         # on a <code> descendant.
@@ -94,9 +88,9 @@ def determineHighlightLang(doc: t.SpecT, el: t.ElementT) -> str | t.Literal[Fals
             return "none"
         return None
     if attr == "bs-highlight":
-        return lang
+        return normalizeLanguageName(lang)
     # Highlight-by-default, if applicable.
-    if el.tag in ["pre", "xmp"]:
+    if el.tag in ("pre", "xmp"):
         if el.hasClass("idl"):
             return "webidl"
         if el.hasClass("cddl"):
@@ -175,10 +169,7 @@ def determineLineNumbers(doc: t.SpecT, el: t.ElementT) -> LineNumberOptions:
 
 
 def normalizeLanguageName(lang: str | None) -> str | None:
-    if lang is None:
-        return None
-    mgr = HighlightGrammarManager()
-    return mgr.normalizeLanguage(lang)
+    return HighlightGrammarManager.normalizeLanguage(lang)
 
 
 def normalizeHighlightMarkers(doc: t.SpecT) -> None:
@@ -191,14 +182,18 @@ def normalizeHighlightMarkers(doc: t.SpecT) -> None:
             el.set("bs-highlight", match.group(1))
 
 
-def addLineWrappers(doc: t.SpecT, el: t.ElementT, options: LineNumberOptions) -> t.ElementT:
+def addLineWrappers(el: t.ElementT, options: LineNumberOptions) -> t.ElementT:
     # Wrap everything between each top-level newline with a line tag.
     # Add an attr for the line number, and if needed, the end line.
+    linePairs: list[tuple[t.ElementT, t.ElementT]] = []
     for nodes in splitNodesByLinebreaks(el.childNodes(clear=True)):
-        el.appendChild(h.E.span({"class": "line-no"}), h.E.span({"class": "line"}, *nodes))
+        lineNoEl = h.E.span({"class": "line-no"})
+        lineEl = h.E.span({"class": "line"}, *nodes)
+        el.appendChild(lineNoEl, lineEl)
+        linePairs.append((lineNoEl, lineEl))
     # Number the lines
     lineNumber = options.startingLine
-    for lineNo, node in t.cast("t.Iterable[tuple[t.ElementT, t.ElementT]]", grouper(el.childNodes(), 2)):
+    for lineNo, node in linePairs:
         if options.addNumbers or lineNumber in options.highlights:
             lineNo.set("data-line", str(lineNumber))
         if lineNumber in options.highlights:
@@ -253,14 +248,3 @@ def countInternalNewlines(el: t.ElementT) -> int:
             assert isinstance(node, str)
             count += node.count("\n")
     return count
-
-
-def grouper[T](
-    iterable: t.Sequence[T],
-    n: int,
-    fillvalue: T | None = None,
-) -> itertools.zip_longest[tuple[T | None, ...]]:
-    "Collect data into fixed-length chunks or blocks"
-    # grouper('ABCDEFG', 3, 'x') --> ABC DEF Gxx
-    args = [iter(iterable)] * n
-    return itertools.zip_longest(fillvalue=fillvalue, *args)

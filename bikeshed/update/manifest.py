@@ -24,7 +24,11 @@ class Manifest:
 
     @staticmethod
     def headerFromFile(path: str) -> Manifest | None:
-        """Fast-path parser that reads only the manifest header (updated/version) without importing KDL."""
+        """
+        Fast-path parser that reads only the manifest header (`dt`/`version`) without importing KDL.
+        Note: on the fast path the returned `Manifest` is header-only (`entries == {}`); callers
+        that need per-file hashes must use `Manifest.fromString()` or `Manifest.fromPath()`.
+        """
         with open(path, encoding="utf-8") as fh:
             firstLine = fh.readline()
             match = _MANIFEST_HEADER_RE.match(firstLine)
@@ -34,6 +38,7 @@ class Manifest:
                     if dt.tzinfo is None:
                         dt = dt.replace(tzinfo=timezone.utc)
                     verStr = match.group(2)
+                    # KDL serializes integer versions like `1` or `1.0`; accept whole-number floats too.
                     if "." in verStr:
                         verFloat = float(verStr)
                         if verFloat.is_integer():

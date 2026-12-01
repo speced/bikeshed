@@ -5,8 +5,11 @@ import dataclasses
 import os
 import re
 
+from . import t
+
+# Matches 40-hex SHA-1 or 64-hex SHA-256 Git object IDs.
 _HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$")
-_REMOTE_SECTION_RE = re.compile(r'^\[remote\s+"([^"]+)"\]$')
+_REMOTE_SECTION_RE = re.compile(r'^\[remote\s+"([^"]+)"\](?:\s*[#;].*)?$', re.IGNORECASE)
 _GITHUB_URL_PATTERNS = (
     re.compile(r"^git@github\.([\w.-]+):([\w-]+)/([\w-]+)(?:\.git)?$"),
     re.compile(r"^https://github\.([\w.-]+)/([\w-]+)/([\w-]+)(?:\.git)?$"),
@@ -15,10 +18,17 @@ _GITHUB_URL_PATTERNS = (
 _KNOWN_URL_SCHEMES = ("https://", "http://", "git@", "ssh://", "git://", "file://", "/", ".")
 
 
-def findGitDirs(startDir: str) -> tuple[str, str] | None:
+class GitDirs(t.NamedTuple):
+    """Resolved `.git` directory and shared `commondir` (identical outside linked worktrees)."""
+
+    gitDir: str
+    commonDir: str
+
+
+def findGitDirs(startDir: str) -> GitDirs | None:
     """
     Walk upward from `startDir` looking for a `.git` directory or gitdir pointer file.
-    Returns `(gitDir, commonDir)` if inside a Git repo, otherwise `None`.
+    Returns `GitDirs(gitDir, commonDir)` if inside a Git repo, otherwise `None`.
     """
     cur = os.path.abspath(startDir)
     while True:
@@ -48,7 +58,7 @@ def findGitDirs(startDir: str) -> tuple[str, str] | None:
                         commonDir = os.path.normpath(os.path.join(gitDir, relCommon))
                 except OSError:
                     pass
-            return gitDir, commonDir
+            return GitDirs(gitDir, commonDir)
         parent = os.path.dirname(cur)
         if parent == cur:
             return None
@@ -88,6 +98,7 @@ def _readPackedRef(gitDir: str, commonDir: str, refName: str) -> str | None:
             try:
                 with open(packedPath, encoding="utf-8", errors="replace") as fh:
                     for line in fh:
+                        # Skip packed-refs `#` header/comment lines and `^` peeled-tag OIDs.
                         if not line or line[0] in ("#", "^"):
                             continue
                         oid, sep, name = line.strip().partition(" ")
@@ -98,7 +109,7 @@ def _readPackedRef(gitDir: str, commonDir: str, refName: str) -> str | None:
     return None
 
 
-def getGitHeadRevision(startDir: str, *, dirs: tuple[str, str] | None = None) -> str | None:
+def getGitHeadRevision(startDir: str, *, dirs: GitDirs | None = None) -> str | None:
     """
     Resolve the Git `HEAD` commit hash for `startDir` directly from `.git` files when possible,
     falling back to `git rev-parse HEAD` only for unusual storage backends (e.g. reftables).
@@ -116,7 +127,7 @@ def getGitHeadRevision(startDir: str, *, dirs: tuple[str, str] | None = None) ->
     except OSError:
         target = ""
 
-    # Follow symbolic refs (normally 1 hop: HEAD -> refs/heads/<branch>).
+    # Follow symbolic refs (normally 1 hop: HEAD -> refs/heads/<branch>); cap at 8 hops to guard cycles.
     for _ in range(8):
         if not target:
             break
@@ -134,6 +145,7 @@ def getGitHeadRevision(startDir: str, *, dirs: tuple[str, str] | None = None) ->
             return packed
         break
 
+    # Lazy-imported so normal builds inside Git repos never spawn or import `subprocess`.
     import subprocess  # noqa: PLC0415
 
     try:
@@ -198,10 +210,10 @@ def _gitRemotesViaSubprocess(startDir: str) -> dict[str, list[str]] | None:
     return remotes
 
 
-def getGitRemoteUrls(startDir: str, *, dirs: tuple[str, str] | None = None) -> dict[str, list[str]] | None:
+def getGitRemoteUrls(startDir: str, *, dirs: GitDirs | None = None) -> dict[str, list[str]] | None:
     """
     Read configured Git remote URLs for `startDir` directly from `.git/config` when possible,
-    falling back to `git remote -v` if the config uses includes or URL rewrites.
+    falling back to `git remote -v` if the config uses includes, URL rewrites, or quoted/commented URLs.
     """
     if dirs is None:
         dirs = findGitDirs(startDir)
@@ -234,6 +246,8 @@ def getGitRemoteUrls(startDir: str, *, dirs: tuple[str, str] | None = None) -> d
             key, sep, val = line.partition("=")
             if sep and key.strip().lower() == "url":
                 url = val.strip()
+                if any(ch in url for ch in ('"', "#", ";", "\\")):
+                    return _gitRemotesViaSubprocess(startDir)
                 if url:
                     remotes.setdefault(currentRemote, []).append(url)
     return remotes

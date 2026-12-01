@@ -32,6 +32,15 @@ from .stream import Stream
 
 if t.TYPE_CHECKING:
     from .result import OkT, ResultT
+    from .stream import MacroNodesCallback
+
+type _InlineModeKey = tuple[bool, bool, bool, bool]
+
+
+class _InlineScanMode(t.NamedTuple):
+    startSet: frozenset[str]
+    search: t.Callable[..., re.Match[str] | None]
+
 
 # This needs to be any character that can start a node,
 # *or anything that can signal the end of a markup shorthand*,
@@ -73,7 +82,7 @@ emdashRe = re.compile(r"(?:(?<!-)(—|--))\n\s*(?=\S)")
 # Lookup table keyed by `(inOpaque, inProd, inEmph, stopLine)` -> `(startSet, scanRe)`.
 # Only 8 of the 16 bool combinations are reachable because `inEmph` is always False when
 # `inOpaque` or `inProd` is True, and `stopLine` is always False when `inOpaque` is True.
-_INLINE_MODE_TABLE: dict[tuple[bool, bool, bool, bool], tuple[frozenset[str], t.Pattern]] = {
+_INLINE_MODE_TABLE: dict[_InlineModeKey, tuple[frozenset[str], t.Pattern]] = {
     (True, True, False, False): (_PROD_NODE_START_SET, _PROD_NODE_START_RE),
     (False, True, False, False): (_PROD_NODE_START_SET, _PROD_NODE_START_RE),
     (False, True, False, True): (_PROD_NODE_START_SET, _PROD_LINE_STOP_RE),
@@ -83,10 +92,9 @@ _INLINE_MODE_TABLE: dict[tuple[bool, bool, bool, bool], tuple[frozenset[str], t.
     (False, False, False, False): (ACTUAL_NODE_START_SET, _ACTUAL_NODE_START_RE),
     (False, False, False, True): (ACTUAL_NODE_START_SET, _ACTUAL_LINE_STOP_RE),
 }
-_INLINE_MODE_SEARCH_TABLE: dict[
-    tuple[bool, bool, bool, bool],
-    tuple[frozenset[str], t.Callable[..., re.Match[str] | None]],
-] = {k: (startSet, rx.search) for k, (startSet, rx) in _INLINE_MODE_TABLE.items()}
+_INLINE_MODE_SEARCH_TABLE: dict[_InlineModeKey, _InlineScanMode] = {
+    k: _InlineScanMode(startSet, rx.search) for k, (startSet, rx) in _INLINE_MODE_TABLE.items()
+}
 
 
 def _getInlineMode(
@@ -106,6 +114,25 @@ def _getInlineMode(
         lineNum=s.loc(pos) if s is not None else None,
     )
     return (ACTUAL_NODE_START_SET, _ACTUAL_LINE_STOP_RE if stopLine else _ACTUAL_NODE_START_RE)
+
+
+def _resolveInlineScanMode(
+    inOpaque: bool,
+    inProd: bool,
+    mdInline: bool,
+    stopAtNewline: bool,
+    *,
+    s: Stream,
+    pos: int,
+) -> tuple[bool, frozenset[str], t.Callable[..., re.Match[str] | None]]:
+    """Compute `(stopLine, startSet, scanSearch)` whenever opacity or prod state changes."""
+    inEmph = mdInline and not inOpaque and not inProd
+    stopLine = stopAtNewline and not inOpaque
+    mode = _INLINE_MODE_SEARCH_TABLE.get((inOpaque, inProd, inEmph, stopLine))
+    if mode is not None:
+        return stopLine, mode.startSet, mode.search
+    startSet, scanRe = _getInlineMode(inOpaque, inProd, inEmph, stopLine, s=s, pos=pos)
+    return stopLine, startSet, scanRe.search
 
 
 def _stripIndentAfterNewlines(text: str, indent: int, numIndents: int) -> str:
@@ -191,7 +218,7 @@ def parseInlineNodes(
     *,
     stopAtNewline: bool = False,
     minIndent: int = 0,
-    onMacroNodes: t.Callable[[list[ParserNode], bool], None] | None = None,
+    onMacroNodes: MacroNodesCallback | None = None,
     atLineStart: bool = False,
 ) -> tuple[list[ParserNode], int]:
     """Parses HTML/inline Bikeshed nodes from `s` starting at `start`, applying curly
@@ -230,7 +257,6 @@ def parseInlineNodes(
     algoEnabled = cfg.algorithm
     indent = cfg.indent
 
-    modeTable = _INLINE_MODE_SEARCH_TABLE
     simpleStartMatch = _SIMPLE_START_TAG_RE.match
     simpleEndMatch = _SIMPLE_END_TAG_RE.match
     shorthandVarMatch = autolinks.SHORTHAND_VARIABLE_RE.match
@@ -245,14 +271,7 @@ def parseInlineNodes(
 
     inOpaque = openEls._opaqueCount > 0
     inProd = cssEnabled and (cfgInProd or openEls._prodCount > 0)
-    inEmph = mdInline and not inOpaque and not inProd
-    stopLine = stopAtNewline and not inOpaque
-    mode = modeTable.get((inOpaque, inProd, inEmph, stopLine))
-    if mode is not None:
-        startSet, scanSearch = mode
-    else:
-        startSet, scanRe = _getInlineMode(inOpaque, inProd, inEmph, stopLine, s=s, pos=i)
-        scanSearch = scanRe.search
+    stopLine, startSet, scanSearch = _resolveInlineScanMode(inOpaque, inProd, mdInline, stopAtNewline, s=s, pos=i)
 
     while i < end:
         ch = chars[i]
@@ -269,6 +288,8 @@ def parseInlineNodes(
             i = match.start()
             ch = chars[i]
             if stopLine and ch == "\n":
+                # Check `i - 2 >= scanFrom` (not `i >= 2`): if `--\n` fails `emdashRe` (e.g. before EOF
+                # or a blank line), `scanFrom = i + 1` steps past the first `-` so we don't back up and loop.
                 if i - 2 >= scanFrom and chars[i - 1] == "-" and chars[i - 2] == "-" and (i < 3 or chars[i - 3] != "-"):
                     i -= 2
                     ch = "-"
@@ -311,6 +332,8 @@ def parseInlineNodes(
                             tags
                             and tags[-1].startTag.tag == tag
                             and type(tags[-1]) is TagStackEntry
+                            # Safe to fast-pop when `tag` cannot trigger auto-closing: either not an
+                            # auto-close end tag, or only closes `<p>` when no `<p>` is open.
                             and (tag not in autoCloseEndTags or (tag not in autoCloseEndRules and not openEls._pCount))
                         ):
                             entry = tags.pop()
@@ -329,21 +352,14 @@ def parseInlineNodes(
                                 if newOpaque != inOpaque or newProd != inProd:
                                     inOpaque = newOpaque
                                     inProd = newProd
-                                    inEmph = mdInline and not inOpaque and not inProd
-                                    stopLine = stopAtNewline and not inOpaque
-                                    mode = modeTable.get((inOpaque, inProd, inEmph, stopLine))
-                                    if mode is not None:
-                                        startSet, scanSearch = mode
-                                    else:
-                                        startSet, scanRe = _getInlineMode(
-                                            inOpaque,
-                                            inProd,
-                                            inEmph,
-                                            stopLine,
-                                            s=s,
-                                            pos=i,
-                                        )
-                                        scanSearch = scanRe.search
+                                    stopLine, startSet, scanSearch = _resolveInlineScanMode(
+                                        inOpaque,
+                                        inProd,
+                                        mdInline,
+                                        stopAtNewline,
+                                        s=s,
+                                        pos=i,
+                                    )
                         else:
                             openEls.update(endNode)
                             newOpaque = openEls._opaqueCount > 0
@@ -351,21 +367,14 @@ def parseInlineNodes(
                             if newOpaque != inOpaque or newProd != inProd:
                                 inOpaque = newOpaque
                                 inProd = newProd
-                                inEmph = mdInline and not inOpaque and not inProd
-                                stopLine = stopAtNewline and not inOpaque
-                                mode = modeTable.get((inOpaque, inProd, inEmph, stopLine))
-                                if mode is not None:
-                                    startSet, scanSearch = mode
-                                else:
-                                    startSet, scanRe = _getInlineMode(
-                                        inOpaque,
-                                        inProd,
-                                        inEmph,
-                                        stopLine,
-                                        s=s,
-                                        pos=i,
-                                    )
-                                    scanSearch = scanRe.search
+                                stopLine, startSet, scanSearch = _resolveInlineScanMode(
+                                    inOpaque,
+                                    inProd,
+                                    mdInline,
+                                    stopAtNewline,
+                                    s=s,
+                                    pos=i,
+                                )
                         if heldLast:
                             assert lastNode is not None
                             nodes.append(lastNode)
@@ -431,14 +440,14 @@ def parseInlineNodes(
                                 openEls._opaqueCount += 1
                                 if not inOpaque:
                                     inOpaque = True
-                                    inEmph = False
-                                    stopLine = False
-                                    mode = modeTable.get((True, inProd, False, False))
-                                    if mode is not None:
-                                        startSet, scanSearch = mode
-                                    else:
-                                        startSet, scanRe = _getInlineMode(True, inProd, False, False, s=s, pos=i)
-                                        scanSearch = scanRe.search
+                                    stopLine, startSet, scanSearch = _resolveInlineScanMode(
+                                        True,
+                                        inProd,
+                                        mdInline,
+                                        stopAtNewline,
+                                        s=s,
+                                        pos=i,
+                                    )
                         else:
                             openEls.update(st)
                             newOpaque = openEls._opaqueCount > 0
@@ -446,21 +455,14 @@ def parseInlineNodes(
                             if newOpaque != inOpaque or newProd != inProd:
                                 inOpaque = newOpaque
                                 inProd = newProd
-                                inEmph = mdInline and not inOpaque and not inProd
-                                stopLine = stopAtNewline and not inOpaque
-                                mode = modeTable.get((inOpaque, inProd, inEmph, stopLine))
-                                if mode is not None:
-                                    startSet, scanSearch = mode
-                                else:
-                                    startSet, scanRe = _getInlineMode(
-                                        inOpaque,
-                                        inProd,
-                                        inEmph,
-                                        stopLine,
-                                        s=s,
-                                        pos=i,
-                                    )
-                                    scanSearch = scanRe.search
+                                stopLine, startSet, scanSearch = _resolveInlineScanMode(
+                                    inOpaque,
+                                    inProd,
+                                    mdInline,
+                                    stopAtNewline,
+                                    s=s,
+                                    pos=i,
+                                )
                         if heldLast:
                             assert lastNode is not None
                             nodes.append(lastNode)
@@ -539,6 +541,7 @@ def parseInlineNodes(
                     break
             continue
 
+        # Allow fenced code blocks on the first line of a Markdown list item (after the marker is stripped).
         isAtLineStart = atLineStart and lastNode is None and (textStart == -1 or chars[textStart:i].strip() == "")
         res = parseNode(s, i, atLineStart=isAtLineStart, parseFast=True, inOpaque=inOpaque, inProd=inProd)
         if isOk(res):
@@ -649,14 +652,14 @@ def parseInlineNodes(
                 if newOpaque != inOpaque or newProd != inProd:
                     inOpaque = newOpaque
                     inProd = newProd
-                    inEmph = mdInline and not inOpaque and not inProd
-                    stopLine = stopAtNewline and not inOpaque
-                    mode = modeTable.get((inOpaque, inProd, inEmph, stopLine))
-                    if mode is not None:
-                        startSet, scanSearch = mode
-                    else:
-                        startSet, scanRe = _getInlineMode(inOpaque, inProd, inEmph, stopLine, s=s, pos=i)
-                        scanSearch = scanRe.search
+                    stopLine, startSet, scanSearch = _resolveInlineScanMode(
+                        inOpaque,
+                        inProd,
+                        mdInline,
+                        stopAtNewline,
+                        s=s,
+                        pos=i,
+                    )
                 # Macro expansions are parsed in a child Stream, so `val[0].s is not s` identifies them.
                 if onMacroNodes is not None and not wasOpaque and val and val[0].s is not None and val[0].s is not s:
                     onMacroNodes(val, s.col(i) == 1)
@@ -731,14 +734,14 @@ def parseInlineNodes(
                     if newOpaque != inOpaque or newProd != inProd:
                         inOpaque = newOpaque
                         inProd = newProd
-                        inEmph = mdInline and not inOpaque and not inProd
-                        stopLine = stopAtNewline and not inOpaque
-                        mode = modeTable.get((inOpaque, inProd, inEmph, stopLine))
-                        if mode is not None:
-                            startSet, scanSearch = mode
-                        else:
-                            startSet, scanRe = _getInlineMode(inOpaque, inProd, inEmph, stopLine, s=s, pos=i)
-                            scanSearch = scanRe.search
+                        stopLine, startSet, scanSearch = _resolveInlineScanMode(
+                            inOpaque,
+                            inProd,
+                            mdInline,
+                            stopAtNewline,
+                            s=s,
+                            pos=i,
+                        )
                 if heldLast:
                     assert lastNode is not None
                     nodes.append(lastNode)
@@ -843,23 +846,6 @@ def closeOpenElements(s: Stream, start: int | None, context: str | StartTag | t.
     return nodes
 
 
-def debugNode(node: ParserNode | list[ParserNode]) -> str:
-    """Return a compact human-readable string representation of a `ParserNode` (or list of nodes) for debugging."""
-    if isinstance(node, list):
-        return "".join(debugNode(x) for x in node)
-    if isinstance(node, StartTag):
-        return f"<{node.tag} {node.loc}>"
-    if isinstance(node, EndTag):
-        return f"</{node.tag} {node.loc}>"
-    if isinstance(node, (RawText, SafeText)):
-        return f"<{type(node).__name__} {node.loc} {node.text!r}>"
-    if isinstance(node, (RawElement, SafeElement)):
-        return f"<{node.tag} {node.loc}>[omitted raw content]</>"
-    if isinstance(node, SelfClosedTag):
-        return f"<{node.tag} {node.loc} />"
-    return repr(node)
-
-
 def generateResults(
     s: Stream,
     start: int,
@@ -923,10 +909,9 @@ def parseAnything(s: Stream, start: int, experimental: bool = False) -> ResultT[
     if s.chars[start] in startSet:
         res = parseNode(s, start, parseFast=True, inOpaque=inOpaque, inProd=inProd)
         if isOk(res):
-            val, i, err = res
             if not experimental:
                 s.observeResult(res)
-            return (val, i, err)
+            return res
     possRe = (
         _PROD_POSSIBLE_NODE_START_RE if inProd else (_EMPH_POSSIBLE_NODE_START_RE if inEmph else POSSIBLE_NODE_START_RE)
     )
@@ -946,13 +931,12 @@ def _parseCharRefNode(s: Stream, start: int) -> OkT[RawText | SafeText]:
     return Ok(SafeText.fromStream(s, start, start + 1), start + 1)
 
 
-def _checkAutolinkNotInA(inA: bool, description: str, s: Stream, start: int) -> None:
-    """Log an error if an autolink shorthand was parsed inside an already-open `<a>`."""
-    if inA:
-        m.die(
-            f"Parsed {description} inside of an <a>. Either close the <a> properly, or escape the autolink.",
-            lineNum=s.loc(start),
-        )
+def _dieAutolinkInA(description: str, s: Stream, start: int) -> None:
+    """Log an error when an autolink shorthand was parsed inside an already-open `<a>`."""
+    m.die(
+        f"Parsed {description} inside of an <a>. Either close the <a> properly, or escape the autolink.",
+        lineNum=s.loc(start),
+    )
 
 
 def parseNode(
@@ -1032,7 +1016,7 @@ def parseNode(
             elementRes = autolinks.parseAutolinkElement(s, start, generateResults)
             if isOk(elementRes):
                 if inA:
-                    _checkAutolinkNotInA(inA, "a markup autolink (<{...}>)", s, start)
+                    _dieAutolinkInA("a markup autolink (<{...}>)", s, start)
                 return elementRes
         return Ok(SafeText.fromStream(s, start, start + 1), start + 1)
 
@@ -1055,8 +1039,7 @@ def parseNode(
                 )
                 return Ok(RawText.fromStream(s, start, i), i)
             if start + 1 < length and chars[start + 1] == "'" and (start == 0 or chars[start - 1] != "="):
-                # Temporary check to remove some error cases -
-                # some weird HTML cases with an empty attr can trigger,
+                # Avoid treating empty single-quoted HTML attributes like `attr=''` as a CSS maybe autolink.
                 maybeRes = css.parseCSSMaybe(s, start, generateResults, generateExperimentalNodes)
                 if isOk(maybeRes):
                     return maybeRes
@@ -1065,7 +1048,7 @@ def parseNode(
             propdescRes = css.parseCSSPropdesc(s, start)
             if isOk(propdescRes):
                 if inA:
-                    _checkAutolinkNotInA(inA, "a CSS property autolink ('foo')", s, start)
+                    _dieAutolinkInA("a CSS property autolink ('foo')", s, start)
                 return propdescRes
         return Err(start)
 
@@ -1077,21 +1060,21 @@ def parseNode(
                 dfnRes = autolinks.parseAutolinkDfn(s, start, generateResults)
                 if isOk(dfnRes):
                     if inA:
-                        _checkAutolinkNotInA(inA, "a dfn autolink ([=...=])", s, start)
+                        _dieAutolinkInA("a dfn autolink ([=...=])", s, start)
                     return dfnRes
             elif nextCh == "$" and cfg.dfn:
                 inA = s.openEls._tagCounts.get("a", 0) > 0
                 abstractRes = autolinks.parseAutolinkAbstract(s, start, generateResults)
                 if isOk(abstractRes):
                     if inA:
-                        _checkAutolinkNotInA(inA, "an abstract-op autolink ([$...$])", s, start)
+                        _dieAutolinkInA("an abstract-op autolink ([$...$])", s, start)
                     return abstractRes
             elif nextCh == ":" and cfg.header:
                 inA = s.openEls._tagCounts.get("a", 0) > 0
                 headerRes = autolinks.parseAutolinkHeader(s, start, generateResults)
                 if isOk(headerRes):
                     if inA:
-                        _checkAutolinkNotInA(inA, "an http-header autolink ([:...:])", s, start)
+                        _dieAutolinkInA("an http-header autolink ([:...:])", s, start)
                     return headerRes
             elif nextCh == "[" and cfg.biblio:
                 if not (s.openEls._tagCounts.get("a", 0) or s.openEls._tagCounts.get("dfn", 0)):
@@ -1124,19 +1107,19 @@ def parseNode(
                 idlRes = autolinks.parseAutolinkIdl(s, start, generateResults)
                 if isOk(idlRes):
                     if inA:
-                        _checkAutolinkNotInA(inA, "an IDL autolink ({{...}})", s, start)
+                        _dieAutolinkInA("an IDL autolink ({{...}})", s, start)
                     return idlRes
             elif nextCh == "^" and cfg.cddl:
                 inA = s.openEls._tagCounts.get("a", 0) > 0
                 cddlRes = autolinks.parseAutolinkCddl(s, start, generateResults)
                 if isOk(cddlRes):
                     if inA:
-                        _checkAutolinkNotInA(inA, "a CDDL autolink ({^...^})", s, start)
+                        _dieAutolinkInA("a CDDL autolink ({^...^})", s, start)
                     return cddlRes
         return Err(start)
 
     if first1 == "|":
-        if inProd and not s.inTagContext("a"):
+        if inProd and not s.openEls._tagCounts.get("a", 0):
             grammarRes = css.parseCSSProductionGrammar(s, start)
             if isOk(grammarRes):
                 return grammarRes
@@ -1147,7 +1130,7 @@ def parseNode(
         return Err(start)
 
     if first1 == "*":
-        if inProd and not s.inTagContext("a"):
+        if inProd and not s.openEls._tagCounts.get("a", 0):
             grammarRes = css.parseCSSProductionGrammar(s, start)
             if isOk(grammarRes):
                 return grammarRes
@@ -1219,7 +1202,7 @@ def parseNode(
             return Ok(RawText.fromStream(s, start, start + 2, f"&#{ord(chars[start + 1])};"), start + 2)
         return Err(start)
 
-    if inProd and not s.inTagContext("a") and first1 in css.PROD_GRAMMAR_START_SET:
+    if inProd and not s.openEls._tagCounts.get("a", 0) and first1 in css.PROD_GRAMMAR_START_SET:
         grammarRes = css.parseCSSProductionGrammar(s, start)
         if isOk(grammarRes):
             return grammarRes
@@ -1273,14 +1256,15 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
             nodes, i, _ = parseLToEnd(s, i, startTag)
             if nodes is not None:
                 return Ok(nodes, i)
-            else:
-                startTag.setTag("span")
-                if (linkType := startTag.popAttr("data-link-type")) is not None:
-                    startTag.setAttr("bs-link-type", linkType)
-        if startTag.tag == "bs-macro" and not s.inOpaqueElement():
+            # Fall back to a plain `<span>`, renaming `data-link-type` so downstream autolink passes ignore it.
+            startTag.setTag("span")
+            if (linkType := startTag.popAttr("data-link-type")) is not None:
+                startTag.setAttr("bs-link-type", linkType)
+            return Ok(startTag, i)
+        if tag == "bs-macro" and not s.inOpaqueElement():
             return parseBsMacro(s, startTag, i)
         el: ParserNode | None
-        if startTag.tag == "title" and not s.openEls.inTagContext("svg"):
+        if tag == "title" and not s.openEls.inTagContext("svg"):
             # Stash the HTML `<title>` text in an attribute so later pipeline stages can inspect it cleanly.
             text, endI, _ = html.parseTitleToEnd(s, i)
             if text is not None:
@@ -1293,7 +1277,8 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
                 els = [startTag, EndTag.fromStream(s, i, i, startTag)]
                 return Ok(els, i)
         elif (
-            html.isMetadataBlock(startTag)
+            tag in ("pre", "xmp")
+            and html.isMetadataBlock(startTag)
             and not s.inOpaqueElement()
             and start == s.currentLineStart(start)
             and s.col(start) == 1
@@ -1308,33 +1293,32 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
                 # Just remove it from the doc.
                 rawText = RawText.fromStream(s, start, endI, "")
                 return Ok(rawText, endI)
-        elif startTag.tag == "pre":
+        elif tag == "pre":
             if blockType := html.isDatablock(startTag, s.loc(i)):
                 text, i, _ = html.parseDatablockPreToEnd(s, i)
                 if text is None:
                     return Err(start)
                 if startTag.hasAttr("bs-macros"):
-                    text = macros.replaceMacrosInText(text, s.config.macros, s, start, context="<pre> contents")
+                    text = macros.replaceMacrosInText(text, s, start, context="<pre> contents")
                 startTag.setAttr("bs-datablock-type", blockType)
                 el = SafeElement.fromStream(s, start, i, startTag, text)
                 return Ok(el, i)
             else:
                 return Ok(startTag, i)
-        elif startTag.tag in ("script", "style"):
-            text, i, _ = html.parseRawElementToEnd(s, i, startTag.tag)
+        elif tag in ("script", "style"):
+            text, i, _ = html.parseRawElementToEnd(s, i, tag)
             if startTag.hasAttr("bs-macros"):
                 text = macros.replaceMacrosInText(
                     text,
-                    s.config.macros,
                     s,
                     start,
-                    context=f"<{startTag.tag}> contents",
+                    context=f"<{tag}> contents",
                 )
             if blockType := html.isDatablock(startTag, s.loc(i)):
                 startTag.setAttr("bs-datablock-type", blockType)
             el = RawElement.fromStream(s, start, i, startTag, text)
             return Ok(el, i)
-        elif startTag.tag == "xmp":
+        elif tag == "xmp":
             # Rewrite deprecated `<xmp>` to `<pre bs-was-xmp>` with HTML-escaped body.
             startTag.setTag("pre")
             startTag.setAttr("bs-was-xmp", "")
@@ -1342,7 +1326,7 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
             text, i, _ = html.parseRawElementToEnd(s, i, "xmp")
             hasMacros = startTag.hasAttr("bs-macros")
             if hasMacros:
-                text = macros.replaceMacrosInText(text, s.config.macros, s, start, context="<xmp> contents")
+                text = macros.replaceMacrosInText(text, s, start, context="<xmp> contents")
             if blockType := html.isDatablock(startTag, s.loc(i)):
                 startTag.setAttr("bs-datablock-type", blockType)
             elif s.config.css and "prod" in startTag.getClasses():

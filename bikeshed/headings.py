@@ -4,7 +4,7 @@ from . import config, h, t
 from . import messages as m
 
 
-def processHeadings(doc: t.SpecT, scope: str = "doc") -> None:
+def processHeadings(doc: t.SpecT, scope: t.Literal["doc", "all"] = "doc") -> None:
     # scope arg can be "doc" or "all"
     # "doc" ignores things that are part of boilerplate
     allHeadings = h.findHeadings(doc)

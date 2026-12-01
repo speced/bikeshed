@@ -14,7 +14,49 @@ if t.TYPE_CHECKING:
     from .parser import IDLParser
 
     ElementSpecT = tuple[str, dict[str, str]] | None
-    NewIdlDfnT = tuple[t.ElementT, str, list[str], list[str]]
+
+
+class NewIdlDfn(t.NamedTuple):
+    """Metadata for a freshly emitted IDL `<dfn>` awaiting `ReferenceManager` registration."""
+
+    el: t.ElementT
+    linkType: str
+    linkingTexts: list[str]
+    forList: list[str]
+
+
+class _BuiltinSpec(t.NamedTuple):
+    name: str
+    linkType: str
+    frag: str
+
+
+class _BufferedMessage(t.NamedTuple):
+    isError: bool
+    opts: m.MessageOptions
+
+
+class _BuilderError(t.NamedTuple):
+    message: str
+    lineNum: str | None
+
+
+def parseForcedInterfaces(el: t.ElementT) -> set[str] | None:
+    """Parse `bs-dfn-force` attribute tokens into forced interface names (or None if unset)."""
+    rawForce = el.treeAttr("bs-dfn-force")
+    if not rawForce:
+        return None
+    return {x.removesuffix("<interface>") for x in rawForce.split()}
+
+
+def canPreResolveLinks(el: t.ElementT) -> bool:
+    """Return True if no ancestor link-override attrs prevent pre-resolving IDL links inside `el`."""
+    return not (
+        el.treeAttr("bs-link-spec")
+        or el.treeAttr("bs-link-status")
+        or el.treeAttr("bs-link-for")
+        or el.treeAttr("bs-link-for-hint")
+    )
 
 
 _BUILTIN_TYPES: dict[str, str] = {
@@ -43,68 +85,64 @@ _IDL_TYPES_USING_FOR: frozenset[str] = config.idlTypes & config.typesUsingFor
 # Pre-populated WebIDL built-in Ref objects matching Shepherd's webidl anchor records.
 # Used as a fast path for IDL-block links when not building WebIDL itself and not overridden
 # locally, via <pre class=anchors>, or via link-defaults.
-_WEBIDL_BUILTIN_SPECS: tuple[tuple[str, str, str], ...] = (
-    ("DOMString", "interface", "idl-DOMString"),
-    ("USVString", "interface", "idl-USVString"),
-    ("ByteString", "interface", "idl-ByteString"),
-    ("boolean", "interface", "idl-boolean"),
-    ("byte", "interface", "idl-byte"),
-    ("octet", "interface", "idl-octet"),
-    ("short", "interface", "idl-short"),
-    ("unsigned short", "interface", "idl-unsigned-short"),
-    ("long", "interface", "idl-long"),
-    ("unsigned long", "interface", "idl-unsigned-long"),
-    ("long long", "interface", "idl-long-long"),
-    ("unsigned long long", "interface", "idl-unsigned-long-long"),
-    ("float", "interface", "idl-float"),
-    ("unrestricted float", "interface", "idl-unrestricted-float"),
-    ("double", "interface", "idl-double"),
-    ("unrestricted double", "interface", "idl-unrestricted-double"),
-    ("undefined", "interface", "idl-undefined"),
-    ("bigint", "interface", "idl-bigint"),
-    ("object", "interface", "idl-object"),
-    ("symbol", "interface", "idl-symbol"),
-    ("ArrayBuffer", "interface", "idl-ArrayBuffer"),
-    ("SharedArrayBuffer", "interface", "idl-SharedArrayBuffer"),
-    ("DataView", "interface", "idl-DataView"),
-    ("Int8Array", "interface", "idl-Int8Array"),
-    ("Int16Array", "interface", "idl-Int16Array"),
-    ("Int32Array", "interface", "idl-Int32Array"),
-    ("Uint8Array", "interface", "idl-Uint8Array"),
-    ("Uint16Array", "interface", "idl-Uint16Array"),
-    ("Uint32Array", "interface", "idl-Uint32Array"),
-    ("Uint8ClampedArray", "interface", "idl-Uint8ClampedArray"),
-    ("BigInt64Array", "interface", "idl-BigInt64Array"),
-    ("BigUint64Array", "interface", "idl-BigUint64Array"),
-    ("Float16Array", "interface", "idl-Float16Array"),
-    ("Float32Array", "interface", "idl-Float32Array"),
-    ("Float64Array", "interface", "idl-Float64Array"),
-    ("any", "interface", "idl-any"),
-    ("Promise", "interface", "idl-promise"),
-    ("FrozenArray", "interface", "idl-frozen-array"),
-    ("ObservableArray", "interface", "idl-observable-array"),
-    ("sequence", "dfn", "idl-sequence"),
-    ("record", "dfn", "idl-record"),
-    ("iterable", "dfn", "dfn-iterable"),
-    ("maplike", "dfn", "dfn-maplike"),
-    ("setlike", "dfn", "dfn-setlike"),
+_WEBIDL_BUILTIN_SPECS: tuple[_BuiltinSpec, ...] = (
+    _BuiltinSpec("DOMString", "interface", "idl-DOMString"),
+    _BuiltinSpec("USVString", "interface", "idl-USVString"),
+    _BuiltinSpec("ByteString", "interface", "idl-ByteString"),
+    _BuiltinSpec("boolean", "interface", "idl-boolean"),
+    _BuiltinSpec("byte", "interface", "idl-byte"),
+    _BuiltinSpec("octet", "interface", "idl-octet"),
+    _BuiltinSpec("short", "interface", "idl-short"),
+    _BuiltinSpec("unsigned short", "interface", "idl-unsigned-short"),
+    _BuiltinSpec("long", "interface", "idl-long"),
+    _BuiltinSpec("unsigned long", "interface", "idl-unsigned-long"),
+    _BuiltinSpec("long long", "interface", "idl-long-long"),
+    _BuiltinSpec("unsigned long long", "interface", "idl-unsigned-long-long"),
+    _BuiltinSpec("float", "interface", "idl-float"),
+    _BuiltinSpec("unrestricted float", "interface", "idl-unrestricted-float"),
+    _BuiltinSpec("double", "interface", "idl-double"),
+    _BuiltinSpec("unrestricted double", "interface", "idl-unrestricted-double"),
+    _BuiltinSpec("undefined", "interface", "idl-undefined"),
+    _BuiltinSpec("bigint", "interface", "idl-bigint"),
+    _BuiltinSpec("object", "interface", "idl-object"),
+    _BuiltinSpec("ArrayBuffer", "interface", "idl-ArrayBuffer"),
+    _BuiltinSpec("DataView", "interface", "idl-DataView"),
+    _BuiltinSpec("Int8Array", "interface", "idl-Int8Array"),
+    _BuiltinSpec("Int16Array", "interface", "idl-Int16Array"),
+    _BuiltinSpec("Int32Array", "interface", "idl-Int32Array"),
+    _BuiltinSpec("Uint8Array", "interface", "idl-Uint8Array"),
+    _BuiltinSpec("Uint16Array", "interface", "idl-Uint16Array"),
+    _BuiltinSpec("Uint32Array", "interface", "idl-Uint32Array"),
+    _BuiltinSpec("Uint8ClampedArray", "interface", "idl-Uint8ClampedArray"),
+    _BuiltinSpec("Float16Array", "interface", "idl-Float16Array"),
+    _BuiltinSpec("Float32Array", "interface", "idl-Float32Array"),
+    _BuiltinSpec("Float64Array", "interface", "idl-Float64Array"),
+    _BuiltinSpec("any", "interface", "idl-any"),
+    _BuiltinSpec("Promise", "interface", "idl-promise"),
+    _BuiltinSpec("FrozenArray", "interface", "idl-frozen-array"),
+    _BuiltinSpec("ObservableArray", "interface", "idl-observable-array"),
+    _BuiltinSpec("sequence", "dfn", "idl-sequence"),
+    _BuiltinSpec("record", "dfn", "idl-record"),
+    _BuiltinSpec("iterable", "dfn", "dfn-iterable"),
+    _BuiltinSpec("maplike", "dfn", "dfn-maplike"),
+    _BuiltinSpec("setlike", "dfn", "dfn-setlike"),
 )
 
 _WEBIDL_BUILTIN_REFS: dict[tuple[str, str], Ref] = {
-    (name, linkType): Ref(
-        text=name,
-        displayText=name,
-        type=linkType,
+    (spec.name, spec.linkType): Ref(
+        text=spec.name,
+        displayText=spec.name,
+        type=spec.linkType,
         status="current",
         spec="webidl",
         shortname="webidl",
         level="1",
-        url=f"https://webidl.spec.whatwg.org/#{frag}",
+        url=f"https://webidl.spec.whatwg.org/#{spec.frag}",
         export=True,
         normative=True,
         for_=[],
     )
-    for name, linkType, frag in _WEBIDL_BUILTIN_SPECS
+    for spec in _WEBIDL_BUILTIN_SPECS
 }
 
 
@@ -160,25 +198,34 @@ def findLocalManualDfn(
     Fast local-only lookup matching `doc.refs.getRef(..., status='local', error=False)`.
     Checks `localRefs.refs` directly in O(1) and only falls back to full `getRef` on
     ambiguous matches, `dfn` conjugations, or IDL text variations (`_foo`, `foo()`, enum quotes).
+
+    Returns `(refOrSentinel, matchedText)`, where a `str` sentinel (e.g. `"ambiguous"` from
+    `ReferenceManager.getRef(..., error=False)`) indicates a non-unique/failed lookup and is
+    treated identically to `None` by callers. Keep variation checks in sync with
+    `ReferenceManager.queryRefs()` (`bikeshed/refs/manager.py`).
     """
     localRefs = doc.refs.localRefs
     refsDict = localRefs.refs
     localMethods = localRefs.methods
     linkTypes = config.linkTypeToDfnType.get(idlType) or frozenset((idlType,))
     forsToCheck: t.Sequence[str | None] = linkFors if linkFors else (None,)
+
+    def fallbackGetRef(text: str, linkFor: str | None) -> Ref | str | None:
+        return doc.refs.getRef(
+            text=text,
+            linkType=idlType,
+            linkFor=linkFor,
+            status="local",
+            el=el,
+            error=False,
+        )
+
     lastText = ""
     for idlText in linkingTexts:
         lastText = idlText
         if idlType == "dfn":
             for linkFor in forsToCheck:
-                ref = doc.refs.getRef(
-                    text=idlText,
-                    linkType=idlType,
-                    linkFor=linkFor,
-                    status="local",
-                    el=el,
-                    error=False,
-                )
+                ref = fallbackGetRef(idlText, linkFor)
                 if ref:
                     return ref, idlText
             continue
@@ -212,40 +259,19 @@ def findLocalManualDfn(
                     if linkFor is not None or not matched[0].for_:
                         return matched[0], idlText
                     # For-less match on a for-full local ref requires getRef's ambiguity check.
-                    ref = doc.refs.getRef(
-                        text=idlText,
-                        linkType=idlType,
-                        linkFor=linkFor,
-                        status="local",
-                        el=el,
-                        error=False,
-                    )
+                    ref = fallbackGetRef(idlText, linkFor)
                     if ref:
                         return ref, idlText
                     continue
                 if len(matched) > 1:
-                    ref = doc.refs.getRef(
-                        text=idlText,
-                        linkType=idlType,
-                        linkFor=linkFor,
-                        status="local",
-                        el=el,
-                        error=False,
-                    )
+                    ref = fallbackGetRef(idlText, linkFor)
                     if ref:
                         return ref, idlText
                     continue
             if hasVariation or (
                 directCandidates and idlText.endswith("()") and localMethods and idlText in localMethods
             ):
-                ref = doc.refs.getRef(
-                    text=idlText,
-                    linkType=idlType,
-                    linkFor=linkFor,
-                    status="local",
-                    el=el,
-                    error=False,
-                )
+                ref = fallbackGetRef(idlText, linkFor)
                 if ref:
                     return ref, idlText
     return None, lastText
@@ -349,13 +375,14 @@ def validateIDLConstructs(
     def walkConstruct(construct: ast.Construct) -> None:
         checkExtAttrs(construct.extendedAttributes)
         if isinstance(construct, ast.Interface):
+            # Interface.members prepends constructor extended attributes (already checked above).
             for member in construct.members:
-                if member.idlType != "constructor":
+                if not isinstance(member, ast.ExtendedAttribute):
                     walkConstruct(member)
         elif isinstance(construct, ast.Callback):
             if construct.interface is not None:
                 for member in construct.interface.members:
-                    if member.idlType != "constructor":
+                    if not isinstance(member, ast.ExtendedAttribute):
                         walkConstruct(member)
             elif construct.arguments is not None and construct.arguments.arguments:
                 checkDictionaryArguments(construct.arguments, symbolTable, ui)
@@ -375,12 +402,15 @@ class IDLUI:
     lineStart: int | None
     parseContext: str | None = None
     buffered: bool = False
-    messages: list[tuple[bool, m.MessageOptions]] = dataclasses.field(default_factory=list)
+    messages: list[_BufferedMessage] = dataclasses.field(default_factory=list)
 
     @staticmethod
     def fromEl(el: t.ElementT, *, buffered: bool = False) -> IDLUI:
         lineNum = h.parseLineNumber(el)
         if lineNum is not None:
+            # TokenStream line numbers are 1-based, so subtract 1 to convert to an additive base;
+            # `bs-line-number-content-adjustment` records how many leading blank lines were stripped
+            # by `dedentElement()` before IDL parsing.
             adjStr = el.get("bs-line-number-content-adjustment")
             if adjStr is not None:
                 with contextlib.suppress(ValueError):
@@ -407,14 +437,14 @@ class IDLUI:
     def error(self, detail: str, lineNum: int | None = None) -> None:
         opts = m.MessageOptions(detail, lineNum=self.formatLineNum(lineNum) if lineNum is not None else None)
         if self.buffered:
-            self.messages.append((True, opts))
+            self.messages.append(_BufferedMessage(True, opts))
         else:
             opts.die()
 
     def warn(self, msg: str) -> None:
         opts = self.formatMessage(msg)
         if self.buffered:
-            self.messages.append((True, opts))
+            self.messages.append(_BufferedMessage(True, opts))
         else:
             opts.die()
 
@@ -424,16 +454,16 @@ class IDLUI:
         else:
             opts = self.formatMessage(detail)
         if self.buffered:
-            self.messages.append((False, opts))
+            self.messages.append(_BufferedMessage(False, opts))
         else:
             opts.warn()
 
     def flush(self) -> None:
-        for isError, opts in self.messages:
-            if isError:
-                opts.die()
+        for msg in self.messages:
+            if msg.isError:
+                msg.opts.die()
             else:
-                opts.warn()
+                msg.opts.warn()
         self.messages.clear()
 
 
@@ -488,6 +518,7 @@ class IDLTreeBuilder:
         self._texts = stream.texts
         self._cursor = 0
         self._curLine = 1
+        # Stored as bare digits because `Element.parseContext` is set on its own promoted slot.
         self._curLineStr = str(self._lineBase + 1) if self._lineBase is not None else None
 
     def _runConstructs(
@@ -526,6 +557,16 @@ class IDLTreeBuilder:
                 self._visitConstruct(construct)
             if curStream is not None:
                 self._emitRawSlice(len(curStream.raw))
+        else:
+            # Comment-only or whitespace-only IDL block: preserve non-whitespace text
+            # (stripping leading whitespace to match construct-bearing blocks).
+            remainingText = container.textContent().lstrip()
+            if remainingText:
+                if self._fastChildren is not None:
+                    self._fastChildren.append(remainingText)
+                else:
+                    assert self._parentEl is not None
+                    self._parentEl.appendText(remainingText)
 
         if useFast:
             assert self._fastChildren is not None
@@ -639,11 +680,6 @@ class IDLTreeBuilder:
             return
         self._emitRawSlice(endChar)
         self._parentEl = prevParent
-
-    def _emitTokenLeaf(self, spec: ElementSpecT, tokIdx: int) -> None:
-        if spec is None:
-            return
-        self._emitLeafSpan(spec, self._starts[tokIdx], self._ends[tokIdx])
 
     def _emitKeyword(self, tokIdx: int, construct: ast.Construct) -> None:
         if tokIdx < 0:
@@ -798,8 +834,9 @@ class IDLTreeBuilder:
             self._emitKeyword(iface.mixinTok, owner)
         self._emitName(iface.nameTok, owner)
         self._visitInheritance(iface.inheritance, owner)
+        # Interface.members prepends constructor extended attributes (already visited via extendedAttributes).
         for member in iface.members:
-            if member.idlType != "constructor":
+            if not isinstance(member, ast.ExtendedAttribute):
                 self._visitConstruct(member)
 
     def _visitConstruct(self, construct: ast.Construct) -> None:
@@ -1043,7 +1080,7 @@ class DebugIDLBuilder(IDLTreeBuilder):
 
 
 class IDLBuilder(IDLTreeBuilder):
-    errors: list[tuple[str, str | None]]
+    errors: list[_BuilderError]
 
     def __init__(self) -> None:
         super().__init__()
@@ -1059,7 +1096,7 @@ class IDLBuilder(IDLTreeBuilder):
         self._inheritedDfnFor: str | None = None
         self._canPreResolve: bool = False
         self._preResolvedRefs: dict[t.ElementT, Ref] | None = None
-        self._newIdlDfns: list[NewIdlDfnT] | None = None
+        self._newIdlDfns: list[NewIdlDfn] | None = None
         self._updatedLocalDfns: dict[t.ElementT, list[str]] | None = None
         self._builtinCache: dict[tuple[str, str], Ref | None] | None = None
 
@@ -1070,7 +1107,7 @@ class IDLBuilder(IDLTreeBuilder):
         *,
         doc: t.SpecT,
         ui: IDLUI | None,
-        newIdlDfns: list[NewIdlDfnT],
+        newIdlDfns: list[NewIdlDfn],
         updatedLocalDfns: dict[t.ElementT, list[str]],
         builtinCache: dict[tuple[str, str], Ref | None],
     ) -> None:
@@ -1079,27 +1116,11 @@ class IDLBuilder(IDLTreeBuilder):
         into `container` (detached via `Element.newEmpty`, single bulk attach), resolving local
         manual `<dfn>`s and WebIDL built-ins on the fly without intermediate `<idl>` placeholders.
         """
-        rawForce = container.treeAttr("bs-dfn-force")
-        if rawForce:
-            forced: set[str] = set()
-            for x in rawForce.split():
-                x = x.strip()
-                if x.endswith("<interface>"):
-                    x = x[:-11]
-                forced.add(x)
-            self._forcedInterfaces = forced
-        else:
-            self._forcedInterfaces = None
-
+        self._forcedInterfaces = parseForcedInterfaces(container)
         exportAttr, _ = container.closestAttr("data-export", "data-noexport")
         self._inheritedExportAttr = exportAttr
         self._inheritedDfnFor = container.treeAttr("data-dfn-for")
-        self._canPreResolve = not (
-            container.treeAttr("bs-link-spec")
-            or container.treeAttr("bs-link-status")
-            or container.treeAttr("bs-link-for")
-            or container.treeAttr("bs-link-for-hint")
-        )
+        self._canPreResolve = canPreResolveLinks(container)
         self._directDoc = doc
         self._preResolvedRefs = doc.preResolvedRefs
         self._newIdlDfns = newIdlDfns
@@ -1188,6 +1209,9 @@ class IDLBuilder(IDLTreeBuilder):
         presetId: str | None = None,
         presetExport: bool = False,
     ) -> None:
+        # Direct emission replicates `dfns.classifyDfns()` (`bikeshed/dfns/main.py`) for IDL
+        # definitions (ID generation, `<code>` wrapping, `data-export`/`data-noexport`, and
+        # validation); keep changes to IDL dfn classification in sync between both places.
         doc = self._directDoc
         assert doc is not None
         forceDfn = bool(
@@ -1223,11 +1247,6 @@ class IDLBuilder(IDLTreeBuilder):
         text = self._raw[startChar:endChar]
 
         primaryDfnText = linkingTexts[0]
-        if len(primaryDfnText) > 300:
-            m.warn(
-                f"Dfn has extremely long text - did you forget the </dfn> tag?\n{h.outerHTML(el)}",
-                el=el,
-            )
 
         effectiveForStr = forStr
         effectiveForList = forList
@@ -1242,6 +1261,12 @@ class IDLBuilder(IDLTreeBuilder):
         el.attrs = attrs
         if text:
             el.children.append(text)
+
+        if len(primaryDfnText) > 300:
+            m.warn(
+                f"Dfn has extremely long text - did you forget the </dfn> tag?\n{h.outerHTML(el)}",
+                el=el,
+            )
 
         if effectiveForStr and idlType in config.typesNotUsingFor:
             m.die(
@@ -1299,7 +1324,7 @@ class IDLBuilder(IDLTreeBuilder):
             attrs["data-export"] = "by-default"
 
         assert self._newIdlDfns is not None
-        self._newIdlDfns.append((el, idlType, linkingTexts, effectiveForList))
+        self._newIdlDfns.append(NewIdlDfn(el, idlType, linkingTexts, effectiveForList))
         self._appendLeafElement(el, text, endChar)
 
     def _emitPrimitiveSpan(self, startChar: int, endChar: int, construct: ast.Construct) -> None:
@@ -1386,8 +1411,7 @@ class IDLBuilder(IDLTreeBuilder):
         if construct.idlType == "extended-attribute":
             if construct.name == "Exposed":
                 return
-            if construct.name == "PutForwards":
-                assert isinstance(construct.parent, ast.Attribute)
+            if construct.name == "PutForwards" and isinstance(construct.parent, ast.Attribute):
                 typeName = construct.parent.type.unattributedNonNullText.strip()
                 self._emitDirectLink("attribute", startChar, endChar, bsLinkFor=typeName)
                 return
@@ -1456,19 +1480,17 @@ class IDLBuilder(IDLTreeBuilder):
             self._emitDirectLink(idlType, startChar, endChar, bsLt=linkingTexts[0])
             return
 
-        if idlType in config.typesUsingFor:
-            assert construct.parent is not None
+        forStr: str | None = None
+        forList: list[str] = []
+        if idlType in config.typesUsingFor and construct.parent is not None:
             if idlType == "argument" and construct.parent.idlType == "method":
                 assert isinstance(construct.parent, ast.Operation)
                 forStr, forList = self._getMethodArgForAndList(construct.parent)
             else:
                 parentName = construct.parent.fullName
-                assert parentName is not None
-                forStr = parentName
-                forList = [parentName]
-        else:
-            forStr = None
-            forList = []
+                if parentName is not None:
+                    forStr = parentName
+                    forList = [parentName]
 
         self._emitDirectIdl(
             idlType,
@@ -1485,6 +1507,7 @@ class IDLBuilder(IDLTreeBuilder):
             return
         text = self._texts[tokIdx]
         parentName = t.cast(str, construct.name)
+        # Split on "|" to match the indirect `<idl bs-lt="...">` -> `data-lt` splitting in `classifyDfns`.
         linkingTexts = text.split("|") if "|" in text else [text]
         self._emitDirectIdl(
             "enum-value",
@@ -1519,10 +1542,13 @@ class IDLBuilder(IDLTreeBuilder):
             return None
 
         # The name in [PutForwards=foo] is an attribute of the same interface.
-        if construct.idlType == "extended-attribute" and construct.name == "PutForwards":
+        if (
+            construct.idlType == "extended-attribute"
+            and construct.name == "PutForwards"
+            and isinstance(construct.parent, ast.Attribute)
+        ):
             # In [PutForwards=value] attribute DOMString foo
             # the "value" is a DOMString attr
-            assert isinstance(construct.parent, ast.Attribute)
             typeName = construct.parent.type.unattributedNonNullText.strip()
             return ("a", {"data-link-type": "attribute", "bs-link-for": typeName})
 
@@ -1599,7 +1625,7 @@ class IDLBuilder(IDLTreeBuilder):
                     else construct.startTok
                 )
                 self.errors.append(
-                    (
+                    _BuilderError(
                         f"The [Constructor] extended attribute (on {parentName}) is deprecated, please switch to a constructor() method.",
                         construct.stream.formatLineAt(tok),
                     ),
@@ -1638,15 +1664,14 @@ class IDLBuilder(IDLTreeBuilder):
 
         elementName = "a" if refType == "link" else "idl"
 
-        if idlType in config.typesUsingFor:
-            assert construct.parent is not None
+        if idlType in config.typesUsingFor and construct.parent is not None:
             if idlType == "argument" and construct.parent.idlType == "method":
                 assert isinstance(construct.parent, ast.Operation)
                 attrs["bs-idl-for"] = self._getMethodArgFor(construct.parent)
             else:
                 parentName = construct.parent.fullName
-                assert parentName is not None
-                attrs["bs-idl-for"] = parentName
+                if parentName is not None:
+                    attrs["bs-idl-for"] = parentName
 
         attrs["bs-lt"] = idlTitle
         if refType == "link":
@@ -1689,12 +1714,15 @@ class IDLBuilder(IDLTreeBuilder):
         """
         args = method.arguments.arguments if method.arguments is not None else []
         methodName = t.cast(str, method.name)
-        isCtor = methodName == "constructor"
+        isCtor = method.isConstructor
         parentName = t.cast(str, method.parent.name) if isCtor and method.parent is not None else ""
 
         if not args:
             return [f"{parentName}()", "constructor()"] if isCtor else [f"{methodName}()"]
 
+        # Valid WebIDL forbids required args after optional/variadic args (and anything after
+        # variadic), so truncating at every prefix `args[:i]` from `optStart` produces all valid
+        # call-arity variants, while the final full signature preserves the `...` variadic marker.
         optStart: int | None = None
         for i, arg in enumerate(args):
             if arg.optional or arg.variadic:

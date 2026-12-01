@@ -10,8 +10,13 @@ from ... import t
 from .nodes import EndTag, ParserNode, RawText, StartTag
 from .stream import Stream
 
-_MIXED_INDENT_TAB_AFTER_SPACE_RE = re.compile(r"(?:\t+ +\t)|( +\t)")
+_MIXED_INDENT_TAB_AFTER_SPACE_RE = re.compile(r"\t* +\t")
 _SPACES_CACHE: dict[int, str] = {i: " " * i for i in range(1, 9)}
+
+
+class _IndentIssue(t.NamedTuple):
+    lineNum: str | int
+    message: str
 
 
 def skipHws(chars: str, pos: int, end: int) -> int:
@@ -87,30 +92,7 @@ def scanLineIndent(chars: str, lineStart: int, lineEnd: int, indent: int) -> tup
 
 def prefixCountAt(s: Stream, lineStart: int, indent: int) -> int:
     """Count whole indentation levels (each a tab or `indent` spaces) starting at `lineStart`."""
-    chars = s.chars
-    length = s.length
-    if lineStart >= length:
-        return 0
-    ch = chars[lineStart]
-    if ch not in (" ", "\t"):
-        return 0
-    p = lineStart + 1
-    if ch == " ":
-        while p < length and chars[p] == " ":
-            p += 1
-        if p == length or chars[p] != "\t":
-            return (p - lineStart) // indent
-        return _mixedPrefixCount(chars, lineStart, length, indent)
-    while p < length and chars[p] == "\t":
-        p += 1
-    if p == length or chars[p] != " ":
-        return p - lineStart
-    q = p + 1
-    while q < length and chars[q] == " ":
-        q += 1
-    if q == length or chars[q] != "\t":
-        return (p - lineStart) + (q - p) // indent
-    return _mixedPrefixCount(chars, lineStart, length, indent)
+    return scanLineIndent(s.chars, lineStart, s.length, indent)[1]
 
 
 def consumeIndentAt(s: Stream, lineStart: int, indent: int, numIndents: int) -> int | None:
@@ -137,27 +119,33 @@ class IndentChecker:
 
     indentChar: str
     opaqueTags: frozenset[str]
-    issues: list[tuple[str | int, str]] = field(default_factory=list)
+    issues: list[_IndentIssue] = field(default_factory=list)
     _lastCheckedStream: Stream | None = None
     _lastCheckedStart: int = -1
+
+    def _recordIssues(self, lineNum: str | int, *, wrongChar: bool, tabAfterSpace: bool) -> None:
+        if wrongChar:
+            if self.indentChar == " ":
+                self.issues.append(_IndentIssue(lineNum, "Line starts with tabs, but document is space-indented"))
+            else:
+                self.issues.append(_IndentIssue(lineNum, "Line starts with spaces, but document is tab-indented"))
+        if tabAfterSpace:
+            self.issues.append(_IndentIssue(lineNum, "Line's indent contains tabs after spaces."))
 
     def _checkPart(self, part: str, lineNum: str | int) -> None:
         """Record any wrong-indent-character or tab-after-space lint issues on a line slice."""
         badIndentChar = " " if self.indentChar == "\t" else "\t"
-        if part[0] == badIndentChar:
-            if self.indentChar == " ":
-                self.issues.append((lineNum, "Line starts with tabs, but document is space-indented"))
-            else:
-                self.issues.append((lineNum, "Line starts with spaces, but document is tab-indented"))
-        if _MIXED_INDENT_TAB_AFTER_SPACE_RE.match(part):
-            self.issues.append((lineNum, "Line's indent contains tabs after spaces."))
+        wrongChar = part[0] == badIndentChar
+        tabAfterSpace = _MIXED_INDENT_TAB_AFTER_SPACE_RE.match(part) is not None
+        if wrongChar or tabAfterSpace:
+            self._recordIssues(lineNum, wrongChar=wrongChar, tabAfterSpace=tabAfterSpace)
 
     def checkLine(self, s: Stream, lineStart: int) -> None:
         """Check indentation on the physical line at `lineStart`, skipping lines already checked."""
         length = s.length
         if lineStart >= length:
             return
-        # We're in an already-indented substream, so bail.
+        # Skip mid-line substreams (e.g. inline `<bs-macro>` fallback starting past column 0).
         if lineStart == 0 and s.colOffset(0) > 0:
             return
         # Deduplicate lines inspected by both parseParagraph() and parseBlocks() (e.g. after a break).
@@ -187,14 +175,7 @@ class IndentChecker:
             else:
                 tabAfterSpace = False
         if wrongChar or tabAfterSpace:
-            lineNum = lineLoc(s, s.line(lineStart))
-            if wrongChar:
-                if self.indentChar == " ":
-                    self.issues.append((lineNum, "Line starts with tabs, but document is space-indented"))
-                else:
-                    self.issues.append((lineNum, "Line starts with spaces, but document is tab-indented"))
-            if tabAfterSpace:
-                self.issues.append((lineNum, "Line's indent contains tabs after spaces."))
+            self._recordIssues(lineLoc(s, s.line(lineStart)), wrongChar=wrongChar, tabAfterSpace=tabAfterSpace)
 
     def checkNodes(self, nodes: t.Sequence[ParserNode], *, atLineStart: bool = True) -> None:
         """Walk parsed `nodes` and check indentation on non-opaque lines (used for macros and non-block mode)."""
@@ -216,6 +197,7 @@ class IndentChecker:
                         self._checkPart(part, lineNum)
                     if j < len(parts) - 1:
                         atLineStart = True
+                    # A zero-text RawText from a stripped source span (e.g. metadata) still moves past column 0.
                     elif part or (j == 0 and node.start != node.end):
                         atLineStart = False
             else:

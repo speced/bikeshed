@@ -391,21 +391,21 @@ def newMessageState(
     fh: str | t.TextIO,
     **kwargs: t.Any,
 ) -> t.Generator[MessagesState, None, None]:
-    if isinstance(fh, str):
-        fhIsTemporary = True
-        fh = open(fh, "w", encoding="utf-8")
-        assert isinstance(fh, io.TextIOWrapper)
-    else:
-        fhIsTemporary = False
+    """
+    Temporarily swap global `messages.state` with a copy writing to `fh` (opening/closing it if
+    `fh` is a file path), restoring the previous state on exit. Yields the previous `MessagesState`.
+    """
+    fhIsTemporary = isinstance(fh, str)
+    openedFh: t.TextIO = open(fh, "w", encoding="utf-8") if isinstance(fh, str) else fh
     global state
     oldState = state
-    state = oldState.replace(fh=fh, **kwargs)
     try:
+        state = oldState.replace(fh=openedFh, **kwargs)
         yield oldState
     finally:
         state = oldState
         if fhIsTemporary:
-            fh.close()
+            openedFh.close()
 
 
 @contextlib.contextmanager

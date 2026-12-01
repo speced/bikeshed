@@ -12,10 +12,24 @@ from ..tree import PROMOTED_BS_ATTRS, Element
 if t.TYPE_CHECKING:
     from .stream import Stream  # pylint: disable=cyclic-import
 
-ParserNodeT: t.TypeAlias = (
-    "Comment | Doctype | EndTag | RawElement | RawText | SafeElement | SafeText | SelfClosedTag | StartTag"
-)
 TagNodeT: t.TypeAlias = "StartTag | EndTag | SelfClosedTag | RawElement | SafeElement"
+
+
+class BlockParent(t.NamedTuple):
+    """An active Markdown-synthesized block element recorded on `TagStack._blockParents`."""
+
+    depth: int
+    tag: str
+
+
+class ParentContext(t.NamedTuple):
+    """The `(parentTag, grandparentTag)` pair for direct-child container validation."""
+
+    parent: str | None
+    grandparent: str | None
+
+
+type ShorthandSigils = tuple[str, str]
 
 
 _APOS_START_WORD_RE = re.compile(r"'\w")
@@ -31,10 +45,11 @@ _NAMED_ESCAPES: dict[str, str] = {
 }
 _ESCAPE_RE = re.compile(r"&(?:#x([^;]*);|#([^;]*);|(lt|amp|apos|quot);)")
 
-# Shared read-only sentinels placed on pre-built-Element StartTag/SelfClosedTag nodes
-# to avoid allocating an empty dict and set on every parsed tag.
+# Shared sentinels placed on pre-built-Element StartTag/SelfClosedTag nodes
+# to avoid allocating an empty dict and set on every parsed tag. Never mutate in place!
 _EMPTY_SAFE_ATTRS: t.SafeAttrDict = {}
 _EMPTY_CLASSES: set[str] = set()
+_EMPTY_FROZEN_CLASSES: frozenset[str] = frozenset()
 
 
 def _replaceEscape(match: re.Match[str]) -> str:
@@ -77,6 +92,7 @@ def buildElementFromRawAttrs(
     for k, v in rawAttrs.items():
         val = unescapeHtml(v) if (unescape and "&" in v) else v
         if k in promotedBs:
+            # Keep in sync with `PROMOTED_BS_ATTRS` in `bikeshed/h/tree.py` and `sortAttrs()` below.
             if k == "bs-lt":
                 el.bsLt = val
             elif k == "bs-autolink-syntax":
@@ -93,9 +109,13 @@ def buildElementFromRawAttrs(
                 el.bsDeco = True
             elif k == "bs-ignore":
                 el.bsIgnore = True
-            else:
+            elif k == "bs-parse-context":
                 el.parseContext = val
+            else:
+                msg = f"Unhandled promoted bs-* attr: {k}"
+                raise AssertionError(msg)
         elif k == "class":
+            # First-wins if both `class` and a namespaced `ns:class` appear.
             if el.classes is None:
                 el.classes = set(val.split()) if val else set()
         elif k and k[0] == "b" and k.startswith("bs-"):
@@ -111,6 +131,7 @@ def buildElementFromRawAttrs(
                         el.classes = set(val.split()) if val else set()
                     continue
                 if k in promotedBs:
+                    # Safe while `el.attrs`/`el.rareBs` are still None: promoted attrs only write direct slots.
                     el.set(k, val)
                     continue
                 if k and k[0] == "b" and k.startswith("bs-"):
@@ -130,8 +151,11 @@ def buildElementFromRawAttrs(
 
 def sortAttrs(node: StartTag | SelfClosedTag, *, addLineInfo: bool = True) -> t.Iterator[tuple[str, str]]:
     """Yield `(name, value)` pairs lazily with `bs-line-number` first, `class` last, and others alphabetical."""
+    if addLineInfo and node.s is not None and node.s.config.rawHtml:
+        addLineInfo = False
     el = node._el
     if el is not None:
+        # Keep promoted `bs-*` slot emission in sync with `PROMOTED_BS_ATTRS` in `bikeshed/h/tree.py`.
         if el.lineNumber is not None:
             yield "bs-line-number", escapeAttr(el.lineNumber)
         elif addLineInfo and node.loc:
@@ -304,7 +328,7 @@ class RawText(Text):
             if _APOS_START_WORD_RE.match(self.text):
                 if isinstance(lastNode, (EndTag, RawElement, SafeElement, SelfClosedTag)):
                     self.text = "’" + self.text[1:]
-                elif isinstance(lastNode, RawText) and _APOS_WORD_CHAR_RE.match(lastNode.text[-1]):
+                elif isinstance(lastNode, RawText) and lastNode.text and _APOS_WORD_CHAR_RE.match(lastNode.text[-1]):
                     self.text = "’" + self.text[1:]
             elif (
                 isinstance(lastNode, EndTag)
@@ -388,6 +412,7 @@ class StartTag(ParserNode):
     tag: str
     attrs: t.SafeAttrDict = field(default_factory=dict)
     classes: set[str] = field(default_factory=set)
+    # Forms a `StartTag.endTag <-> EndTag.startTag` cycle broken by `Spec._disposeNodes()` after `buildDocument()`.
     endTag: EndTag | None = None
     _el: Element | None = field(default=None, repr=False)
 
@@ -410,26 +435,6 @@ class StartTag(ParserNode):
         node.endTag = None
         node._el = el
         return node
-
-    @classmethod
-    def fromStream(
-        cls,
-        s: Stream,
-        start: int,
-        end: int,
-        tag: str,
-        attrs: t.SafeAttrDict | None = None,
-    ) -> t.Self:
-        """Construct a `StartTag` node tied to `s[start:end]`."""
-        if attrs is None:
-            attrs = {}
-        return cls(
-            s=s,
-            start=start,
-            end=end,
-            tag=tag,
-            attrs=attrs,
-        )
 
     def __str__(self) -> str:
         """Serialize this start tag to HTML."""
@@ -475,14 +480,25 @@ class StartTag(ParserNode):
 
     def transferAttrsTo(self, target: StartTag) -> None:
         """Transfer attributes from this tag onto `target` (preserving any classes already set on `target`)."""
-        if self._el is not None and target._el is not None:
-            savedClasses = target._el.classes
-            self._el.transferAttributes(target._el, mergeClass=False)
-            if savedClasses is not None:
-                target._el.classes = savedClasses
+        # Legacy `<l>` semantics: autolink classes on `target` (e.g. `production`, `css`) take precedence over `<l class=...>`.
+        if self._el is not None:
+            if target._el is not None:
+                savedClasses = target._el.classes
+                self._el.transferAttributes(target._el, mergeClass=False)
+                if savedClasses is not None:
+                    target._el.classes = savedClasses
+            else:
+                for k, v in sortAttrs(self, addLineInfo=False):
+                    if k == "class" and target.hasAttr("class"):
+                        continue
+                    target.setAttr(k, unescapeHtml(v) if "&" in v else v)
         else:
             for k, v in self.attrs.items():
+                if k == "class" and target.hasAttr("class"):
+                    continue
                 target.setAttr(k, unescapeHtml(v) if "&" in v else str(v))
+            if self.classes and not target.hasAttr("class"):
+                target.setAttr("class", " ".join(sorted(self.classes)))
 
     def setTag(self, newTag: str) -> None:
         """Rename this start tag (keeping any pre-built `Element` in sync)."""
@@ -490,10 +506,10 @@ class StartTag(ParserNode):
         if self._el is not None:
             self._el._tag = newTag
 
-    def getClasses(self) -> set[str]:
-        """Return the set of CSS classes on this start tag (finalizing legacy `attrs['class']` if needed)."""
+    def getClasses(self) -> t.AbstractSet[str]:
+        """Return a read-only view of CSS classes on this start tag (finalizing legacy `attrs['class']` if needed)."""
         if self._el is not None:
-            return self._el.classes if self._el.classes is not None else _EMPTY_CLASSES
+            return self._el.classes if self._el.classes is not None else _EMPTY_FROZEN_CLASSES
         self.finalize()
         return self.classes
 
@@ -553,26 +569,6 @@ class SelfClosedTag(ParserNode):
         node._el = el
         return node
 
-    @classmethod
-    def fromStream(
-        cls,
-        s: Stream,
-        start: int,
-        end: int,
-        tag: str,
-        attrs: t.SafeAttrDict | None = None,
-    ) -> t.Self:
-        """Construct a `SelfClosedTag` node tied to `s[start:end]`."""
-        if attrs is None:
-            attrs = {}
-        return cls(
-            s=s,
-            start=start,
-            end=end,
-            tag=tag,
-            attrs=attrs,
-        )
-
     def __str__(self) -> str:
         """Serialize as `<tag ...>` for void elements, or `<tag ...></tag>` for non-void elements."""
         s = startTagStrFromNode(self)
@@ -591,19 +587,13 @@ class SelfClosedTag(ParserNode):
             return " ".join(sorted(self.classes))
         return None
 
-    def finalize(self) -> SelfClosedTag:
-        """Move any `class` attribute into `self.classes` for easier manipulation."""
-        if self._el is None and "class" in self.attrs:
-            self.classes = set(unescapeAttr(self.attrs["class"]).split())
-            del self.attrs["class"]
-        return self
-
 
 @dataclass(slots=True)
 class EndTag(ParserNode):
     """An HTML closing tag node, optionally linked back to its opening `StartTag`."""
 
     tag: str
+    # Forms a `StartTag.endTag <-> EndTag.startTag` cycle broken by `Spec._disposeNodes()` after `buildDocument()`.
     startTag: StartTag | None = None
 
     @classmethod
@@ -757,11 +747,6 @@ def escapeAttr(text: str) -> t.SafeAttrStr:
     return t.SafeAttrStr(text.replace("&", "&#38;").replace('"', "&#34;"))
 
 
-def minimalEscapeAttr(text: str) -> t.SafeAttrStr:
-    """Escape only `"` (preserving existing `&` entities) for double-quoted HTML attributes."""
-    return t.SafeAttrStr(text.replace('"', "&#34;"))
-
-
 def unescapeAttr(text: t.SafeAttrStr | t.EmptyLiteralStr) -> str:
     """Reverse `escapeAttr` by decoding `&#34;` and `&#38;`."""
     return str(text.replace("&#34;", '"').replace("&#38;", "&"))
@@ -800,15 +785,18 @@ class TagStack:
 
     tags: list[TagStackEntry] = field(default_factory=list)
     opaqueTags: t.AbstractSet[str] = field(default_factory=lambda: elements.DEFAULT_OPAQUE_ELEMENTS)
-    # O(1) counters kept in sync by pushEntry/popEntry to avoid linear scans on hot parser paths.
+    # O(1) counters avoiding linear stack scans on hot paths:
+    # - `_containerCount`: open `_DIRECT_PARENT_CONTAINERS` (`ol`/`ul`/`dl`/`div`), skipping `verifyDirectParent`.
+    # - `_pCount`: open `<p>` tags, skipping `AUTO_CLOSE_P_*` checks.
+    # NOTE: Counter updates are inlined in `pushEntry()`, `popEntry()`, `update()`, and `parser.parseInlineNodes()`;
+    # any new counter must be kept in sync across all four sites.
     _opaqueCount: int = 0
     _prodCount: int = 0
     _containerCount: int = 0
     _pCount: int = 0
     _tagCounts: dict[str, int] = field(default_factory=dict)
-    # Tracks enclosing Markdown-synthesized block elements as `(len(tags), tagName)` without
-    # polluting `self.tags` for HTML end-tag matching or error messages.
-    _blockParents: list[tuple[int, str]] = field(default_factory=list)
+    # Tracks enclosing Markdown-synthesized block elements without polluting `self.tags` for HTML end-tag matching.
+    _blockParents: list[BlockParent] = field(default_factory=list)
     hasEmphDelim: bool = False
 
     def __post_init__(self) -> None:
@@ -895,25 +883,25 @@ class TagStack:
 
     def pushBlockParent(self, tagName: str, tagDepth: int | None = None) -> None:
         """Record an active Markdown-synthesized block element (`<li>`, `<dt>`, `<dd>`, `<blockquote>`, `<p>`, heading) at `tagDepth`."""
-        self._blockParents.append((len(self.tags) if tagDepth is None else tagDepth, tagName))
+        self._blockParents.append(BlockParent(len(self.tags) if tagDepth is None else tagDepth, tagName))
 
     def popBlockParent(self) -> None:
         """Pop the innermost Markdown-synthesized block element recorded by `pushBlockParent()`."""
         self._blockParents.pop()
 
-    def directParentContext(self, depth: int | None = None) -> tuple[str | None, str | None]:
-        """Return `(parentTag, grandparentTag)` for the innermost open element at `depth` (default current top)."""
+    def directParentContext(self, depth: int | None = None) -> ParentContext:
+        """Return `ParentContext(parentTag, grandparentTag)` for the innermost open element at `depth` (default current top)."""
         n = len(self.tags) if depth is None else depth
-        if self._blockParents and self._blockParents[-1][0] >= n:
-            return self._blockParents[-1][1], None
+        if self._blockParents and self._blockParents[-1].depth >= n:
+            return ParentContext(self._blockParents[-1].tag, None)
         if n == 0:
-            return None, None
+            return ParentContext(None, None)
         parentTag = self.tags[n - 1].startTag.tag
-        if n >= 2 and not (self._blockParents and self._blockParents[-1][0] >= n - 1):
+        if n >= 2 and not (self._blockParents and self._blockParents[-1].depth >= n - 1):
             grandparentTag = self.tags[n - 2].startTag.tag
         else:
             grandparentTag = None
-        return parentTag, grandparentTag
+        return ParentContext(parentTag, grandparentTag)
 
     def update(self, node: ParserNode) -> None:
         """Update the open-element stack for `node`, applying HTML auto-closing and logging nesting errors."""
@@ -1044,6 +1032,7 @@ class TagStack:
                 and tags
                 and tags[-1].startTag.tag in _DIRECT_PARENT_CONTAINERS
                 and not (self._blockParents and self._blockParents[-1][0] >= len(tags))
+                # `<pre class=include>` is replaced in-place with included `<li>`/`<dt>`/`<dd>` content later.
                 and node.startTag.getAttr("bs-datablock-type") != "include"
             ):
                 self.verifyDirectParent(tag, node)
@@ -1053,7 +1042,7 @@ class TagStack:
         msg = f"Unexpected ParserNode subtype: {type(node).__name__}"
         raise TypeError(msg)
 
-    def updateShorthandOpen(self, startTag: StartTag, sigils: tuple[str, str]) -> None:
+    def updateShorthandOpen(self, startTag: StartTag, sigils: ShorthandSigils) -> None:
         """Push a shorthand-backed `StartTag` onto the stack as a scoping barrier."""
         self.pushEntry(TagStackShorthandEntry(startTag, self.opaqueTags, sigils))
 
@@ -1062,7 +1051,7 @@ class TagStack:
         s: Stream,
         i: int,
         startTag: StartTag,
-        sigils: tuple[str, str],
+        sigils: ShorthandSigils,
     ) -> t.Generator[EndTag, None, None]:
         """Close a shorthand entry on the stack, reporting and auto-closing any unclosed inner elements."""
         if self.tags and self.tags[-1].startTag == startTag:
@@ -1147,7 +1136,7 @@ class TagStack:
             if isinstance(lastEntry, TagStackShorthandEntry):
                 # Can't virtual-close past a shorthand opener
                 return
-            if lastStartTag.endTag and isinstance(node, EndTag) and node.startTag != lastStartTag.endTag:
+            if lastStartTag.endTag and isinstance(node, EndTag) and node is not lastStartTag.endTag:
                 # Can't virtual-close past a manually-paired start tag
                 return
             self.popEntry()
@@ -1181,13 +1170,13 @@ class TagStack:
         self,
         tag: str,
         loc: str | int | ParserNode,
-        parentContext: tuple[str | None, str | None] | None = None,
+        parentContext: ParentContext | tuple[str | None, str | None] | None = None,
     ) -> None:
         """Log a fatal error if `tag` is an invalid direct child of an open `<ul>`, `<ol>`, `<dl>`, or `<dl> > <div>`."""
         if parentContext is None:
             n = len(self.tags)
-            if self._blockParents and self._blockParents[-1][0] >= n:
-                parentTag: str | None = self._blockParents[-1][1]
+            if self._blockParents and self._blockParents[-1].depth >= n:
+                parentTag: str | None = self._blockParents[-1].tag
                 grandparentTag: str | None = None
             elif n == 0:
                 return
@@ -1195,7 +1184,7 @@ class TagStack:
                 parentTag = self.tags[n - 1].startTag.tag
                 if parentTag not in ("ol", "ul", "dl", "div"):
                     return
-                if parentTag == "div" and n >= 2 and not (self._blockParents and self._blockParents[-1][0] >= n - 1):
+                if parentTag == "div" and n >= 2 and not (self._blockParents and self._blockParents[-1].depth >= n - 1):
                     grandparentTag = self.tags[n - 2].startTag.tag
                 else:
                     grandparentTag = None
@@ -1260,7 +1249,7 @@ class TagStackEntry:
 class TagStackShorthandEntry(TagStackEntry):
     """A `TagStackEntry` representing an inline shorthand (e.g. `[=...=]`) that scopes inner HTML tags."""
 
-    sigils: tuple[str, str]
+    sigils: ShorthandSigils
 
     @property
     def name(self) -> str:

@@ -8,17 +8,20 @@ from dataclasses import dataclass
 from ... import constants, t
 from ... import messages as m
 from .nodes import ParserNode, RawText, StartTag, TagStack
+from .preds import WHITESPACE_CHARS
 from .result import Err, Ok
 from .stream import Stream
 
 if t.TYPE_CHECKING:
     from .result import ResultT
 
-MACRO_RE = re.compile(r"([A-Z\d-]*[A-Z][A-Z\d-]*)(\??)\]")
+# Require at least one uppercase ASCII letter so numeric spans like `[012]` or `[-012]` don't match.
+_MACRO_NAME_PAT = r"[A-Z\d-]*[A-Z][A-Z\d-]*"
+MACRO_RE = re.compile(rf"({_MACRO_NAME_PAT})(\??)\]")
 
 # Treat [ as an escape character, too, so [[RFC2119]]/etc won't
 # get accidentally recognized as a macro.
-MACRO_ATTRIBUTE_RE = re.compile(r"([\[\\]?)\[([A-Z\d-]*[A-Z][A-Z\d-]*)(\??)\]")
+MACRO_ATTRIBUTE_RE = re.compile(rf"([\[\\]?)\[({_MACRO_NAME_PAT})(\??)\]")
 
 
 @dataclass(slots=True)
@@ -71,6 +74,8 @@ def resolveBsMacro(
         return ResolvedBsMacro(kind="macro", stream=sub)
 
     if fallbackText.strip():
+        # Preserve original document column numbers across the `<bs-macro ...>` opener and any outer
+        # blockquote `colOffsets`, without incrementing `depth` since fallback is literal source text.
         startLineIdx = s.lineIndex(fallbackStart)
         startLine = s.line(fallbackStart, startLineIdx)
         firstColOffset = (fallbackStart - s.currentLineStart(fallbackStart)) + s.colOffset(startLineIdx)
@@ -161,7 +166,6 @@ def parseMacroToAttrs(
     s: Stream,
     start: int,
     parseAttrList: t.Callable[[Stream, int], ResultT[dict[str, str]]],
-    parseWs: t.Callable[[Stream, int], ResultT[bool]],
 ) -> ResultT[dict[str, str]]:
     """Parse a `[MACRO]` at `start` and expand its replacement text into a dict of HTML attributes."""
     res = _resolveMacro(s, start)
@@ -171,8 +175,12 @@ def parseMacroToAttrs(
         return Ok({}, res.end)
     assert res.stream is not None
     attrs, attrsEnd, _ = parseAttrList(res.stream, 0)
-    _, wsEnd, _ = parseWs(res.stream, attrsEnd)
-    if not res.stream.eof(wsEnd):
+    wsEnd = attrsEnd
+    subChars = res.stream.chars
+    subLen = res.stream.length
+    while wsEnd < subLen and subChars[wsEnd] in WHITESPACE_CHARS:
+        wsEnd += 1
+    if wsEnd < subLen:
         m.die(
             f"While parsing {res.display} (on {s.loc(start)}) as an attribute list, found non-attribute content: {res.stream.slice(attrsEnd, attrsEnd+10)}...",
             lineNum=res.stream.loc(attrsEnd),
@@ -190,15 +198,18 @@ def parseMacroToText(s: Stream, start: int) -> ResultT[str]:
     if res.status == "error":
         return Ok(s.slice(start, res.end), res.end)
     assert res.stream is not None
-    macroText = replaceMacrosInText(res.text, res.stream.config.macros, res.stream, 0, res.streamContext)
+    macroText = replaceMacrosInText(res.text, res.stream, 0, res.streamContext)
     return Ok(macroText, res.end)
 
 
-def replaceMacrosInText(text: str, macros: dict[str, str], s: Stream, start: int, context: str) -> str:
+def replaceMacrosInText(text: str, s: Stream, start: int, context: str) -> str:
     """Iteratively expand `[MACRO]` references inside plain-text contexts (attributes, raw blocks, autolink data)."""
+    if "[" not in text:
+        return text
     # Wrap each substitution in sentinel chars (stripped at the end) so adjacent
     # expansions cannot accidentally fuse into a new `[MACRO]`, and escape failed/escaped
     # brackets as numeric entities so subsequent passes skip them.
+    macros = s.config.macros
     msc = constants.macroStartChar
     mec = constants.macroEndChar
 
@@ -208,10 +219,11 @@ def replaceMacrosInText(text: str, macros: dict[str, str], s: Stream, start: int
         biblio = match[1] == "["
         macroName = match[2].lower()
         optional = match[3] == "?"
+        body = match[2] + match[3]
         if escaped:
-            return msc + "&#91;" + match[0][2:-1] + "&#93;" + mec
+            return msc + "&#91;" + body + "&#93;" + mec
         if biblio:
-            return msc + "&#91;&#91;" + match[0][2:-1] + "&#93;" + mec
+            return msc + "&#91;&#91;" + body + "&#93;" + mec
         if macroName in macros:
             return msc + macros[macroName] + mec
         if optional:
@@ -220,7 +232,7 @@ def replaceMacrosInText(text: str, macros: dict[str, str], s: Stream, start: int
             f"Found unmatched text macro {match[0]} in {context}. Correct the macro, or escape it by replacing the opening [ with &bs[;.",
             lineNum=s.loc(start),
         )
-        return msc + "&#91;" + match[0][1:-1] + "&#93;" + mec
+        return msc + "&#91;" + body + "&#93;" + mec
 
     text, count = MACRO_ATTRIBUTE_RE.subn(doRep, text)
     if count > 0:

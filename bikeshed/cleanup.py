@@ -65,7 +65,11 @@ def cleanupHTML(doc: t.SpecT) -> None:
             if not el.hasAncestorTag("pre"):
                 el.addClass("css")
 
-    nestedLinkWarnings: list[tuple[t.ElementT, t.ElementT]] = []
+    class _NestedLink(t.NamedTuple):
+        el: t.ElementT
+        ancestor: t.ElementT
+
+    nestedLinkWarnings: list[_NestedLink] = []
     for el in h.findByTag(doc, "a", ordered=False):
         linkType = el.attrs.get("data-link-type") if el.attrs is not None else None
         if linkType in idlTypes:
@@ -75,16 +79,16 @@ def cleanupHTML(doc: t.SpecT) -> None:
                 el.addClass("css")
         ancestor = el.closestAncestorTag("a")
         if ancestor is not None:
-            nestedLinkWarnings.append((el, ancestor))
+            nestedLinkWarnings.append(_NestedLink(el, ancestor))
     if nestedLinkWarnings:
         idx = doc.document.index
         if idx is not None and len(nestedLinkWarnings) > 1:
-            orderMap = {el: i for i, el in enumerate(idx.sortInDocumentOrder(el for el, _ in nestedLinkWarnings))}
-            nestedLinkWarnings.sort(key=lambda pair: orderMap[pair[0]])
-        for el, ancestor in nestedLinkWarnings:
+            orderMap = {el: i for i, el in enumerate(idx.sortInDocumentOrder(w.el for w in nestedLinkWarnings))}
+            nestedLinkWarnings.sort(key=lambda w: orderMap[w.el])
+        for warning in nestedLinkWarnings:
             m.warn(
-                f"A link (probably auto-generated) is illegally nested in another link:\n{h.outerHTML(ancestor)}",
-                el=el,
+                f"A link (probably auto-generated) is illegally nested in another link:\n{h.outerHTML(warning.ancestor)}",
+                el=warning.el,
             )
 
     # Remove duplicate linking texts on dfn elements.
@@ -150,6 +154,8 @@ def cleanupHTML(doc: t.SpecT) -> None:
                     el.removeAttr(attrName)
 
     for el in strayHeadEls:
+        # Strip trailing whitespace text sibling before moving to `<head>` so we don't leave
+        # stray blank lines in `<body>` where the relocated `<style>`/`<link>`/`<meta>` used to sit.
         el.removeTrailingWhitespaceSibling()
         head.appendElement(el)
     for el in styleScoped:

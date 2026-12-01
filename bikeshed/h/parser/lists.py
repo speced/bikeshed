@@ -15,6 +15,7 @@ from .indents import (
     lineLoc,
     nextLinePos,
     prefixCountAt,
+    scanLineIndent,
     skipHws,
 )
 from .nodes import (
@@ -30,6 +31,7 @@ from .parser import parseInlineNodes
 from .stream import Stream
 
 if t.TYPE_CHECKING:
+    from .stream import MacroNodesCallback
 
     class BlockRecurseFn(t.Protocol):
         """Callback invoking `blocks.parseBlocks()` for nested list-item bodies."""
@@ -76,24 +78,57 @@ _AUTO_CLOSABLE_CHILD: dict[str, tuple[str, ...]] = {
 }
 
 
+type ListItemKind = t.Literal["bulleted", "numbered", "dt", "dd"]
+
+
+class HtmlTagPattern(t.NamedTuple):
+    """Matches either an opening (`isClose=False`) or closing (`isClose=True`) HTML tag."""
+
+    isClose: bool
+    tag: str
+
+
+class _HtmlListParentMatch(t.NamedTuple):
+    matched: bool
+    htmlExitTags: tuple[HtmlTagPattern, ...]
+    autoCloseEndTags: list[EndTag]
+
+
+_DL_EXIT_TAGS: tuple[HtmlTagPattern, ...] = (HtmlTagPattern(True, "dl"), HtmlTagPattern(False, "div"))
+_DL_DIV_EXIT_TAGS: tuple[HtmlTagPattern, ...] = (HtmlTagPattern(True, "div"), HtmlTagPattern(True, "dl"))
+_UL_EXIT_TAGS: tuple[HtmlTagPattern, ...] = (HtmlTagPattern(True, "ul"),)
+_OL_EXIT_TAGS: tuple[HtmlTagPattern, ...] = (HtmlTagPattern(True, "ol"),)
+_LIST_EXIT_TAGS: dict[str, tuple[HtmlTagPattern, ...]] = {
+    "dl": _DL_EXIT_TAGS,
+    "ul": _UL_EXIT_TAGS,
+    "ol": _OL_EXIT_TAGS,
+}
+
+
 @dataclass(slots=True)
 class ListStop:
     """Linked frame describing an enclosing Markdown list so nested blocks know when to exit."""
 
     baseIndent: int
-    itemTypes: tuple[str, ...]
+    itemTypes: tuple[ListItemKind, ...]
     htmlItemTags: tuple[str, ...] = ()
-    htmlExitTags: tuple[tuple[bool, str], ...] = ()
+    htmlExitTags: tuple[HtmlTagPattern, ...] = ()
     htmlCloseTag: str | None = None
     hasHtmlContainer: bool = False
     tagDepth: int = 0
     parent: ListStop | None = None
 
 
-def matchListItemStart(chars: str, cStart: int, lineEnd: int) -> tuple[str | None, re.Match[str] | None]:
+def matchListItemStart(
+    chars: str,
+    cStart: int,
+    lineEnd: int,
+    *,
+    checkRule: bool = True,
+) -> tuple[ListItemKind | None, re.Match[str] | None]:
     """Classify a Markdown list-item marker (`numbered`, `bulleted`, `dt`, `dd`) at `cStart`."""
     ch = chars[cStart]
-    if ch in ("*", "-") and RULE_RE.match(chars, cStart, lineEnd):
+    if checkRule and ch in ("*", "-") and RULE_RE.match(chars, cStart, lineEnd):
         return None, None
     if (ch == "-" or ch.isdigit()) and (match := _NUMBERED_START_RE.match(chars, cStart, lineEnd)):
         return "numbered", match
@@ -102,15 +137,6 @@ def matchListItemStart(chars: str, cStart: int, lineEnd: int) -> tuple[str | Non
     if ch == ":" and (match := _DL_START_RE.match(chars, cStart, lineEnd)):
         return ("dt" if len(match.group(1)) == 1 else "dd"), match
     return None, None
-
-
-def matchLineItemType(s: Stream, lineStart: int, lineEnd: int) -> str | None:
-    """Return the list-item marker type (`bulleted`, `numbered`, `dt`, `dd`) on `lineStart`, or `None`."""
-    cStart = skipHws(s.chars, lineStart, lineEnd)
-    if cStart >= lineEnd:
-        return None
-    kind, _ = matchListItemStart(s.chars, cStart, lineEnd)
-    return kind
 
 
 def shouldStopForList(
@@ -130,9 +156,9 @@ def shouldStopForList(
     tags = s.openEls.tags
     nTags = len(tags)
     itemKindChecked = False
-    itemKind: str | None = None
+    itemKind: ListItemKind | None = None
     htmlChecked = False
-    htmlTag: tuple[bool, str] | None = None
+    htmlTag: HtmlTagPattern | None = None
     while stop is not None:
         if absIndent < stop.baseIndent:
             return True
@@ -150,19 +176,23 @@ def shouldStopForList(
                     inNestedList = True
                     break
             if itemKind is not None and itemKind in stop.itemTypes:
+                # Inside an explicit HTML item (`htmlCloseTag`), don't exit for a Markdown item
+                # belonging to a nested HTML `<ul>`/`<ol>`/`<dl>` opened inside that item.
                 if stop.htmlCloseTag is None or not inNestedList:
                     return True
             if stop.htmlItemTags or stop.htmlExitTags:
                 if not htmlChecked:
                     htmlChecked = True
                     peek = html.peekHtmlTagAt(s, cStart, lineEnd) if cStart < lineEnd and chars[cStart] == "<" else None
-                    htmlTag = (peek[0], peek[1]) if peek is not None else None
+                    htmlTag = HtmlTagPattern(peek.isClose, peek.tagName) if peek is not None else None
                 if htmlTag is not None:
                     isClose, tagName = htmlTag
                     if not isClose and tagName in stop.htmlItemTags and not inNestedList:
                         return True
                     if htmlTag in stop.htmlExitTags:
                         if isClose:
+                            # Only exit on a closing tag (`</dl>`, `</ul>`, `</div>`) if no matching tag
+                            # was opened inside this item above `stopDepth`.
                             hasMatch = False
                             for idx in range(stopDepth, nTags):
                                 if tags[idx].startTag.tag == tagName:
@@ -171,31 +201,37 @@ def shouldStopForList(
                             if not hasMatch:
                                 return True
                         elif stopDepth >= nTags:
+                            # Opening exit tag (e.g. `<div>` directly inside `<dl>`) only exits at container depth.
                             return True
         stop = stop.parent
     return False
 
 
 def blankEndsList(s: Stream, blankLineEnd: int, stopAt: ListStop) -> tuple[bool, int]:
-    """Return `(endsList, nextContentPos)` for the blank/comment run starting after `blankLineEnd`."""
+    """Return `(endsList, nextContentPos)` for the blank/comment run starting after `blankLineEnd`.
+
+    Returns `False` when the list continues (sibling item, deeper continuation, or matching close tag)
+    so the blank lines remain inside the list; returns `True` when a non-list line follows so the list
+    closes before the blank lines.
+    """
     chars = s.chars
     length = s.length
+    indent = s.config.indent
     j = nextLinePos(blankLineEnd, length)
     while j < length:
         if (nextAfterComment := html.trySkipCommentOrDoctypeLine(s, j, peekOnly=True)) is not None:
             j = nextAfterComment
             continue
         jEnd = findLineEnd(s, j)
-        jCStart = skipHws(chars, j, jEnd)
+        jCStart, nextAbsIndent = scanLineIndent(chars, j, jEnd, indent)
         if jCStart == jEnd:
             j = nextLinePos(jEnd, length)
             continue
-        nextAbsIndent = prefixCountAt(s, j, s.config.indent)
         if nextAbsIndent < stopAt.baseIndent:
             return True, j
         if nextAbsIndent > stopAt.baseIndent:
             return False, j
-        if matchLineItemType(s, j, jEnd) in stopAt.itemTypes:
+        if matchListItemStart(chars, jCStart, jEnd)[0] in stopAt.itemTypes:
             return False, j
         if (peek := html.peekHtmlTagAt(s, jCStart, jEnd)) is not None:
             isClose, tagName, _ = peek
@@ -234,11 +270,11 @@ def matchHtmlListParent(
     listTag: str,
     baseIndent: int,
     prevNodes: list[ParserNode],
-) -> tuple[bool, tuple[tuple[bool, str], ...], list[EndTag]]:
+) -> _HtmlListParentMatch:
     """Check if `s.openEls` has an open HTML list container matching `listTag` at `>= minTagDepth`.
 
-    Returns `(matched, htmlExitTags, autoCloseEndTags)`. For a direct container match, verifies
-    that the immediately preceding non-whitespace node in `prevNodes` is the container's start tag
+    Returns `_HtmlListParentMatch(matched, htmlExitTags, autoCloseEndTags)`. For a direct container match,
+    verifies that the immediately preceding non-whitespace node in `prevNodes` is the container's start tag
     or a valid sibling item end tag (so an unclosed list left open far earlier in the document
     with intervening `<p>`/`<h4>` content does not swallow an unrelated Markdown list). If an
     unclosed HTML list item (`<li>`, `<dt>`, `<dd>`, optionally containing an unclosed `<p>`) is
@@ -249,7 +285,7 @@ def matchHtmlListParent(
     tags = s.openEls.tags
     n = len(tags)
     if n <= minTagDepth:
-        return False, (), []
+        return _HtmlListParentMatch(False, (), [])
 
     topEntry = tags[-1]
     topTag = topEntry.startTag.tag
@@ -261,22 +297,22 @@ def matchHtmlListParent(
             validPrev = (isinstance(prev, StartTag) and prev.tag == "dl") or (
                 isinstance(prev, EndTag) and prev.tag in ("dt", "dd", "div")
             )
-            exitTags: tuple[tuple[bool, str], ...] = ((True, "dl"), (False, "div"))
+            exitTags = _DL_EXIT_TAGS
         else:
             validPrev = (isinstance(prev, StartTag) and prev.tag == listTag) or (
                 isinstance(prev, EndTag) and prev.tag == "li"
             )
-            exitTags = ((True, listTag),)
+            exitTags = _LIST_EXIT_TAGS[listTag]
         if validPrev:
-            return True, exitTags, []
-        return False, (), []
+            return _HtmlListParentMatch(True, exitTags, [])
+        return _HtmlListParentMatch(False, (), [])
     if listTag == "dl" and n >= minTagDepth + 2 and topTag == "div" and tags[-2].startTag.tag == "dl":
         prev = lastNonWsNode(prevNodes)
         if (isinstance(prev, StartTag) and prev.tag == "div") or (
             isinstance(prev, EndTag) and prev.tag in ("dt", "dd")
         ):
-            return True, ((True, "div"), (True, "dl")), []
-        return False, (), []
+            return _HtmlListParentMatch(True, _DL_DIV_EXIT_TAGS, [])
+        return _HtmlListParentMatch(False, (), [])
 
     # Case 2: Unclosed HTML list item directly inside a matching HTML list container.
     # Only merge as a sibling when not indented deeper than the HTML item (deeper means a sublist).
@@ -287,32 +323,33 @@ def matchHtmlListParent(
     itemTag = itemEntry.startTag.tag
     validItemTags = ("dt", "dd") if listTag == "dl" else ("li",)
     if itemTag not in validItemTags or itemIdx <= minTagDepth:
-        return False, (), []
+        return _HtmlListParentMatch(False, (), [])
 
     parentIdx = itemIdx - 1
     parentEntry = tags[parentIdx]
     parentTag = parentEntry.startTag.tag
     if parentTag == listTag:
-        exitTags = ((True, "dl"), (False, "div")) if listTag == "dl" else ((True, listTag),)
+        exitTags = _LIST_EXIT_TAGS[listTag]
     elif (
         listTag == "dl" and parentIdx > minTagDepth and parentTag == "div" and tags[parentIdx - 1].startTag.tag == "dl"
     ):
-        exitTags = ((True, "div"), (True, "dl"))
+        exitTags = _DL_DIV_EXIT_TAGS
     else:
-        return False, (), []
+        return _HtmlListParentMatch(False, (), [])
 
     itemStart = itemEntry.startTag
+    # Don't merge across stream boundaries (e.g. an outer `<li>` cannot have its indent compared against a substream).
     if itemStart.s is not s:
-        return False, (), []
+        return _HtmlListParentMatch(False, (), [])
     itemIndent = prefixCountAt(s, s.currentLineStart(itemStart.start), s.config.indent)
     if baseIndent > itemIndent:
-        return False, (), []
+        return _HtmlListParentMatch(False, (), [])
 
     endTags: list[EndTag] = []
     while len(tags) > itemIdx:
         entry = s.openEls.popEntry()
         endTags.append(EndTag(tag=entry.startTag.tag))
-    return True, exitTags, endTags
+    return _HtmlListParentMatch(True, exitTags, endTags)
 
 
 def skipBlanksToNextListItem(
@@ -320,29 +357,30 @@ def skipBlanksToNextListItem(
     start: int,
     *,
     baseIndent: int,
-    itemTypes: tuple[str, ...],
+    itemTypes: tuple[ListItemKind, ...],
     htmlItemTags: tuple[str, ...],
     indentChecker: IndentChecker | None,
 ) -> tuple[list[ParserNode], int] | None:
     """Skip blank/comment lines after a closed HTML item if another matching list item follows at `baseIndent`."""
     chars = s.chars
     length = s.length
+    indent = s.config.indent
     j = start
     while j < length:
         if (nextAfterComment := html.trySkipCommentOrDoctypeLine(s, j, peekOnly=True)) is not None:
             j = nextAfterComment
             continue
         jEnd = findLineEnd(s, j)
-        jCStart = skipHws(chars, j, jEnd)
+        jCStart, jAbsIndent = scanLineIndent(chars, j, jEnd, indent)
         if jCStart == jEnd:
             j = nextLinePos(jEnd, length)
             continue
-        if prefixCountAt(s, j, s.config.indent) != baseIndent:
+        if jAbsIndent != baseIndent:
             return None
-        if matchLineItemType(s, j, jEnd) in itemTypes:
+        if matchListItemStart(chars, jCStart, jEnd)[0] in itemTypes:
             break
         peek = html.peekHtmlTagAt(s, jCStart, jEnd)
-        if peek is not None and not peek[0] and peek[1] in htmlItemTags:
+        if peek is not None and not peek.isClose and peek.tagName in htmlItemTags:
             break
         return None
     else:
@@ -427,9 +465,9 @@ def parseHtmlListItem(
     *,
     listStartTag: StartTag,
     baseIndent: int,
-    itemTypes: tuple[str, ...],
+    itemTypes: tuple[ListItemKind, ...],
     htmlItemTags: tuple[str, ...],
-    onMacroNodes: t.Callable[[list[ParserNode], bool], None] | None,
+    onMacroNodes: MacroNodesCallback | None,
     outerStopAt: ListStop | None,
     parseSubBlocks: BlockRecurseFn,
 ) -> tuple[list[ParserNode], int]:
@@ -486,7 +524,7 @@ def parseHtmlListItem(
 
 def parseList(
     s: Stream,
-    firstKind: str,
+    firstKind: ListItemKind,
     firstMatch: re.Match[str],
     firstLineStart: int,
     *,
@@ -494,7 +532,7 @@ def parseList(
     minTagDepth: int,
     prevNodes: list[ParserNode],
     indentChecker: IndentChecker | None,
-    onMacroNodes: t.Callable[[list[ParserNode], bool], None] | None,
+    onMacroNodes: MacroNodesCallback | None,
     outerStopAt: ListStop | None,
     parseSubBlocks: BlockRecurseFn,
 ) -> tuple[list[ParserNode], int]:
@@ -505,7 +543,7 @@ def parseList(
     also accepts interleaved HTML `<li>`/`<dt>`/`<dd>` items at `baseIndent`.
     """
     if firstKind == "bulleted":
-        itemTypes: tuple[str, ...] = ("bulleted",)
+        itemTypes: tuple[ListItemKind, ...] = ("bulleted",)
         htmlItemTags: tuple[str, ...] = ("li",)
         listTag = "ul"
         listAttrs: dict[str, str] = {}
@@ -551,7 +589,7 @@ def parseList(
     length = s.length
     indent = s.config.indent
 
-    curKind: str | None = firstKind
+    curKind: ListItemKind | None = firstKind
     curMatch: re.Match[str] | None = firstMatch
     curHtmlTag: str | None = None
     curLineNum = listLineNum
@@ -610,10 +648,9 @@ def parseList(
         if i >= length:
             break
         nextEnd = findLineEnd(s, i)
-        nextCStart = skipHws(chars, i, nextEnd)
+        nextCStart, nextAbsIndent = scanLineIndent(chars, i, nextEnd, indent)
         if nextCStart == nextEnd:
             break
-        nextAbsIndent = prefixCountAt(s, i, indent)
         if nextAbsIndent != baseIndent:
             break
         nextKind, nextMatch = matchListItemStart(chars, nextCStart, nextEnd)
@@ -625,10 +662,10 @@ def parseList(
             continue
         if not hasHtmlContainer:
             peek = html.peekHtmlTagAt(s, nextCStart, nextEnd)
-            if peek is not None and not peek[0] and peek[1] in htmlItemTags:
+            if peek is not None and not peek.isClose and peek.tagName in htmlItemTags:
                 curKind = None
                 curMatch = None
-                curHtmlTag = peek[1]
+                curHtmlTag = peek.tagName
                 continue
         break
 

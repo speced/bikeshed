@@ -11,11 +11,6 @@ from .. import messages as m
 from ..translate import _t
 from . import keys, parsers
 
-if t.TYPE_CHECKING:
-
-    class DurationT:
-        pass
-
 
 class MetadataManager:
     @property
@@ -644,6 +639,8 @@ def canonicalizeExpiryDate(base: date, expires: timedelta | datetime | date | No
         return expires.date()
     if isinstance(expires, date):
         return expires
+    # Lazy-imported only for ISO-8601 `Duration` (e.g. `Expires: P3M`); stdlib types exit above
+    # without paying `isodate` import cost (ruff TID253).
     from isodate import Duration
 
     if isinstance(expires, Duration):

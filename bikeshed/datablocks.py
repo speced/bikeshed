@@ -32,38 +32,53 @@ class _TextSlot:
     parts: list[str | None]
 
 
+class _TextSegment(t.NamedTuple):
+    slot: _TextSlot
+    partIdx: int
+
+
 @dataclass(slots=True)
 class _DomLine:
     """One logical line spanning one or more text slots and tags inside an element."""
 
     hasOpenTag: bool = False
     hasCloseTag: bool = False
-    segments: list[tuple[_TextSlot, int]] = field(default_factory=list)
+    segments: list[_TextSegment] = field(default_factory=list)
     # First text segment on the line if no tag preceded it; None means the line starts with a tag (indent 0).
-    leadingSegment: tuple[_TextSlot, int] | None = None
+    leadingSegment: _TextSegment | None = None
+
+
+@dataclass(slots=True)
+class _RawDefValue:
+    lineNum: int
+    text: str
 
 
 _LEADING_INDENT_RE = re.compile(r"([ \t]+)(.*)")
 
 
+def _applyDataBlock(
+    doc: t.SpecT,
+    el: t.ElementT,
+    blockType: str,
+    customOpaqueElements: frozenset[str],
+    atomicTags: frozenset[str],
+) -> None:
+    el.removeAttr("bs-datablock-type")
+    transform = _BLOCK_TYPES.get(blockType)
+    if transform is None:
+        m.die(f"Unknown datablock type '{blockType}'.", el=el)
+        return
+    blockData = el.children[0] if el.children and isinstance(el.children[0], str) else ""
+    newEl = transform(blockData, el, doc)
+    if newEl is not None:
+        el.replaceWith(newEl)
+        _transformDataBlocksInSubtree(doc, newEl, customOpaqueElements, atomicTags)
+    else:
+        el.remove()
+
+
 def transformDataBlocks(doc: t.SpecT, tree: t.SpecT | t.ElementT) -> None:
-    blockTypes: dict[str, TransformFuncT] = {
-        "simpledef": transformSimpleDef,
-        "propdef": transformPropdef,
-        "descdef": transformDescdef,
-        "elementdef": transformElementdef,
-        "argumentdef": transformArgumentdef,
-        "railroad": transformRailroad,
-        "biblio": transformBiblio,
-        "anchors": transformAnchors,
-        "link-defaults": transformLinkDefaults,
-        "ignored-specs": transformIgnoredSpecs,
-        "info": transformInfo,
-        "highlight-grammar": transformHighlightGrammar,
-        "include": transformInclude,
-        "include-code": transformIncludeCode,
-        "include-raw": transformIncludeRaw,
-    }
     root = tree if h.isElement(tree) else tree.document
     customOpaqueElements = frozenset(doc.md.opaqueElements) - h.DEFAULT_OPAQUE_ELEMENTS
     atomicTags = h.DEFAULT_OPAQUE_ELEMENTS | customOpaqueElements
@@ -83,57 +98,38 @@ def transformDataBlocks(doc: t.SpecT, tree: t.SpecT | t.ElementT) -> None:
                 continue
             blockType = el.get("bs-datablock-type")
             if blockType is not None:
-                el.removeAttr("bs-datablock-type")
-                if blockType not in blockTypes:
-                    m.die(f"Unknown datablock type '{blockType}'.", el=el)
-                    continue
-                blockData = el.children[0] if el.children and isinstance(el.children[0], str) else ""
-                newEl = blockTypes[blockType](blockData, el, doc)
-                if newEl is not None:
-                    el.replaceWith(newEl)
-                    _transformDataBlocksInSubtree(doc, newEl, blockTypes, customOpaqueElements, atomicTags)
-                else:
-                    el.remove()
+                _applyDataBlock(doc, el, blockType, customOpaqueElements, atomicTags)
             elif el.tag == "pre":
                 transformPre(el, atomicTags)
             elif el.tag in customOpaqueElements:
                 transformOpaque(el, atomicTags)
         return
 
-    _transformDataBlocksInSubtree(doc, root, blockTypes, customOpaqueElements, atomicTags)
+    _transformDataBlocksInSubtree(doc, root, customOpaqueElements, atomicTags)
 
 
 def _transformDataBlocksInSubtree(
     doc: t.SpecT,
     parent: t.ElementT,
-    blockTypes: dict[str, TransformFuncT],
     customOpaqueElements: frozenset[str],
     atomicTags: frozenset[str],
 ) -> None:
     for el in parent.elementChildren():
         blockType = el.get("bs-datablock-type")
         if blockType is not None:
-            el.removeAttr("bs-datablock-type")
-            if blockType not in blockTypes:
-                m.die(f"Unknown datablock type '{blockType}'.", el=el)
-                continue
-            blockData = el.children[0] if el.children and isinstance(el.children[0], str) else ""
-            newEl = blockTypes[blockType](blockData, el, doc)
-            if newEl is not None:
-                el.replaceWith(newEl)
-                _transformDataBlocksInSubtree(doc, newEl, blockTypes, customOpaqueElements, atomicTags)
-            else:
-                el.remove()
+            _applyDataBlock(doc, el, blockType, customOpaqueElements, atomicTags)
         else:
             if el.tag == "pre":
                 transformPre(el, atomicTags)
             elif el.tag in customOpaqueElements:
                 transformOpaque(el, atomicTags)
-            _transformDataBlocksInSubtree(doc, el, blockTypes, customOpaqueElements, atomicTags)
+            _transformDataBlocksInSubtree(doc, el, customOpaqueElements, atomicTags)
 
 
 def transformPre(el: t.ElementT, atomicTags: frozenset[str]) -> None:
-    # Removes empty initial lines and shared indent, unwrapping outer <code> wrapper(s).
+    # Removes empty initial lines and shared indent, treating a leading `<code>` wrapper as
+    # transparent (and dropping trailing whitespace after `</code>`, which is safe to pop directly
+    # from `el.children` because text nodes are not tracked in DocumentIndex or sibling links).
     children = el.children
     unwrapOuterCode = bool(children) and h.isElement(children[0]) and children[0].tag == "code"
     if (
@@ -170,19 +166,22 @@ def dedentElement(
     """
     Dedents `el` in place on the DOM without serializing/reparsing HTML.
     Optionally strips leading blank lines (returning the count removed),
-    expands leading tabs to `tabSize` spaces, and removes the smallest shared indent.
+    expands leading tabs to `tabSize` spaces (2 by historical Bikeshed `<pre>` convention),
+    and removes the smallest shared indent.
     """
     # Fast path when `el` contains only plain text (no child elements).
     children = el.children
     if not children:
+        # Match historical `"".split("\n") == [""]` stripping 1 empty line when `stripLeadingBlankLines` is True.
         return 1 if stripLeadingBlankLines else 0
     if len(children) == 1 and isinstance(children[0], str):
         lines = children[0].split("\n")
         lineNumAdjustment = 0
         if stripLeadingBlankLines:
-            while lines and lines[0].strip() == "":
+            while lineNumAdjustment < len(lines) and lines[lineNumAdjustment].strip() == "":
                 lineNumAdjustment += 1
-                lines = lines[1:]
+            if lineNumAdjustment:
+                lines = lines[lineNumAdjustment:]
         lines = removeIndent(lines, tabSize)
         joined = "\n".join(lines) if lines else ""
         if joined:
@@ -202,14 +201,16 @@ def dedentElement(
         slot = _TextSlot(parent, childIdx, parts)
         slots.append(slot)
         curLine = domLines[-1]
-        curLine.segments.append((slot, 0))
+        firstSeg = _TextSegment(slot, 0)
+        curLine.segments.append(firstSeg)
         if not curLine.hasOpenTag and not curLine.hasCloseTag and curLine.leadingSegment is None:
-            curLine.leadingSegment = (slot, 0)
+            curLine.leadingSegment = firstSeg
         for partIdx in range(1, len(parts)):
+            seg = _TextSegment(slot, partIdx)
             domLines.append(
                 _DomLine(
-                    segments=[(slot, partIdx)],
-                    leadingSegment=(slot, partIdx),
+                    segments=[seg],
+                    leadingSegment=seg,
                 ),
             )
 
@@ -412,7 +413,7 @@ def transformPropdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | No
             th.wrapContents(h.E.a({"href": "https://www.w3.org/TR/css-values/#percentages"}))
         elif key == "Computed value":
             th.wrapContents(h.E.a({"href": "https://www.w3.org/TR/css-cascade/#computed"}))
-        elif key in ("Animatable", "Animation type"):
+        elif key == "Animation type":
             th.wrapContents(h.E.a({"href": "https://www.w3.org/TR/web-animations/#animation-type"}))
         elif key == "Canonical order":
             th.wrapContents(h.E.a({"href": "https://www.w3.org/TR/cssom/#serializing-css-values"}))
@@ -610,7 +611,7 @@ def parseDefBlock(
     # Parses a 'def block' (lines of key:val pairs)
     # Returns an OrderedDict mapping keys to parsed DOM node fragments.
     # Concatenates values (with a newline) from lines with the same key
-    vals: OrderedDict[str, tuple[int, str]] = OrderedDict()
+    vals: dict[str, _RawDefValue] = {}
     startLine = h.parseLineNumber(el) or 1
     lines = data.split("\n")
     if lines[0].strip() == "":
@@ -641,7 +642,7 @@ def parseDefBlock(
                 key = lastKey
                 val = line.strip()
             else:
-                name = vals["Name"][1] if "Name" in vals else "???"
+                name = vals["Name"].text if "Name" in vals else "???"
                 m.die(f"Incorrectly formatted {type} line for '{name}':\n{line}", lineNum=lineNum)
                 continue
         else:
@@ -651,15 +652,20 @@ def parseDefBlock(
             lastKey = key
             val = (match.group(2) or "").strip()
         if key in vals:
-            vals[key] = (vals[key][0], vals[key][1] + "\n" + val)
+            vals[key].text += "\n" + val
         else:
-            vals[key] = (lineNum, val)
+            vals[key] = _RawDefValue(lineNum, val)
     retVals: OrderedDict[str, DefBlockEntry] = OrderedDict()
     keyConfig = h.ParseConfig.fromSpec(doc, "the line's key (before the colon)")
     valConfig = h.ParseConfig.fromSpec(doc, "the line's value (after the colon)")
+    # `Value`/`New values` cells contain CSS value-definition grammar, so enable `inProd` shorthands.
     prodValConfig = replace(valConfig, inProd=True)
-    for rawKey, (lineNum, val) in vals.items():
+    for rawKey, rawVal in vals.items():
+        lineNum = rawVal.lineNum
+        val = rawVal.text
         keyNodes = _parseToNodes(rawKey, keyConfig, startLine=lineNum, context=el)
+        # Prefer the post-parsed text (e.g. expanded text macros or unescaped entities) as the
+        # canonical dict key when it parses to a single unique plain-text node.
         dictKey = (
             keyNodes[0]
             if len(keyNodes) == 1 and isinstance(keyNodes[0], str) and keyNodes[0] not in retVals
@@ -1116,6 +1122,25 @@ def transformIncludeRaw(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT |
     return ret
 
 
+_BLOCK_TYPES: dict[str, TransformFuncT] = {
+    "simpledef": transformSimpleDef,
+    "propdef": transformPropdef,
+    "descdef": transformDescdef,
+    "elementdef": transformElementdef,
+    "argumentdef": transformArgumentdef,
+    "railroad": transformRailroad,
+    "biblio": transformBiblio,
+    "anchors": transformAnchors,
+    "link-defaults": transformLinkDefaults,
+    "ignored-specs": transformIgnoredSpecs,
+    "info": transformInfo,
+    "highlight-grammar": transformHighlightGrammar,
+    "include": transformInclude,
+    "include-code": transformIncludeCode,
+    "include-raw": transformIncludeRaw,
+}
+
+
 def parseInfoTree(lines: list[str], lineNum: int | None = 0) -> InfoTreeT:
     # Parses sets of info, which can be arranged into trees.
     # Each info is a set of key/value pairs, semicolon-separated:
@@ -1135,17 +1160,19 @@ def parseInfoTree(lines: list[str], lineNum: int | None = 0) -> InfoTreeT:
     # Starting a line with # will comment it out.
 
     lines = removeCommentLines(lines)
-    # Strip any shared base indent without prematurely expanding tabs.
+    # Strip any shared base indent without prematurely expanding tabs (longest common prefix
+    # equals the LCP of the lexicographically smallest and largest non-empty indent strings).
     indents = [t.cast("t.Match", re.match(r"[ \t]*", line)).group(0) for line in lines if line.strip() != ""]
     if indents:
-        shortest, longest = min(indents), max(indents)
+        first, last = min(indents), max(indents)
         prefixLen = 0
-        while prefixLen < len(shortest) and shortest[prefixLen] == longest[prefixLen]:
+        while prefixLen < len(first) and first[prefixLen] == last[prefixLen]:
             prefixLen += 1
         if prefixLen:
-            commonPrefix = shortest[:prefixLen]
+            commonPrefix = first[:prefixLen]
             lines = [line[prefixLen:] if line.startswith(commonPrefix) else "" for line in lines]
         elif all(indents):
+            # All lines are indented but mix leading tabs and spaces; fall back to 4-space tab expansion.
             lines = removeIndent(lines, 4)
 
     def extendData(datas: InfoTreeT, infoLevels: InfoTreeT) -> None:
@@ -1231,25 +1258,15 @@ def removeCommentLines(lines: list[str]) -> list[str]:
     return lines
 
 
-def removeBlankLines(lines: list[str]) -> list[str]:
-    # removes lines that are blank (save for possibly whitespace)
-    ret = []
-    for line in lines:
-        if line.strip() == "":
-            continue
-        ret.append(line)
-    return ret
-
-
 def removeIndent(lines: list[str], tabSize: int) -> list[str]:
     # Finds the smallest indent from non-WS lines,
     # and removes it from all lines.
-    minIndentSize = 1000
+    minIndentSize: int | None = None
     for i, line in enumerate(lines):
         if line.strip() == "":
             lines[i] = ""
             continue
-        match = re.match(r"([ \t]+)(.*)", line)
+        match = _LEADING_INDENT_RE.match(line)
         if not match:
             minIndentSize = 0
             continue
@@ -1258,8 +1275,8 @@ def removeIndent(lines: list[str], tabSize: int) -> list[str]:
             indent = indent.replace("\t", " " * tabSize)
             lines[i] = indent + match[2]
         indentSize = len(indent)
-        minIndentSize = min(minIndentSize, indentSize)
-    if minIndentSize in (0, 1000):
+        minIndentSize = indentSize if minIndentSize is None else min(minIndentSize, indentSize)
+    if minIndentSize is None or minIndentSize == 0:
         # nothing to remove
         return lines
     minIndent = " " * minIndentSize

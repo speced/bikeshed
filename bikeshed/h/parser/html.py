@@ -114,8 +114,11 @@ ATTR_SHORTCUTS = {
 _ASCII_TAGNAME_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9._-]*")
 _HTML_TAG_PEEK_RE = re.compile(r"<(/?)([a-zA-Z][a-zA-Z0-9._-]*)")
 _ASCII_ATTRNAME_RE = re.compile(r"[a-zA-Z0-9._:-]+")
-_ASCII_ATTRNAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-")
-_WHITESPACE_RE = re.compile(r"[\t\n\x0c ]+")
+# U+00B7 (MIDDLE DOT) is the lowest non-ASCII XML NameChar accepted by `preds.isTagnameChar()`,
+# so any char below it not matched by the ASCII regex cannot extend a tag or attribute name.
+_MIN_NON_ASCII_NAME_CHAR = "\xb7"
+# Characters allowed immediately after an opening tag name in `peekHtmlTagAt()` (`[` starts an attr-list macro).
+_TAG_PEEK_FOLLOW_CHARS = frozenset(" \t\n\x0c>/[")
 _UNQUOTED_ATTR_STOP_RE = re.compile(r"[\t\n\x0c >\"'<`&]")
 _SVG_DOCTYPE_RE = re.compile(r"\s+svg(?![\w-])", re.I)
 _DATABLOCK_PRE_STOP_RE = re.compile(r"</pre>|&")
@@ -126,8 +129,16 @@ _BS_MACRO_SCAN_RE = re.compile(
 _BS_MACRO_CLOSE_TAG_RES: dict[str, t.Pattern] = {
     tag: re.compile(rf"</{tag}>", re.I) for tag in ("script", "style", "xmp", "pre")
 }
-metadataPreEndRe = re.compile(r"</pre>(.*)")
-metadataXmpEndRe = re.compile(r"</xmp>(.*)")
+_METADATA_PRE_END_RE = re.compile(r"</pre>(.*)")
+_METADATA_XMP_END_RE = re.compile(r"</xmp>(.*)")
+
+
+class HtmlTagPeek(t.NamedTuple):
+    """Read-only peek result from `peekHtmlTagAt()`."""
+
+    isClose: bool
+    tagName: str
+    afterName: int
 
 
 def isDatablock(tag: StartTag, loc: str) -> str | None:
@@ -171,7 +182,7 @@ def parseStartTag(
     if match is None:
         return Err(start)
     i = match.end()
-    if i < length and chars[i] >= "\xb7":
+    if i < length and chars[i] >= _MIN_NON_ASCII_NAME_CHAR:
         while i < length and preds.isTagnameChar(chars[i]):
             i += 1
     tagname = chars[nameStart:i].lower()
@@ -256,6 +267,10 @@ def parseStartTag(
     return Err(start)
 
 
+# Common HTML attributes that can never be Bikeshed shortcuts, allowing single-attr tags to skip
+# `canonicalizeShortcuts()`. Invariant: every entry must stay disjoint from `ATTR_SHORTCUTS`,
+# `config.dfnTypes`, `config.linkTypes`, and contextual attrs (`for`, `lt`, `data-lt`, `link-type`,
+# `data-link-type`, `type`).
 _NON_SHORTCUT_ATTRS = frozenset(
     (
         "class",
@@ -282,6 +297,9 @@ def canonicalizeShortcuts(tag: str, attrs: dict[str, str], s: Stream, start: int
         return
     if len(attrs) == 1 and next(iter(attrs)) in _NON_SHORTCUT_ATTRS:
         return
+    # NOTE: Ordering matters below — `ATTR_SHORTCUTS` renames (`ignore` -> `bs-ignore`,
+    # `attribute-info` -> `bs-attribute-info`, etc.) and `dfnTypes` expansion (`data-dfn-type`)
+    # must run before the contextual `for` checks at the bottom.
     toRename: list[tuple[str, str]] | None = None
     for oldAttr in attrs:
         if (newAttr := ATTR_SHORTCUTS.get(oldAttr)) is not None:
@@ -295,7 +313,7 @@ def canonicalizeShortcuts(tag: str, attrs: dict[str, str], s: Stream, start: int
 
     # Some of these attrs conflict with existing real attributes on some elements.
     # Instead, limit the search/transforms to the relevant elements.
-    if tag in ("dfn", "h2", "h3", "h4", "h5", "h6"):
+    if tag in config.dfnElements:
         for dfnType, val in attrs.items():
             if dfnType in config.dfnTypes:
                 if val == "":
@@ -356,7 +374,7 @@ def parseTagName(s: Stream, start: int) -> ResultT[str]:
         return Err(start)
     end = match.end()
     length = s.length
-    if end < length and chars[end] >= "\xb7":
+    if end < length and chars[end] >= _MIN_NON_ASCII_NAME_CHAR:
         while end < length and preds.isTagnameChar(chars[end]):
             end += 1
     return Ok(chars[start:end].lower(), end)
@@ -367,8 +385,9 @@ def parseAttributeList(s: Stream, start: int) -> ResultT[dict[str, str]]:
     chars = s.chars
     length = s.length
     wsChars = preds.WHITESPACE_CHARS
-    asciiAttrChars = _ASCII_ATTRNAME_CHARS
+    asciiAttrChars = preds.ASCII_ATTRNAME_CHARS
     asciiAttrMatch = _ASCII_ATTRNAME_RE.match
+    minNonAscii = _MIN_NON_ASCII_NAME_CHAR
     rawHtml = s.config.rawHtml
     i = start
     while i < length and chars[i] in wsChars:
@@ -380,7 +399,7 @@ def parseAttributeList(s: Stream, start: int) -> ResultT[dict[str, str]]:
 
         # Macros are allowed in attr list context, *if* they expand to an attribute list.
         if not rawHtml and ch == "[":
-            macroAttrs, i, _ = macros.parseMacroToAttrs(s, i, parseAttributeList, parseWhitespace)
+            macroAttrs, i, _ = macros.parseMacroToAttrs(s, i, parseAttributeList)
             if macroAttrs is None:
                 break
             macroName = chars[startAttr:i]
@@ -392,18 +411,16 @@ def parseAttributeList(s: Stream, start: int) -> ResultT[dict[str, str]]:
                     )
                     continue
                 attrs[k] = v
-        elif ch in asciiAttrChars or (ch >= "\xb7" and preds.isAttrNameChar(ch)):
+        else:
+            # Fast path for common ASCII boolean attributes and entity-free quoted attributes;
+            # non-ASCII names, unquoted values, and entity-containing values fall back to `parseAttribute()`.
+            attrName: str | None = None
+            attrValue = ""
             if ch in asciiAttrChars:
                 match = asciiAttrMatch(chars, i)
                 assert match is not None
                 nameEnd = match.end()
-                if nameEnd < length and chars[nameEnd] >= "\xb7":
-                    attr, i, _ = parseAttribute(s, i)
-                    if attr is None:
-                        break
-                    attrName, attrValue = attr
-                else:
-                    attrName = chars[i:nameEnd]
+                if nameEnd >= length or chars[nameEnd] < minNonAscii:
                     j = nameEnd
                     while j < length and chars[j] in wsChars:
                         j += 1
@@ -416,28 +433,22 @@ def parseAttributeList(s: Stream, start: int) -> ResultT[dict[str, str]]:
                             vStart = j + 1
                             qEnd = chars.find(qCh, vStart)
                             if qEnd != -1 and chars.find("&", vStart, qEnd) == -1:
+                                attrName = chars[i:nameEnd]
                                 attrValue = chars[vStart:qEnd]
                                 i = qEnd + 1
-                            else:
-                                attr, i, _ = parseAttribute(s, i)
-                                if attr is None:
-                                    break
-                                attrName, attrValue = attr
-                        else:
-                            attr, i, _ = parseAttribute(s, i)
-                            if attr is None:
-                                break
-                            attrName, attrValue = attr
                     else:
-                        attrValue = ""
+                        attrName = chars[i:nameEnd]
                         i = nameEnd
-            else:
+            elif ch < minNonAscii or not preds.isAttrNameChar(ch):
+                break
+            if attrName is None:
                 attr, i, _ = parseAttribute(s, i)
                 if attr is None:
                     break
                 attrName, attrValue = attr
             if attrName in attrs:
                 if rawHtml:
+                    # Per HTML5, keep the first occurrence of duplicate attributes in raw HTML mode.
                     wsStart = i
                     while i < length and chars[i] in wsChars:
                         i += 1
@@ -449,14 +460,11 @@ def parseAttributeList(s: Stream, start: int) -> ResultT[dict[str, str]]:
             if not rawHtml and "[" in attrValue:
                 attrValue = macros.replaceMacrosInText(
                     text=attrValue,
-                    macros=s.config.macros,
                     s=s,
                     start=i,
                     context=f"attribute {attrName}='...'",
                 )
             attrs[attrName] = attrValue
-        else:
-            break
 
         wsStart = i
         while i < length and chars[i] in wsChars:
@@ -484,7 +492,7 @@ def parseAttribute(s: Stream, start: int) -> ResultT[tuple[str, str]]:
     length = s.length
     match = _ASCII_ATTRNAME_RE.match(chars, start)
     i = match.end() if match else start
-    if i < length and chars[i] >= "\xb7":
+    if i < length and chars[i] >= _MIN_NON_ASCII_NAME_CHAR:
         while i < length and preds.isAttrNameChar(chars[i]):
             i += 1
     if i == start:
@@ -538,10 +546,12 @@ def parseQuotedAttrValue(s: Stream, start: int) -> ResultT[str]:
             i = ampIndex + 1
         else:
             val += printChAsCharRef(ch)
-        endIndex = chars.find(endChar, i)
-        if endIndex == -1:
-            m.die("Quoted attribute was never closed", lineNum=s.loc(start))
-            return Err(start)
+        # Re-find the closing quote if a `&bs";` / `&bs';` escape consumed the previous `endIndex`.
+        if i > endIndex:
+            endIndex = chars.find(endChar, i)
+            if endIndex == -1:
+                m.die("Quoted attribute was never closed", lineNum=s.loc(start))
+                return Err(start)
         ampIndex = chars.find("&", i, endIndex)
         if ampIndex == -1:
             return Ok(val + chars[i:endIndex], endIndex + 1)
@@ -612,14 +622,14 @@ def parseCharRef(s: Stream, start: int, context: CharRefContext) -> ResultT[str 
     i = start + 1
 
     if s.slice(i, i + 2) == "bs":
-        bsEscape, i, _ = s.skipToSameLine(i, ";")
-        i += 1
+        bsEscape, endI, _ = s.skipToSameLine(i, ";")
         if bsEscape is None:
             m.die(
                 "Saw the start of an &bs...; escape, but couldn't find the ending semicolon. If this wasn't intended, escape the & with &amp;",
                 lineNum=s.loc(start),
             )
-            return Ok(SafeText.fromStream(s, start, i), i)
+            return Ok(SafeText.fromStream(s, start, start + 3), start + 3)
+        i = endI + 1
         if len(bsEscape) == 3 and bsEscape[2] in "`~!@#$%^&*()-_=+[]{}\\|:'\"<>,./?":
             return Ok(bsEscape[2], i)
         elif len(bsEscape) == 2 and s.slice(start, start + 5) == "&bs;;":
@@ -655,10 +665,11 @@ def parseCharRef(s: Stream, start: int, context: CharRefContext) -> ResultT[str 
             m.die(f"Character reference '{s.slice(start, i)}' didn't end in ;.", lineNum=s.loc(start))
             return Ok(SafeText.fromStream(s, start, i), i)
         i += 1
-        if s.slice(start, i) not in charRefs:
-            m.die(f"'{s.slice(start, i)} isn't a valid character reference.", lineNum=s.loc(start))
+        ref = s.slice(start, i)
+        if (resolved := charRefs.get(ref)) is None:
+            m.die(f"'{ref} isn't a valid character reference.", lineNum=s.loc(start))
             return Ok(SafeText.fromStream(s, start, i), i)
-        return Ok(charRefs[s.slice(start, i)], i)
+        return Ok(resolved, i)
     elif s[i] == "#":
         i += 1
         isHex = s[i] in ("x", "X")
@@ -698,15 +709,6 @@ def parseCharRef(s: Stream, start: int, context: CharRefContext) -> ResultT[str 
         return Ok(chr(cp), i)
     else:
         return Err(start)
-
-
-def parseWhitespace(s: Stream, start: int) -> ResultT[bool]:
-    """Consume one or more HTML ASCII whitespace characters at `start`."""
-    if start >= s.length or s.chars[start] not in preds.WHITESPACE_CHARS:
-        return Err(start)
-    match = _WHITESPACE_RE.match(s.chars, start)
-    assert match is not None
-    return Ok(True, match.end())
 
 
 def parseEndTag(s: Stream, start: int) -> ResultT[EndTag]:
@@ -775,14 +777,15 @@ def parseComment(s: Stream, start: int) -> ResultT[Comment]:
             m.die("Hit EOF in the middle of a comment.", lineNum=s.loc(start))
             return Err(start)
         i = dashIndex
-        if s.slice(i, i + 3) == "-->":
+        if s.chars.startswith("-->", i):
             return Ok(
                 Comment.fromStream(s, start, i + 3, s.slice(dataStart, i)),
                 i + 3,
             )
-        if s.slice(i, i + 4) == "--!>":
+        if s.chars.startswith("--!>", i):
             m.die("Malformed comment - don't use a ! at the end.", lineNum=s.loc(start))
             return Err(start)
+        # Step by 1 (not 2) so `--->` matches `-->` at `dashIndex + 1`.
         i += 1
 
 
@@ -798,6 +801,7 @@ def parseDoctype(s: Stream, start: int) -> ResultT[Doctype]:
         end = len(s)
     else:
         end = endIndex + 1
+        # Check `startLine`/`colOffset` too because blockquote/macro substreams begin at local offset 0 mid-document.
         if start != 0 or s.startLine != 1 or s.colOffset(0) != 0:
             if _SVG_DOCTYPE_RE.match(s.slice(start + 9, endIndex)):
                 m.die(
@@ -810,8 +814,8 @@ def parseDoctype(s: Stream, start: int) -> ResultT[Doctype]:
     return Ok(node, end)
 
 
-def peekHtmlTagAt(s: Stream, cStart: int, lineEnd: int) -> tuple[bool, str, int] | None:
-    """Read-only peek returning `(isClose, lowerTagName, afterName)` if `cStart` begins an HTML tag, else `None`."""
+def peekHtmlTagAt(s: Stream, cStart: int, lineEnd: int) -> HtmlTagPeek | None:
+    """Read-only peek returning `HtmlTagPeek(isClose, lowerTagName, afterName)` if `cStart` begins an HTML tag, else `None`."""
     chars = s.chars
     if cStart >= lineEnd or chars[cStart] != "<":
         return None
@@ -828,14 +832,14 @@ def peekHtmlTagAt(s: Stream, cStart: int, lineEnd: int) -> tuple[bool, str, int]
         if closePos >= lineEnd or chars[closePos] != ">":
             return None
     else:
-        if nextCh not in (" ", "\t", "\n", "\x0c", ">", "/", "["):
+        if nextCh not in _TAG_PEEK_FOLLOW_CHARS:
             return None
         # Avoid mistaking <org/repo#123> repository links for HTML tags.
         if nextCh == "/":
             gt = chars.find(">", afterName, lineEnd)
             if gt != -1 and "#" in chars[afterName:gt]:
                 return None
-    return isClose, match.group(2).lower(), afterName
+    return HtmlTagPeek(isClose, match.group(2).lower(), afterName)
 
 
 def trySkipCommentOrDoctypeAt(
@@ -863,6 +867,7 @@ def trySkipCommentOrDoctypeAt(
                 return None
             if chars.startswith("--!>", dashIdx):
                 return None
+            # Step by 1 so `--->` matches `-->` at `dashIdx + 1`.
             idx = dashIdx + 1
     if chars[cStart : cStart + 9].lower() == "<!doctype":
         gtIdx = chars.find(">", cStart + 9)
@@ -872,6 +877,7 @@ def trySkipCommentOrDoctypeAt(
         afterLineEnd = findLineEnd(s, afterDt)
         if skipHws(chars, afterDt, afterLineEnd) == afterLineEnd:
             if not peekOnly:
+                # Invoked solely to report invalid/non-leading/SVG doctype errors.
                 parseDoctype(s, cStart)
             return nextLinePos(afterLineEnd, length)
     return None
@@ -913,15 +919,14 @@ def _skipFencedCodeBlockInScan(chars: str, length: int, fence: str, afterFence: 
         nextLineEnd = chars.find("\n", scanPos)
         if nextLineEnd == -1:
             nextLineEnd = length
-        cPos = scanPos
-        while cPos < nextLineEnd and chars[cPos] in (" ", "\t"):
-            cPos += 1
+        cPos = skipHws(chars, scanPos, nextLineEnd)
         if chars.startswith(fence, cPos):
             fEnd = cPos + len(fence)
             while fEnd < nextLineEnd and chars[fEnd] == fenceChar:
                 fEnd += 1
             return fEnd
         scanPos = nextLineEnd + 1
+    # Unclosed fence: resume after the opener so `parseBsMacroToEnd` still finds a later `</bs-macro>`.
     return afterFence
 
 
@@ -970,6 +975,7 @@ def parseBsMacroToEnd(s: Stream, start: int, startTag: StartTag) -> ResultT[str]
                 pos = qPos
             else:
                 closeMatch = _BS_MACRO_CLOSE_TAG_RES[tagName].search(chars, qPos)
+                # If unclosed, fall back to `qPos` instead of swallowing to EOF so `</bs-macro>` can still match.
                 pos = closeMatch.end() if closeMatch is not None else qPos
 
 
@@ -1009,7 +1015,7 @@ def parseTitleToEnd(s: Stream, start: int) -> ResultT[str]:
 
 
 def parseDatablockPreToEnd(s: Stream, start: int) -> ResultT[str]:
-    """Read a datablock `<pre>` body through `</pre>`, normalizing named HTML entities to numeric ones for LXML."""
+    """Read a datablock `<pre>` body through `</pre>`, normalizing named HTML entities to numeric ones for `unescapeHtml()`/`TreeBuilder`."""
     i = start
     val = ""
     startSeg = i
@@ -1045,17 +1051,15 @@ def parseMetadataBlockToEnd(s: Stream, start: int, startTag: StartTag, i: int) -
         # on the left margin, completely unindented.
         return Err(start)
     line, i, _ = s.skipToNextLine(i)
-    assert line is not None
     if line.strip() != "":
         m.die("Significant text on the same line as the metadata start tag isn't allowed.", lineNum=s.loc(start))
     contents = line
-    endPattern = metadataPreEndRe if startTag.tag == "pre" else metadataXmpEndRe
+    endPattern = _METADATA_PRE_END_RE if startTag.tag == "pre" else _METADATA_XMP_END_RE
     while True:
         if s.eof(i):
             m.die("Hit EOF while trying to parse a metadata block.", lineNum=s.loc(start))
             break
         line, i, _ = s.skipToNextLine(i)
-        assert line is not None
         match = endPattern.match(line)
         if not match:
             contents += line

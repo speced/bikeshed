@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import re
 
 from ... import config, t
@@ -22,12 +21,8 @@ if t.TYPE_CHECKING:
 # Characters used by the [...]-type autolinks, inside of the bracket.
 BRACKET_AUTOLINK_CHARS = "=$:[]^"
 
-AUTOLINK_DFN_RE = re.compile(r".*?(?=\||=])", flags=re.DOTALL)
-AUTOLINK_ABSTRACT_RE = re.compile(r".*?(?=\||\$])", flags=re.DOTALL)
+# Leading `:?` handles HTTP/2 pseudo-headers like `[: :authority :]` / `[::authority:]`.
 AUTOLINK_HEADER_RE = re.compile(r":?.*?(?=\||:])", flags=re.DOTALL)
-AUTOLINK_IDL_RE = re.compile(r".*?(?=\||}})", flags=re.DOTALL)
-AUTOLINK_CDDL_RE = re.compile(r".*?(?=\||\^})", flags=re.DOTALL)
-AUTOLINK_ELEMENT_RE = re.compile(r".*?(?=\||}>)", flags=re.DOTALL)
 SHORTHAND_VARIABLE_RE = re.compile(r"\|(\w(?:[\w\s-]*\w)?)\|")
 
 _LINK_HTML_ESCAPE_RE = re.compile(r"&[\w\d#]+;")
@@ -46,118 +41,50 @@ AUTOLINK_SECTION_RE = re.compile(
 )
 
 
-@dataclasses.dataclass(slots=True)
-class LinkData:
-    """Parsed metadata (`lt`, optional `for`, optional `type`) from the target section of an autolink shorthand."""
-
-    lt: str
-    lfor: str | None = None
-    ltype: str | None = None
+class _BiblioSectionTarget(t.NamedTuple):
+    startTag: StartTag
+    visibleText: str
 
 
-_SIMPLE_LINK_INFO_RES = frozenset(
-    (
-        AUTOLINK_DFN_RE,
-        AUTOLINK_ABSTRACT_RE,
-        AUTOLINK_IDL_RE,
-        AUTOLINK_CDDL_RE,
-        AUTOLINK_ELEMENT_RE,
-    ),
-)
+# Hot-path raw tuple: `(innerText, lt, linkFor, linkType, innerEnd)`.
+type _LinkTargetT = tuple[str, str, str | None, str | None, int]
 
 
-def _foldLinkWs(text: str) -> str:
-    """Strip outer whitespace and collapse internal whitespace runs to single spaces."""
-    if not text:
-        return text
-    return " ".join(text.split())
-
-
-def _parseSimpleLinkInfo(
+def _parseLinkTarget(
     s: Stream,
     innerStart: int,
     startSigil: str,
     endSigil: str,
-) -> tuple[str, str, str | None, str | None, int] | None:
-    """Fast-path target parser for simple `for/lt!!type` autolinks, returning `(innerText, lt, linkFor, linkType, innerEnd)`."""
-    start = innerStart - len(startSigil)
-    chars = s.chars
-    endPos = chars.find(endSigil, innerStart)
-    pipePos = chars.find("|", innerStart, endPos if endPos != -1 else s.length)
-    innerEnd = pipePos if pipePos != -1 else endPos
-    innerText = "" if innerEnd == -1 else chars[innerStart:innerEnd]
-    if innerEnd == -1 or innerText.count("\n") > 1:
-        m.die(
-            f"{startSigil}...{endSigil} autolink was opened, but couldn't find {endSigil} or | on the same or next line. Either close your autolink, or escape the initial {startSigil[0]} as &bs{startSigil[0]};",
-            lineNum=s.loc(start),
-        )
-        return None
-
-    if s.config.macrosInAutolinks and "[" in innerText:
-        lt = replaceMacrosInText(
-            text=innerText,
-            macros=s.config.macros,
-            s=s,
-            start=innerStart,
-            context=startSigil + innerText + endSigil,
-        )
-    else:
-        lt = innerText
-
-    if "&" in lt and _LINK_HTML_ESCAPE_RE.search(lt):
-        m.die(
-            "Saw an HTML escape in the link-data portion of an autolink. Use raw characters, or switch to the HTML syntax.",
-            lineNum=s.loc(start),
-        )
-
-    linkFor: str | None = None
-    linkType: str | None = None
-    if "/" in lt:
-        linkFor, _, lt = lt.rpartition("/")
-        linkFor = "/" if linkFor == "" else " ".join(linkFor.split())
-    if "!!" in lt:
-        lt, _, linkType = lt.partition("!!")
-        linkType = linkType.strip()
-    if lt:
-        lt = " ".join(lt.split())
-
-    if linkFor and linkFor.startswith("\\[["):
-        linkFor = linkFor[1:]
-    if lt and lt.startswith("\\[["):
-        lt = lt[1:]
-
-    return innerText, lt, linkFor, linkType, innerEnd
-
-
-def parseLinkInfo(
-    s: Stream,
-    innerStart: int,
-    startSigil: str,
-    endSigil: str,
-    infoRe: t.Pattern,
-) -> ResultT[LinkData]:
+    *,
+    infoRe: t.Pattern | None = None,
+) -> _LinkTargetT | None:
     """Parse the `for/lt!!type` target portion of an autolink shorthand up to `|` or `endSigil`."""
-    if infoRe in _SIMPLE_LINK_INFO_RES:
-        parsed = _parseSimpleLinkInfo(s, innerStart, startSigil, endSigil)
-        if parsed is None:
-            return Err(innerStart)
-        _, lt, linkFor, linkType, innerEnd = parsed
-        return Ok(LinkData(lt, linkFor, linkType), innerEnd)
-
     start = innerStart - len(startSigil)
-    match, innerEnd, _ = s.searchRe(innerStart, infoRe)
-    if match is None or match[0].count("\n") > 1:
-        m.die(
-            f"{startSigil}...{endSigil} autolink was opened, but couldn't find {endSigil} or | on the same or next line. Either close your autolink, or escape the initial {startSigil[0]} as &bs{startSigil[0]};",
-            lineNum=s.loc(start),
-        )
-        return Err(innerStart)
-    innerText = match[0]
+    if infoRe is None:
+        chars = s.chars
+        endPos = chars.find(endSigil, innerStart)
+        pipePos = chars.find("|", innerStart, endPos if endPos != -1 else s.length)
+        innerEnd = pipePos if pipePos != -1 else endPos
+        innerText = "" if innerEnd == -1 else chars[innerStart:innerEnd]
+        if innerEnd == -1 or innerText.count("\n") > 1:
+            m.die(
+                f"{startSigil}...{endSigil} autolink was opened, but couldn't find {endSigil} or | on the same or next line. Either close your autolink, or escape the initial {startSigil[0]} as &bs{startSigil[0]};",
+                lineNum=s.loc(start),
+            )
+            return None
+    else:
+        match, innerEnd, _ = s.searchRe(innerStart, infoRe)
+        if match is None or match[0].count("\n") > 1:
+            m.die(
+                f"{startSigil}...{endSigil} autolink was opened, but couldn't find {endSigil} or | on the same or next line. Either close your autolink, or escape the initial {startSigil[0]} as &bs{startSigil[0]};",
+                lineNum=s.loc(start),
+            )
+            return None
+        innerText = match[0]
 
     if s.config.macrosInAutolinks and "[" in innerText:
         lt = replaceMacrosInText(
             text=innerText,
-            macros=s.config.macros,
             s=s,
             start=innerStart,
             context=startSigil + innerText + endSigil,
@@ -172,8 +99,8 @@ def parseLinkInfo(
         )
         # Okay to keep going, tho, it'll just fail to link.
 
-    linkFor = None
-    linkType = None
+    linkFor: str | None = None
+    linkType: str | None = None
     if "/" in lt:
         linkFor, _, lt = lt.rpartition("/")
         linkFor = "/" if linkFor == "" else " ".join(linkFor.split())
@@ -183,12 +110,13 @@ def parseLinkInfo(
     if lt:
         lt = " ".join(lt.split())
 
+    # Unescape `\[[Slot]]` (WebIDL/ECMA-262 internal slots escaped to avoid colliding with `[[biblio]]`).
     if linkFor and linkFor.startswith("\\[["):
         linkFor = linkFor[1:]
     if lt and lt.startswith("\\[["):
         lt = lt[1:]
 
-    return Ok(LinkData(lt, linkFor, linkType), innerEnd)
+    return innerText, lt, linkFor, linkType, innerEnd
 
 
 def parseLinkText(
@@ -202,12 +130,12 @@ def parseLinkText(
 ) -> ResultT[list[ParserNode]]:
     """Parse rich inline content inside an autolink up to `endingSigil` (within 3 lines), returning inner nodes + closing `EndTag`."""
     endingLength = len(endingSigil)
+    sigils = (startingSigil, endingSigil)
     content: list[ParserNode] = []
-    s.observeShorthandOpen(startTag, (startingSigil, endingSigil))
+    s.observeShorthandOpen(startTag, sigils)
     # generateResults() stops at every POSSIBLE_NODE_START_CHARS boundary, guaranteeing `endingSigil` lands on `i`.
     for res in generateResults(s, start):
         value, i, _ = res
-        assert value is not None
         if isinstance(value, list):
             content.extend(value)
         else:
@@ -217,11 +145,11 @@ def parseLinkText(
                 f"{startingSigil}...{endingSigil} autolink opened at {startTag.loc} wasn't closed within 3 lines. You might have forgotten to close it; if not, switch to the HTML syntax to spread your link across that many lines.",
                 lineNum=startTag.loc,
             )
-            s.observeShorthandClose(i, startTag, (startingSigil, endingSigil))
+            s.observeShorthandClose(i, startTag, sigils)
             return Err(start)
         if s.slice(i, i + endingLength) == endingSigil:
             endTag = EndTag.fromStream(s, i, i + endingLength, startTag)
-            virtualEndTags = s.observeShorthandClose(i, startTag, (startingSigil, endingSigil))
+            virtualEndTags = s.observeShorthandClose(i, startTag, sigils)
             content.extend(virtualEndTags)
             content.append(endTag)
             return Ok(content, i + endingLength)
@@ -229,7 +157,7 @@ def parseLinkText(
         f"{startingSigil}...{endingSigil} autolink was opened at {startTag.loc}, and used | to indicate it was providing explicit linktext, but never closed. Either close your autolink, or escape the initial characters that triggered autolink parsing.",
         lineNum=startTag.loc,
     )
-    s.observeShorthandClose(s.length, startTag, (startingSigil, endingSigil))
+    s.observeShorthandClose(s.length, startTag, sigils)
     return Err(start)
 
 
@@ -318,9 +246,9 @@ def _parseSimpleAutolink(
     *,
     startSigil: str,
     endSigil: str,
-    infoRe: t.Pattern,
     allowedType: str,
     generateResults: ResultGeneratorFn,
+    infoRe: t.Pattern | None = None,
     startTagEndOffset: int = 1,
     wrapCode: bool = False,
     wrapTicks: bool = False,
@@ -331,17 +259,10 @@ def _parseSimpleAutolink(
         return Err(start)
     innerStart = start + 2
 
-    if infoRe in _SIMPLE_LINK_INFO_RES:
-        parsed = _parseSimpleLinkInfo(s, innerStart, startSigil, endSigil)
-        if parsed is None:
-            return Err(start)
-        innerText, lt, linkFor, linkType, innerEnd = parsed
-    else:
-        data, innerEnd, _ = parseLinkInfo(s, innerStart, startSigil, endSigil, infoRe)
-        if data is None:
-            return Err(start)
-        innerText = chars[innerStart:innerEnd]
-        lt, linkFor, linkType = data.lt, data.lfor, data.ltype
+    parsed = _parseLinkTarget(s, innerStart, startSigil, endSigil, infoRe=infoRe)
+    if parsed is None:
+        return Err(start)
+    innerText, lt, linkFor, linkType, innerEnd = parsed
 
     if linkType is not None and linkType != allowedType:
         m.die(
@@ -382,7 +303,6 @@ def parseAutolinkDfn(
         start,
         startSigil="[=",
         endSigil="=]",
-        infoRe=AUTOLINK_DFN_RE,
         allowedType="dfn",
         generateResults=generateResults,
     )
@@ -399,7 +319,6 @@ def parseAutolinkAbstract(
         start,
         startSigil="[$",
         endSigil="$]",
-        infoRe=AUTOLINK_ABSTRACT_RE,
         allowedType="abstract-op",
         generateResults=generateResults,
     )
@@ -437,7 +356,7 @@ def parseAutolinkIdl(
         return Err(start)
     innerStart = start + 2
 
-    parsed = _parseSimpleLinkInfo(s, innerStart, "{{", "}}")
+    parsed = _parseLinkTarget(s, innerStart, "{{", "}}")
     if parsed is None:
         return Err(start)
     innerText, lt, linkFor, linkType, innerEnd = parsed
@@ -461,7 +380,7 @@ def parseAutolinkIdl(
     if lt.startswith("constructor(") and linkFor and linkFor != "/":
         # make {{Foo/constructor()}} output as "Foo()" so you know what it's linking to.
         name = linkFor.rpartition("/")[2] if "/" in linkFor else linkFor
-        visibleText = name + lt[11:]
+        visibleText = name + lt.removeprefix("constructor")
     else:
         visibleText = lt
 
@@ -499,11 +418,10 @@ def parseAutolinkCddl(
         return Err(start)
     innerStart = start + 2
 
-    data, innerEnd, _ = parseLinkInfo(s, innerStart, "{^", "^}", AUTOLINK_CDDL_RE)
-    if data is None:
+    parsed = _parseLinkTarget(s, innerStart, "{^", "^}")
+    if parsed is None:
         return Err(start)
-    innerText = s.slice(innerStart, innerEnd)
-    lt, linkFor, linkType = data.lt, data.lfor, data.ltype
+    innerText, lt, linkFor, linkType, innerEnd = parsed
 
     if linkType is None:
         linkType = "cddl"
@@ -550,11 +468,10 @@ def parseAutolinkElement(
         return Err(start)
     innerStart = start + 2
 
-    data, innerEnd, _ = parseLinkInfo(s, innerStart, "<{", "}>", AUTOLINK_ELEMENT_RE)
-    if data is None:
+    parsed = _parseLinkTarget(s, innerStart, "<{", "}>")
+    if parsed is None:
         return Err(start)
-    innerText = s.slice(innerStart, innerEnd)
-    lt, linkFor, linkType = data.lt, data.lfor, data.ltype
+    innerText, lt, linkFor, linkType, innerEnd = parsed
 
     if linkType is None:
         if linkFor is None:
@@ -656,12 +573,13 @@ def parseAutolinkBiblioSection(
         startTag=startTag,
         visibleText=visibleText,
         generateResults=generateResults,
+        # `visibleText` uses `&#91;SPEC]` so `[SPEC]` won't look like a `[MACRO]` if serialized and re-scanned.
         rawVisibleText=True,
     )
 
 
-def parseBiblioInner(s: Stream, innerStart: int) -> ResultT[tuple[StartTag, str]]:
-    """Parse the body of a `[[!SPEC modifiers]]` bibliography autolink, returning `(startTag, defaultVisibleText)`."""
+def parseBiblioInner(s: Stream, innerStart: int) -> ResultT[_BiblioSectionTarget]:
+    """Parse the body of a `[[!SPEC modifiers]]` bibliography autolink, returning `_BiblioSectionTarget(startTag, visibleText)`."""
     match, innerEnd, _ = s.matchRe(innerStart, AUTOLINK_BIBLIO_RE)
     if not match:
         return Err(innerStart)
@@ -676,14 +594,12 @@ def parseBiblioInner(s: Stream, innerStart: int) -> ResultT[tuple[StartTag, str]
     el.bsAutolinkSyntax = s.slice(nodeStart, innerEnd) + "]]"
     rareBs: dict[str, str] = {"bs-biblio-type": "normative" if normative else "informative"}
 
-    failureStart = StartTag.fromElement(Element.newEmpty("span"), s, nodeStart, innerStart)
-    failureResult = Ok(
-        (failureStart, f"&#91;{lt}]"),
-        innerEnd,
-    )
+    def _failResult() -> OkT[_BiblioSectionTarget]:
+        failureStart = StartTag.fromElement(Element.newEmpty("span"), s, nodeStart, innerStart)
+        return Ok(_BiblioSectionTarget(failureStart, f"&#91;{lt}]"), innerEnd)
 
     if modifierSequence != "":
-        for modifier in re.split(r"\s+", modifierSequence):
+        for modifier in modifierSequence.split():
             if modifier in ("current", "snapshot"):
                 if "bs-biblio-status" not in rareBs:
                     rareBs["bs-biblio-status"] = modifier
@@ -692,7 +608,7 @@ def parseBiblioInner(s: Stream, innerStart: int) -> ResultT[tuple[StartTag, str]
                         f"Biblio shorthand [{lt} ...] contains multiple current/snapshot keywords. Please use only one.",
                         lineNum=s.loc(nodeStart),
                     )
-                    return failureResult
+                    return _failResult()
             elif modifier in ("inline", "index", "direct"):
                 if "bs-biblio-display" not in rareBs:
                     rareBs["bs-biblio-display"] = modifier
@@ -701,7 +617,7 @@ def parseBiblioInner(s: Stream, innerStart: int) -> ResultT[tuple[StartTag, str]
                         f"Biblio shorthand [{lt} ...] contains multiple inline/index/direct keywords. Please use only one.",
                         lineNum=s.loc(nodeStart),
                     )
-                    return failureResult
+                    return _failResult()
             elif modifier == "obsolete":
                 if "bs-biblio-obsolete" not in rareBs:
                     rareBs["bs-biblio-obsolete"] = ""
@@ -710,20 +626,21 @@ def parseBiblioInner(s: Stream, innerStart: int) -> ResultT[tuple[StartTag, str]
                         f"Biblio shorthand [{lt} ...] contains multiple 'obsolete' keywords. Please use only one.",
                         lineNum=s.loc(nodeStart),
                     )
-                    return failureResult
+                    return _failResult()
             else:
                 # Unknown modifier, that's just a failure.
                 return Err(innerStart)
 
     el.rareBs = rareBs
     startTag = StartTag.fromElement(el, s, nodeStart, innerStart)
+    # Encode `[` as `&#91;` so serialized `[SPEC]` text doesn't look like a `[MACRO]` if re-parsed.
     return Ok(
-        (startTag, f"&#91;{lt}]"),
+        _BiblioSectionTarget(startTag, f"&#91;{lt}]"),
         innerEnd,
     )
 
 
-def parseSectionInner(s: Stream, innerStart: int) -> ResultT[tuple[StartTag, str]]:
+def parseSectionInner(s: Stream, innerStart: int) -> ResultT[_BiblioSectionTarget]:
     """Parse the body of a local (`[[#sec]]`) or foreign (`[[SPEC/page#sec]]`) section autolink."""
     nodeStart = innerStart - 2
     match, innerEnd, _ = s.matchRe(innerStart, AUTOLINK_SECTION_RE)
@@ -750,7 +667,7 @@ def parseSectionInner(s: Stream, innerStart: int) -> ResultT[tuple[StartTag, str
         el.rareBs = {"bs-spec-section": section, "bs-link-spec": spec}
         el.bsAutolinkSyntax = f"[[{match[0]}]]"
         startTag = StartTag.fromElement(el, s, nodeStart, innerStart)
-    return Ok((startTag, ""), innerEnd)
+    return Ok(_BiblioSectionTarget(startTag, ""), innerEnd)
 
 
 def parseRepositoryLink(
@@ -760,7 +677,7 @@ def parseRepositoryLink(
     originalStart: int | None = None,
 ) -> ResultT[list[ParserNode]]:
     """Parse a repository issue link (`<#123>` or `<org/repo#123>`), optionally reusing `org` parsed by `parseStartTag()`."""
-    repo: str | None
+    repo: str | None = None
     if org is None:
         if s[start] != "<":
             return Err(start)
@@ -775,7 +692,7 @@ def parseRepositoryLink(
         repo, i, _ = parseTagName(s, start)
         # Since I'm already committed to org/repo, failure is failure.
         if not repo:
-            return Err(start)
+            return Err(originalStart)
         start = originalStart
     if s[i] != "#":
         return Err(start)
@@ -822,6 +739,7 @@ def parseDigits(s: Stream, start: int) -> ResultT[str]:
     while not s.eof(i):
         if not isDigit(s[i]):
             break
+        # Cap at 10 digits to avoid treating arbitrarily long numeric tokens as issue numbers.
         if i - start >= 10:
             return Err(start)
         i += 1

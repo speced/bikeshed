@@ -37,7 +37,7 @@ def generateOutline(doc: t.Spec) -> list[OutlineEntry]:
     for el in collectHeadings(doc):
         text = el.textContent().strip().replace("\n", "")
         id = el.get("id", None)
-        level = int((h.tagName(el) or "h0")[1])
+        level = int(el.tag[1])
         try:
             lineNum = int(el.get("bs-line-number", ""))
         except:
@@ -56,12 +56,10 @@ def collectHeadings(
     root: t.ElementT | None = None,
     headings: list[t.ElementT] | None = None,
 ) -> list[t.ElementT]:
-    if headings is None:
-        headings = []
     if root is None:
         root = doc.body
-    for child in root.childElements():
-        if h.tagName(child) in h.HEADING_ELEMENTS:
-            headings.append(child)
-        collectHeadings(doc, child, headings)
-    return headings
+    found = list(root.iterElements(*h.HEADING_ELEMENTS))
+    if headings is not None:
+        headings.extend(found)
+        return headings
+    return found

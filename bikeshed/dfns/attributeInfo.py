@@ -71,6 +71,9 @@ def fillAttributeInfoSpans(doc: t.SpecT) -> None:
         el.appendChild(*htmlFromInfo(info))
 
 
+_SIMPLE_GENERIC_RE = re.compile(r"(\w+)<(\w+(?:\s*,\s*\w+)*)>")
+
+
 @dataclasses.dataclass
 class TargetInfo:
     type: str
@@ -107,16 +110,19 @@ def getTargetInfo(
         m.die(f"Multiple potential target {referencedAttribute}s '{refType}':\n{h.outerHTML(el)}", el=el)
         return None
 
-    target = targets[0]
-    return TargetInfo(*target.targetInfoFields())
+    fields = targets[0].targetInfoFields()
+    return TargetInfo(
+        type=fields.type,
+        nullable=fields.nullable,
+        readonly=fields.readonly,
+        default=fields.default,
+    )
 
 
 def htmlFromInfo(info: TargetInfo) -> list[t.NodeT]:
     deco: list[t.NodeT] = []
-    if re.match(r"\w+<\w+(\s*,\s*\w+)*>", info.type):
+    if match := _SIMPLE_GENERIC_RE.match(info.type):
         # Simple higher-kinded types
-        match = re.match(r"(\w+)<(\w+(?:\s*,\s*\w+)*)>", info.type)
-        assert match is not None
         types = [h.E.a({"data-link-type": "idl-name"}, x.strip()) for x in match.group(2).split(",")]
         deco.extend([" of type ", match[1], "<", *config.intersperse(types, ", "), ">"])
     elif "<" in info.type or "(" in info.type:

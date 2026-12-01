@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import mmap
@@ -27,6 +28,17 @@ _JSON_HEADER_STRUCT = struct.Struct("<4sIIII")
 _U32_STRUCT = struct.Struct("<I")
 _TWO_U32_STRUCT = struct.Struct("<II")
 _EMPTY_SLOT = 0xFFFFFFFF
+_CR_BYTE = 13
+
+
+class IndexedPaths(t.NamedTuple):
+    dataPath: str
+    idxPath: str
+
+
+class IndexBuildCounts(t.NamedTuple):
+    numKeys: int
+    numEntries: int
 
 
 class RefSource:
@@ -97,9 +109,9 @@ class RefSource:
         self._allRefsLoaded: bool = False
 
         # Optional lazy mmap-indexed JSON stores for fors.json and methods.json
-        self._forsPaths: tuple[str, str] | None = None
+        self._forsPaths: IndexedPaths | None = None
         self._forsStore: IndexedJsonStore | None = None
-        self._methodsPaths: tuple[str, str] | None = None
+        self._methodsPaths: IndexedPaths | None = None
         self._methodsStore: IndexedJsonStore | None = None
         self._missingMethods: set[str] = set()
 
@@ -136,14 +148,14 @@ class RefSource:
             requester = requester.fallback
         return None
 
-    def _resolveIndexedJsonPaths(self, jsonName: str, idxName: str) -> tuple[str, str] | None:
+    def _resolveIndexedJsonPaths(self, jsonName: str, idxName: str) -> IndexedPaths | None:
         requester: retrieve.DataFileRequester | None = self.dataFile
         while requester is not None:
             dataPath = requester.path(jsonName)
             idxPath = requester.path(idxName)
             if os.path.isfile(dataPath):
                 if os.path.isfile(idxPath):
-                    return dataPath, idxPath
+                    return IndexedPaths(dataPath, idxPath)
                 # Unindexed JSON exists at this requester level; do not skip past it
                 # to an older indexed fallback.
                 return None
@@ -208,6 +220,7 @@ class RefSource:
             return self.fors.get(key, [])
         val = store.get(key)
         res: list[str] = val if isinstance(val, list) else []
+        # Cache misses directly in `self.fors` as `[]` (`self.fors` is a defaultdict(list)).
         self.fors[key] = res
         return res
 
@@ -222,6 +235,8 @@ class RefSource:
             return self.methods.get(key)
         raw = store.get(key)
         if not isinstance(raw, dict):
+            # Track misses in `_missingMethods` rather than storing `None` in `self.methods`
+            # so `self.methods` stays `dict[str, MethodVariants]` for callers iterating it directly.
             self._missingMethods.add(key)
             return None
         variants = decodeMethodVariants(key, raw)
@@ -276,7 +291,7 @@ class RefSource:
     def fetchAllRefs(self) -> list[tuple[str, list[t.Ref]]]:
         """Nuts to lazy-loading, just load everything at once."""
 
-        if self.source not in LAZY_LOADED_SOURCES:
+        if not self._isLazy:
             return list(self.refs.items())
 
         store = self._getAnchorStore()
@@ -390,19 +405,6 @@ class RefSource:
         for _, group in self.fetchAllRefs():
             yield from group
 
-    def textRefsIterator(self, texts: list[str]) -> t.Generator[t.Ref, None, None]:
-        """Yield Ref objects keyed to any of the specified link texts."""
-        for x in texts:
-            yield from self.fetchRefs(x)
-
-    def forRefsIterator(self, targetFors: str | list[str]) -> t.Generator[t.Ref, None, None]:
-        """Yield Ref objects associated with the given 'for' context(s)."""
-        if isinstance(targetFors, str):
-            targetFors = [targetFors]
-        for for_ in targetFors:
-            for x in self.fetchFors(for_):
-                yield from self.fetchRefs(x)
-
     def _queryRefs(
         self,
         *,
@@ -424,7 +426,8 @@ class RefSource:
     ) -> tuple[list[t.Ref], LinkFailure | None, list[t.Ref]]:
         """Query the ref database against filtering criteria; if no match is found, return the failure stage."""
 
-        # Set up the initial list of refs to query
+        # `fetchedRefs` tracks a direct reference to a cached `self.refs[key]` list so we avoid
+        # copying on the hot path while still returning a defensive copy if no filter re-allocated it.
         fetchedRefs: list[t.Ref] | None = None
         if text:
             if exact:
@@ -548,7 +551,7 @@ class RefSource:
         if status:
             refs = filterByStatus(self, refs, status)
         if not refs:
-            return [], LinkFailure.Status, refs
+            return [], LinkFailure.Status, list(oldRefs) if oldRefs is fetchedRefs else oldRefs
 
         if status is None and statusHint:
             tempRefs = filterByStatus(self, refs, statusHint)
@@ -632,13 +635,6 @@ def filterByFor(refs: t.Sequence[t.Ref], linkFor: str | list[str]) -> list[t.Ref
     return [x for x in refs if x.for_ and not isdisjoint(x.for_)]
 
 
-def matchFor(forVals: list[str], forTest: str | list[str]) -> bool:
-    """Test whether any value in forVals matches forTest ('/' matches an empty for list)."""
-    if isinstance(forTest, str):
-        return not forVals if forTest == "/" else forTest in forVals
-    return any(not forVals if ft == "/" else ft in forVals for ft in forTest)
-
-
 def filterByStatus(source: RefSource, refs: t.Sequence[t.Ref], status: str) -> list[t.Ref]:
     """Filter refs by specification status (e.g. current vs. snapshot or local)."""
     if status in constants.refStatus:
@@ -708,8 +704,45 @@ def _dirHasFiles(dirPath: str) -> bool:
         return False
 
 
+def _writeAtomicBinary(path: str, writeFn: t.Callable[[t.BinaryIO], None]) -> None:
+    """Write a binary index file via a sibling temporary file and atomic `os.replace`."""
+    tmpPath = f"{path}.{os.getpid()}.{id(writeFn)}.tmp"
+    try:
+        with open(tmpPath, "wb") as fh:
+            writeFn(fh)
+        os.replace(tmpPath, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(tmpPath)
+        raise
+
+
+def _writeAnchorIndexFile(
+    idxPath: str,
+    *,
+    numKeys: int,
+    tableSize: int,
+    hashTable: list[int],
+    dataOffsets: list[int],
+    keyOffsets: list[int],
+    keyChunks: list[bytes],
+) -> None:
+    def _write(idxf: t.BinaryIO) -> None:
+        idxf.write(_HEADER_STRUCT.pack(ANCHOR_INDEX_MAGIC, ANCHOR_INDEX_VERSION, numKeys, tableSize))
+        idxf.write(struct.pack(f"<{tableSize}I", *hashTable))
+        idxf.write(struct.pack(f"<{numKeys + 1}I", *dataOffsets))
+        idxf.write(struct.pack(f"<{numKeys + 1}I", *keyOffsets))
+        idxf.write(b"".join(keyChunks))
+
+    _writeAtomicBinary(idxPath, _write)
+
+
 def _buildHashTable(keyChunks: list[bytes]) -> tuple[int, list[int]]:
-    """Build an open-addressing uint32 hash table with <= 50% load factor for `keyChunks`."""
+    """
+    Build an open-addressing uint32 hash table for `keyChunks`.
+    Uses `zlib.crc32` (deterministic across Python processes/PYTHONHASHSEED and fast in C)
+    and keeps load factor <= 50% so linear probing stays O(1) and always terminates.
+    """
     tableSize = 16
     minSlots = max(16, len(keyChunks) * 2)
     while tableSize < minSlots:
@@ -788,8 +821,8 @@ class IndexedAnchorStore:
             if magic != ANCHOR_INDEX_MAGIC or version != ANCHOR_INDEX_VERSION:
                 msg = f"Unsupported anchor index header in {idxPath}: magic={magic!r}, version={version}"
                 raise ValueError(msg)
-            if tableSize == 0 or (tableSize & (tableSize - 1)) != 0:
-                msg = f"Invalid anchor index tableSize in {idxPath}: {tableSize}"
+            if tableSize == 0 or (tableSize & (tableSize - 1)) != 0 or numKeys >= tableSize:
+                msg = f"Invalid anchor index tableSize in {idxPath}: numKeys={numKeys}, tableSize={tableSize}"
                 raise ValueError(msg)
 
             self._numKeys = numKeys
@@ -801,6 +834,10 @@ class IndexedAnchorStore:
             if len(self._idxMmap) < self._keyBlobBase:
                 msg = f"Truncated anchor index tables in {idxPath}"
                 raise ValueError(msg)
+            keyBlobSize: int = _U32_STRUCT.unpack_from(self._idxMmap, self._keyOffsetsBase + numKeys * 4)[0]
+            if len(self._idxMmap) < self._keyBlobBase + keyBlobSize:
+                msg = f"Truncated anchor index key blob in {idxPath}"
+                raise ValueError(msg)
 
             expectedDataSize: int = _U32_STRUCT.unpack_from(self._idxMmap, self._dataOffsetsBase + numKeys * 4)[0]
             with open(dataPath, "rb") as dataFile:
@@ -808,6 +845,7 @@ class IndexedAnchorStore:
                 if actualDataSize != expectedDataSize:
                     msg = f"Anchor index size mismatch for {dataPath}: expected {expectedDataSize} bytes, found {actualDataSize}"
                     raise ValueError(msg)
+                # Guard `actualDataSize > 0` because `mmap.mmap(fd, 0)` raises `ValueError` on empty files.
                 if numKeys > 0 and actualDataSize > 0:
                     self._dataMmap = mmap.mmap(dataFile.fileno(), 0, access=mmap.ACCESS_READ)
         except Exception:
@@ -884,14 +922,15 @@ def _decodeKeySlice(key: str, rawSlice: str) -> list[t.Ref]:
     return res
 
 
-def writeIndexedAnchors(anchorsByKey: t.Mapping[str, list[str]], dataPath: str, idxPath: str) -> tuple[int, int]:
+def writeIndexedAnchors(anchorsByKey: t.Mapping[str, list[str]], dataPath: str, idxPath: str) -> IndexBuildCounts:
     """
     Write grouped anchor entries to a single `anchors.data` file and its companion
     precomputed hash index `anchors.idx`.
 
     Each value in `anchorsByKey` is a list of complete formatted entry blocks (ending with `-\\n`).
-    Returns `(numKeys, numEntries)`.
+    Returns `IndexBuildCounts(numKeys, numEntries)`.
     """
+    # Sort by UTF-8 bytes so the output order is deterministic and locale-independent across platforms.
     sortedKeys = sorted(anchorsByKey.keys(), key=lambda s: s.encode("utf-8"))
     numKeys = len(sortedKeys)
     numEntries = 0
@@ -918,24 +957,26 @@ def writeIndexedAnchors(anchorsByKey: t.Mapping[str, list[str]], dataPath: str, 
     keyOffsets.append(keyPos)
 
     tableSize, hashTable = _buildHashTable(keyChunks)
+    _writeAnchorIndexFile(
+        idxPath,
+        numKeys=numKeys,
+        tableSize=tableSize,
+        hashTable=hashTable,
+        dataOffsets=dataOffsets,
+        keyOffsets=keyOffsets,
+        keyChunks=keyChunks,
+    )
 
-    with open(idxPath, "wb") as idxf:
-        idxf.write(_HEADER_STRUCT.pack(ANCHOR_INDEX_MAGIC, ANCHOR_INDEX_VERSION, numKeys, tableSize))
-        idxf.write(struct.pack(f"<{tableSize}I", *hashTable))
-        idxf.write(struct.pack(f"<{numKeys + 1}I", *dataOffsets))
-        idxf.write(struct.pack(f"<{numKeys + 1}I", *keyOffsets))
-        idxf.write(b"".join(keyChunks))
-
-    return numKeys, numEntries
+    return IndexBuildCounts(numKeys, numEntries)
 
 
-def buildAnchorIndex(dataPath: str, idxPath: str) -> tuple[int, int]:
+def buildAnchorIndex(dataPath: str, idxPath: str) -> IndexBuildCounts:
     """
     Build a precomputed `BSAI` v1 binary hash index (`idxPath`) for an existing
     single-file grouped `anchors.data` file (`dataPath`).
 
     All entries for a given key must appear contiguously in `dataPath`.
-    Returns `(numKeys, numEntries)`.
+    Returns `IndexBuildCounts(numKeys, numEntries)`.
     """
     with open(dataPath, "rb") as df:
         raw = df.read()
@@ -957,7 +998,7 @@ def buildAnchorIndex(dataPath: str, idxPath: str) -> tuple[int, int]:
         if nl == -1:
             msg = f"Malformed anchor entry in {dataPath} at byte {pos}: missing newline"
             raise ValueError(msg)
-        keyEnd = nl - 1 if hasCr and nl > pos and raw[nl - 1] == 13 else nl
+        keyEnd = nl - 1 if hasCr and nl > pos and raw[nl - 1] == _CR_BYTE else nl
         keyBytes = raw[pos:keyEnd]
         if keyBytes != prevKey:
             if keyBytes in seenKeys:
@@ -989,7 +1030,7 @@ def buildAnchorIndex(dataPath: str, idxPath: str) -> tuple[int, int]:
                 if lineEnd == -1:
                     msg = f"Missing '-' terminator in {dataPath} at byte {pos}"
                     raise ValueError(msg)
-                strippedEnd = lineEnd - 1 if lineEnd > lineStart and raw[lineEnd - 1] == 13 else lineEnd
+                strippedEnd = lineEnd - 1 if lineEnd > lineStart and raw[lineEnd - 1] == _CR_BYTE else lineEnd
                 if raw[lineStart:strippedEnd] == b"-":
                     pos = lineEnd + 1
                     break
@@ -1000,18 +1041,20 @@ def buildAnchorIndex(dataPath: str, idxPath: str) -> tuple[int, int]:
     keyOffsets.append(keyPos)
     numKeys = len(keyChunks)
     tableSize, hashTable = _buildHashTable(keyChunks)
+    _writeAnchorIndexFile(
+        idxPath,
+        numKeys=numKeys,
+        tableSize=tableSize,
+        hashTable=hashTable,
+        dataOffsets=dataOffsets,
+        keyOffsets=keyOffsets,
+        keyChunks=keyChunks,
+    )
 
-    with open(idxPath, "wb") as idxf:
-        idxf.write(_HEADER_STRUCT.pack(ANCHOR_INDEX_MAGIC, ANCHOR_INDEX_VERSION, numKeys, tableSize))
-        idxf.write(struct.pack(f"<{tableSize}I", *hashTable))
-        idxf.write(struct.pack(f"<{numKeys + 1}I", *dataOffsets))
-        idxf.write(struct.pack(f"<{numKeys + 1}I", *keyOffsets))
-        idxf.write(b"".join(keyChunks))
-
-    return numKeys, numEntries
+    return IndexBuildCounts(numKeys, numEntries)
 
 
-def mergeAnchorDirToIndexed(anchorsDir: str, dataPath: str, idxPath: str) -> tuple[int, int]:
+def mergeAnchorDirToIndexed(anchorsDir: str, dataPath: str, idxPath: str) -> IndexBuildCounts:
     """Merge legacy `anchors-*.data` files in `anchorsDir` into indexed `anchors.data` + `anchors.idx`."""
     anchorsByKey: defaultdict[str, list[str]] = defaultdict(list)
     for filename in sorted(os.listdir(anchorsDir)):
@@ -1074,8 +1117,8 @@ class IndexedJsonStore:
             if magic != JSON_INDEX_MAGIC or version != JSON_INDEX_VERSION:
                 msg = f"Unsupported JSON index header in {idxPath}: magic={magic!r}, version={version}"
                 raise ValueError(msg)
-            if tableSize == 0 or (tableSize & (tableSize - 1)) != 0:
-                msg = f"Invalid JSON index tableSize in {idxPath}: {tableSize}"
+            if tableSize == 0 or (tableSize & (tableSize - 1)) != 0 or numKeys >= tableSize:
+                msg = f"Invalid JSON index tableSize in {idxPath}: numKeys={numKeys}, tableSize={tableSize}"
                 raise ValueError(msg)
 
             self._numKeys = numKeys
@@ -1087,12 +1130,17 @@ class IndexedJsonStore:
             if len(self._idxMmap) < self._keyBlobBase:
                 msg = f"Truncated JSON index tables in {idxPath}"
                 raise ValueError(msg)
+            keyBlobSize: int = _U32_STRUCT.unpack_from(self._idxMmap, self._keyOffsetsBase + numKeys * 4)[0]
+            if len(self._idxMmap) < self._keyBlobBase + keyBlobSize:
+                msg = f"Truncated JSON index key blob in {idxPath}"
+                raise ValueError(msg)
 
             with open(jsonPath, "rb") as dataFile:
                 actualDataSize = os.fstat(dataFile.fileno()).st_size
                 if actualDataSize != expectedDataSize:
                     msg = f"JSON index size mismatch for {jsonPath}: expected {expectedDataSize} bytes, found {actualDataSize}"
                     raise ValueError(msg)
+                # Guard `actualDataSize > 0` because `mmap.mmap(fd, 0)` raises `ValueError` on empty files.
                 if numKeys > 0 and actualDataSize > 0:
                     self._dataMmap = mmap.mmap(dataFile.fileno(), 0, access=mmap.ACCESS_READ)
         except Exception:
@@ -1157,6 +1205,9 @@ def buildJsonObjectIndex(jsonPath: str, idxPath: str) -> int:
     bytePos = 0
     lastChar = 0
 
+    # `JSONDecoder.raw_decode()` reports Unicode code-point offsets into `text`, whereas
+    # `IndexedJsonStore` slices UTF-8 bytes from the mmap; track a monotonic cursor so
+    # converting offsets across the file stays O(n) total.
     def toByteOffset(charPos: int) -> int:
         nonlocal bytePos, lastChar
         if charPos != lastChar:
@@ -1211,13 +1262,15 @@ def buildJsonObjectIndex(jsonPath: str, idxPath: str) -> int:
 
     tableSize, hashTable = _buildHashTable(keyChunks)
 
-    with open(idxPath, "wb") as idxf:
+    def _writeJsonIdx(idxf: t.BinaryIO) -> None:
         idxf.write(_JSON_HEADER_STRUCT.pack(JSON_INDEX_MAGIC, JSON_INDEX_VERSION, numKeys, tableSize, len(rawBytes)))
         idxf.write(struct.pack(f"<{tableSize}I", *hashTable))
         if valueSpans:
             idxf.write(struct.pack(f"<{numKeys * 2}I", *valueSpans))
         idxf.write(struct.pack(f"<{numKeys + 1}I", *keyOffsets))
         idxf.write(b"".join(keyChunks))
+
+    _writeAtomicBinary(idxPath, _writeJsonIdx)
 
     return numKeys
 

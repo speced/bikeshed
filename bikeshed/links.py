@@ -13,6 +13,45 @@ if t.TYPE_CHECKING:
     from . import refs
 
 
+class _PendingRefId(t.NamedTuple):
+    el: t.ElementT
+    baseId: str
+
+
+def _assignPendingRefForIds(doc: t.SpecT, pendingRefForIds: list[_PendingRefId]) -> None:
+    """
+    Assign deduplicated `ref-for-*` IDs in a single pass after `processAutolinks`.
+
+    Invariants (enforced by caller when opting into batching):
+    - `doc.document.index` is live and `doc.md.translateIDs` has no `ref-for-*` overrides.
+    - Elements with `bs-alternate-id` were excluded (set directly so `dedupIDs` handles them).
+    - `pendingRefForIds` is in document order, so repeated `baseId`s get sequential circled
+      digits `①, ②, ...` matching `h.dedupIDs()`, skipping any candidate colliding with an
+      existing ID in `byId` or any other pending `baseId` in `allPendingBaseIds`.
+    - If a `baseId` already exists in `byId` on its first pending occurrence, it is assigned
+      the raw `baseId` so the trailing `h.dedupIDs(doc)` resolves the collision uniformly.
+    """
+    idx = doc.document.index
+    assert idx is not None
+    byId = idx.byId
+    allPendingBaseIds = {item.baseId for item in pendingRefForIds}
+    refForCounts: dict[str, int] = {}
+    for el, baseId in pendingRefForIds:
+        if baseId in refForCounts:
+            n = refForCounts[baseId]
+            cand = f"{baseId}{h.circledDigits(n)}"
+            while cand in byId or cand in allPendingBaseIds:
+                n += 1
+                cand = f"{baseId}{h.circledDigits(n)}"
+            refForCounts[baseId] = n + 1
+            el.set("id", cand)
+        elif baseId not in byId:
+            refForCounts[baseId] = 1
+            el.set("id", baseId)
+        else:
+            el.set("id", baseId)
+
+
 def fixIntraDocumentReferences(doc: t.SpecT) -> None:
     ids = h.idMap(doc)
     headingIDs = {
@@ -324,7 +363,7 @@ def processAutolinks(doc: t.SpecT) -> None:
     autolinks = h.collectAutolinks(doc.body)
     linkAttrCache: dict[t.ElementT, _LinkAttrTupleT] = {}
     biblioCache: dict[tuple[str, bool], biblio.BiblioEntry | None] = {}
-    pendingRefForIds: list[tuple[t.ElementT, str]] | None = (
+    pendingRefForIds: list[_PendingRefId] | None = (
         []
         if (doc.document.index is not None and not any(k.startswith("ref-for-") for k in doc.md.translateIDs))
         else None
@@ -332,10 +371,12 @@ def processAutolinks(doc: t.SpecT) -> None:
     ignoredTerms = doc.md.ignoredTerms
     assumeExplicitFor = doc.md.assumeExplicitFor
     defaultRefStatus = doc.md.defaultRefStatus
+    # Populated by `idl.processIDL()` for WebIDL built-in types and matched local manual `<dfn>`s
+    # when no ancestor link-override attrs apply; bypasses `classifyLink()` and `doc.refs.getRef()`.
     preResolvedRefs = doc.preResolvedRefs
     for el in autolinks:
         if preResolvedRefs and (preRef := preResolvedRefs.pop(el, None)) is not None:
-            linkType = el.attrs["data-link-type"] if el.attrs is not None else "idl"
+            linkType = el.attrs.get("data-link-type", "idl") if el.attrs is not None else "idl"
             linkText = el.bsLt if el.bsLt is not None else preRef.text
             rareBs = el.rareBs
             ref: refs.Ref | None = preRef
@@ -462,25 +503,7 @@ def processAutolinks(doc: t.SpecT) -> None:
                 el.replaceWithContents()
 
     if pendingRefForIds:
-        idx = doc.document.index
-        assert idx is not None
-        byId = idx.byId
-        allPendingBaseIds = {baseId for _, baseId in pendingRefForIds}
-        refForCounts: dict[str, int] = {}
-        for el, baseId in pendingRefForIds:
-            if baseId in refForCounts:
-                n = refForCounts[baseId]
-                cand = f"{baseId}{h.circledDigits(n)}"
-                while cand in byId or cand in allPendingBaseIds:
-                    n += 1
-                    cand = f"{baseId}{h.circledDigits(n)}"
-                refForCounts[baseId] = n + 1
-                el.set("id", cand)
-            elif baseId not in byId:
-                refForCounts[baseId] = 1
-                el.set("id", baseId)
-            else:
-                el.set("id", baseId)
+        _assignPendingRefForIds(doc, pendingRefForIds)
 
     if preResolvedRefs:
         preResolvedRefs.clear()
@@ -494,7 +517,7 @@ def decorateAutolink(
     linkText: str,
     ref: refs.Ref,
     *,
-    pendingRefForIds: list[tuple[t.ElementT, str]] | None = None,
+    pendingRefForIds: list[_PendingRefId] | None = None,
 ) -> None:
     # Add additional effects to autolinks.
     if doc.md.slimBuildArtifact:
@@ -505,7 +528,7 @@ def decorateAutolink(
         _, _, id = ref.url.partition("#")
         baseId = f"ref-for-{id}" if id else "ref-for-something"
         if pendingRefForIds is not None and (el.rareBs is None or "bs-alternate-id" not in el.rareBs):
-            pendingRefForIds.append((el, baseId))
+            pendingRefForIds.append(_PendingRefId(el, baseId))
         else:
             el.set("id", baseId)
         el.bsSilentlyDedup = True
@@ -585,7 +608,7 @@ def addSelfLinks(doc: t.SpecT) -> None:
                 if el.attrs is not None and "id" in el.attrs:
                     selfLinkCandidates[el] = None
     for el in idx.sortInDocumentOrder(selfLinkCandidates):
-        if any(el.iterAncestors("figure")):
+        if el.hasAncestorTag("figure"):
             # Skipping - element is inside a figure and is part of an example.
             continue
         if el.get("bs-no-self-link") is not None:
@@ -600,7 +623,7 @@ def addSelfLinks(doc: t.SpecT) -> None:
         dfnpanels.addDfnPanels(doc, dfnElements)
     else:
         for el in dfnElements:
-            if any(el.iterAncestors("a")):
+            if el.hasAncestorTag("a"):
                 m.warn(
                     f"Found <a> ancestor, skipping self-link. Swap <dfn>/<a> order?\n  {h.outerHTML(el)}",
                     el=el,

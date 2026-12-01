@@ -115,18 +115,30 @@ def _consumeOperationName(stream: TokenStream) -> int:
     return -1
 
 
-def _parseConstValue(stream: TokenStream) -> tuple[int, bool] | None:
+class _ConstValue(t.NamedTuple):
+    tokIdx: int
+    isKeyword: bool
+
+
+_EXT_LITERAL_KIND: dict[int, int] = {
+    TOK_STRING: ast.EXT_STRING,
+    TOK_FLOAT: ast.EXT_DECIMAL,
+    TOK_INT: ast.EXT_INT,
+}
+
+
+def _parseConstValue(stream: TokenStream) -> _ConstValue | None:
     """Parse `ConstValue := "true" | "false" | FloatLiteral | <integer> | "null"`."""
     pos = stream.pos
     kind = stream.kinds[pos]
     if kind in (TOK_INT, TOK_FLOAT):
         stream.pos = pos + 1
-        return pos, False
+        return _ConstValue(pos, False)
     if kind == TOK_KEYWORD:
         tok = stream.texts[pos]
         if tok in CONST_BOOL_NULL_KEYWORDS or tok in FLOAT_LITERAL_KEYWORDS:
             stream.pos = pos + 1
-            return pos, True
+            return _ConstValue(pos, True)
     return None
 
 
@@ -261,6 +273,8 @@ def _parseType(
 
     # UnionType: "(" UnionMemberType ("or" UnionMemberType)* ")" [TypeSuffix]
     if kind == TOK_PUNCT and tok == "(":
+        # WebIDL grammar: `UnionMemberType := ExtendedAttributeList DistinguishableType | UnionType "?"?`
+        # — nested unions cannot carry leading extended attributes.
         if isUnionMember and extAttrs is not None:
             stream.pos = startTok
             return None
@@ -316,6 +330,8 @@ def _parseType(
 
     # AnyType: "any" [TypeSuffixStartingWithArray]
     if tok == "any":
+        # WebIDL grammar: `any` is not a `DistinguishableType`, so it cannot carry extended attributes
+        # as a `UnionMemberType` (matches widlparser).
         if isUnionMember and extAttrs is not None:
             stream.pos = startTok
             return None
@@ -599,18 +615,7 @@ def _parseArgument(stream: TokenStream, parent: ast.Construct | None) -> ast.Arg
 
     # Required / variadic argument: [IgnoreInOut] Type ["..."] ArgumentName
     ignTok = _parseIgnoreInOut(stream)
-    argType = _parseType(stream, withExtAttrs=False, parent=None)
-    variadicTok = -1
-    nameTok = -1
-    if argType is not None:
-        if kinds[stream.pos] == TOK_PUNCT and texts[stream.pos] == "...":
-            variadicTok = stream.pos
-            stream.pos += 1
-        nameTok = _consumeArgumentName(stream)
-    if (argType is None or nameTok < 0) and ignTok >= 0:
-        # Retry treating the `in`/`out` token itself as a type name.
-        stream.pos = ignTok
-        ignTok = -1
+    while True:
         argType = _parseType(stream, withExtAttrs=False, parent=None)
         variadicTok = -1
         nameTok = -1
@@ -619,6 +624,12 @@ def _parseArgument(stream: TokenStream, parent: ast.Construct | None) -> ast.Arg
                 variadicTok = stream.pos
                 stream.pos += 1
             nameTok = _consumeArgumentName(stream)
+        if (argType is None or nameTok < 0) and ignTok >= 0:
+            # Retry treating the legacy `in`/`out` token itself as a type name.
+            stream.pos = ignTok
+            ignTok = -1
+            continue
+        break
     if argType is None or nameTok < 0:
         stream.pos = startTok
         return None
@@ -805,44 +816,14 @@ def _parseExtendedAttribute(stream: TokenStream, parent: ast.Construct | None) -
                                 value=texts[p3],
                             )
 
-            elif k2 == TOK_STRING:
+            elif (extLiteralKind := _EXT_LITERAL_KIND.get(k2)) is not None:
                 stream.pos = p2 + 1
                 if _isExtAttrDelimiter(stream):
                     return ast.ExtendedAttribute(
                         stream,
                         startTok,
                         stream.pos,
-                        ast.EXT_STRING,
-                        parent=parent,
-                        attrTok=attrTok,
-                        attribute=attrName,
-                        valueToks=[p2],
-                        value=t2,
-                    )
-
-            elif k2 == TOK_FLOAT:
-                stream.pos = p2 + 1
-                if _isExtAttrDelimiter(stream):
-                    return ast.ExtendedAttribute(
-                        stream,
-                        startTok,
-                        stream.pos,
-                        ast.EXT_DECIMAL,
-                        parent=parent,
-                        attrTok=attrTok,
-                        attribute=attrName,
-                        valueToks=[p2],
-                        value=t2,
-                    )
-
-            elif k2 == TOK_INT:
-                stream.pos = p2 + 1
-                if _isExtAttrDelimiter(stream):
-                    return ast.ExtendedAttribute(
-                        stream,
-                        startTok,
-                        stream.pos,
-                        ast.EXT_INT,
+                        extLiteralKind,
                         parent=parent,
                         attrTok=attrTok,
                         attribute=attrName,
@@ -1264,6 +1245,9 @@ def _parseIterable(
     args: ast.ArgumentList | None = None
     if isAsync and kinds[stream.pos] == TOK_PUNCT and texts[stream.pos] == "(":
         stream.pos += 1
+        # Intentional: async_iterable arguments take the enclosing interface as `parent`
+        # (not the IterableMember) so Bikeshed's `data-dfn-for` matches widlparser's
+        # `Interface` scoping (e.g. Streams spec `async_iterable<...>(optional ...)`).
         args = _parseArgumentList(stream, parent, allowEmpty=True)
         if args is None or kinds[stream.pos] != TOK_PUNCT or texts[stream.pos] != ")":
             return None
@@ -1275,7 +1259,7 @@ def _parseIterable(
         stream,
         startTok,
         stream.pos,
-        kwTok,
+        keywordTok=kwTok,
         isAsync=isAsync,
         singleType=singleType,
         keyType=keyType,
@@ -1351,14 +1335,26 @@ def _parseSetlike(
         stream,
         startTok,
         stream.pos,
-        kwTok,
-        elemType,
+        keywordTok=kwTok,
+        elemType=elemType,
         readonlyTok=readonlyTok,
         parent=parent,
         extendedAttributes=extAttrs,
     )
     _setExtAttrParent(extAttrs, member)
     return member
+
+
+def _tryParseOperationMember(
+    stream: TokenStream,
+    startTok: int,
+    extAttrs: ast.ExtendedAttributeList | None,
+    parent: ast.Construct,
+) -> ast.Operation | None:
+    retType = _parseType(stream, withExtAttrs=False, parent=None)
+    if retType is None:
+        return None
+    return _parseOperationRest(stream, startTok, extAttrs, parent, retType)
 
 
 def _parseInterfaceMember(stream: TokenStream, parent: ast.Construct) -> ast.Construct:
@@ -1375,61 +1371,53 @@ def _parseInterfaceMember(stream: TokenStream, parent: ast.Construct) -> ast.Con
             return _parseSyntaxError(stream, parent)
 
     pos = stream.pos
-    kind = kinds[pos]
-    tok = texts[pos]
+    kw = texts[pos] if kinds[pos] == TOK_KEYWORD else ""
     member: ast.Construct | None = None
 
-    if kind == TOK_KEYWORD:
-        if tok == "constructor":
-            member = _parseConstructor(stream, startTok, extAttrs, parent)
-        elif tok == "const":
-            member = _parseConst(stream, startTok, extAttrs, parent)
-        elif tok == "stringifier":
-            member = _parseStringifier(stream, startTok, extAttrs, parent)
-        elif tok == "static":
-            member = _parseStaticMember(stream, startTok, extAttrs, parent)
-        elif tok == "async_iterable":
-            member = _parseIterable(stream, startTok, extAttrs, parent, isAsync=True)
-        elif tok in ("iterable", "legacyiterable"):
-            member = _parseIterable(stream, startTok, extAttrs, parent, isAsync=False)
-        elif tok == "readonly":
-            if kinds[pos + 1] == TOK_KEYWORD:
-                nxt = texts[pos + 1]
-                if nxt == "maplike":
-                    stream.pos = pos + 1
-                    member = _parseMaplike(stream, startTok, extAttrs, parent, readonlyTok=pos)
-                elif nxt == "setlike":
-                    stream.pos = pos + 1
-                    member = _parseSetlike(stream, startTok, extAttrs, parent, readonlyTok=pos)
-                elif nxt == "attribute":
-                    member = _parseAttributeRest(stream, startTok, extAttrs, parent)
-        elif tok == "maplike":
-            member = _parseMaplike(stream, startTok, extAttrs, parent)
-        elif tok == "setlike":
-            member = _parseSetlike(stream, startTok, extAttrs, parent)
-        elif tok == "inherit":
-            stream.pos = pos + 1
-            member = _parseAttributeRest(stream, startTok, extAttrs, parent, inheritTok=pos)
-        elif tok == "attribute":
-            member = _parseAttributeRest(stream, startTok, extAttrs, parent)
-        elif tok in SPECIAL_KEYWORDS:
-            specialToks = [pos]
-            cur = pos + 1
-            while kinds[cur] == TOK_KEYWORD and texts[cur] in SPECIAL_KEYWORDS:
-                specialToks.append(cur)
-                cur += 1
-            stream.pos = cur
-            retType = _parseType(stream, withExtAttrs=False, parent=None)
-            if retType is not None:
-                member = _parseOperationRest(stream, startTok, extAttrs, parent, retType, specialToks=specialToks)
-        else:
-            retType = _parseType(stream, withExtAttrs=False, parent=None)
-            if retType is not None:
-                member = _parseOperationRest(stream, startTok, extAttrs, parent, retType)
-    else:
+    if kw == "constructor":
+        member = _parseConstructor(stream, startTok, extAttrs, parent)
+    elif kw == "const":
+        member = _parseConst(stream, startTok, extAttrs, parent)
+    elif kw == "stringifier":
+        member = _parseStringifier(stream, startTok, extAttrs, parent)
+    elif kw == "static":
+        member = _parseStaticMember(stream, startTok, extAttrs, parent)
+    elif kw == "async_iterable":
+        member = _parseIterable(stream, startTok, extAttrs, parent, isAsync=True)
+    elif kw in ("iterable", "legacyiterable"):
+        member = _parseIterable(stream, startTok, extAttrs, parent, isAsync=False)
+    elif kw == "readonly":
+        if kinds[pos + 1] == TOK_KEYWORD:
+            nxt = texts[pos + 1]
+            if nxt == "maplike":
+                stream.pos = pos + 1
+                member = _parseMaplike(stream, startTok, extAttrs, parent, readonlyTok=pos)
+            elif nxt == "setlike":
+                stream.pos = pos + 1
+                member = _parseSetlike(stream, startTok, extAttrs, parent, readonlyTok=pos)
+            elif nxt == "attribute":
+                member = _parseAttributeRest(stream, startTok, extAttrs, parent)
+    elif kw == "maplike":
+        member = _parseMaplike(stream, startTok, extAttrs, parent)
+    elif kw == "setlike":
+        member = _parseSetlike(stream, startTok, extAttrs, parent)
+    elif kw == "inherit":
+        stream.pos = pos + 1
+        member = _parseAttributeRest(stream, startTok, extAttrs, parent, inheritTok=pos)
+    elif kw == "attribute":
+        member = _parseAttributeRest(stream, startTok, extAttrs, parent)
+    elif kw in SPECIAL_KEYWORDS:
+        specialToks = [pos]
+        cur = pos + 1
+        while kinds[cur] == TOK_KEYWORD and texts[cur] in SPECIAL_KEYWORDS:
+            specialToks.append(cur)
+            cur += 1
+        stream.pos = cur
         retType = _parseType(stream, withExtAttrs=False, parent=None)
         if retType is not None:
-            member = _parseOperationRest(stream, startTok, extAttrs, parent, retType)
+            member = _parseOperationRest(stream, startTok, extAttrs, parent, retType, specialToks=specialToks)
+    else:
+        member = _tryParseOperationMember(stream, startTok, extAttrs, parent)
 
     if member is not None:
         return member
@@ -1451,25 +1439,17 @@ def _parseMixinMember(stream: TokenStream, parent: ast.Construct) -> ast.Constru
             return _parseSyntaxError(stream, parent)
 
     pos = stream.pos
-    kind = kinds[pos]
-    tok = texts[pos]
+    kw = texts[pos] if kinds[pos] == TOK_KEYWORD else ""
     member: ast.Construct | None = None
 
-    if kind == TOK_KEYWORD:
-        if tok == "const":
-            member = _parseConst(stream, startTok, extAttrs, parent)
-        elif tok == "stringifier":
-            member = _parseStringifier(stream, startTok, extAttrs, parent)
-        elif tok in ("readonly", "attribute"):
-            member = _parseAttributeRest(stream, startTok, extAttrs, parent)
-        else:
-            retType = _parseType(stream, withExtAttrs=False, parent=None)
-            if retType is not None:
-                member = _parseOperationRest(stream, startTok, extAttrs, parent, retType)
+    if kw == "const":
+        member = _parseConst(stream, startTok, extAttrs, parent)
+    elif kw == "stringifier":
+        member = _parseStringifier(stream, startTok, extAttrs, parent)
+    elif kw in ("readonly", "attribute"):
+        member = _parseAttributeRest(stream, startTok, extAttrs, parent)
     else:
-        retType = _parseType(stream, withExtAttrs=False, parent=None)
-        if retType is not None:
-            member = _parseOperationRest(stream, startTok, extAttrs, parent, retType)
+        member = _tryParseOperationMember(stream, startTok, extAttrs, parent)
 
     if member is not None:
         return member
@@ -1491,23 +1471,15 @@ def _parseNamespaceMember(stream: TokenStream, parent: ast.Construct) -> ast.Con
             return _parseSyntaxError(stream, parent)
 
     pos = stream.pos
-    kind = kinds[pos]
-    tok = texts[pos]
+    kw = texts[pos] if kinds[pos] == TOK_KEYWORD else ""
     member: ast.Construct | None = None
 
-    if kind == TOK_KEYWORD:
-        if tok == "readonly":
-            member = _parseAttributeRest(stream, startTok, extAttrs, parent)
-        elif tok == "const":
-            member = _parseConst(stream, startTok, extAttrs, parent)
-        else:
-            retType = _parseType(stream, withExtAttrs=False, parent=None)
-            if retType is not None:
-                member = _parseOperationRest(stream, startTok, extAttrs, parent, retType)
+    if kw == "readonly":
+        member = _parseAttributeRest(stream, startTok, extAttrs, parent)
+    elif kw == "const":
+        member = _parseConst(stream, startTok, extAttrs, parent)
     else:
-        retType = _parseType(stream, withExtAttrs=False, parent=None)
-        if retType is not None:
-            member = _parseOperationRest(stream, startTok, extAttrs, parent, retType)
+        member = _tryParseOperationMember(stream, startTok, extAttrs, parent)
 
     if member is not None:
         return member
@@ -1600,8 +1572,6 @@ def _parseInterfaceBody(
     )
     if ownerParent is None:
         _setExtAttrParent(extAttrs, iface)
-        # Re-seed constructor ext-attrs after setting parent (matches widlparser's `self.members = self.constructors`)
-        iface.members = list(iface.constructors)
     memberParent: ast.Construct = ownerParent if ownerParent is not None else iface
 
     parseMember = _parseMixinMember if mixinTok >= 0 else _parseInterfaceMember
@@ -2149,8 +2119,6 @@ class IDLParser:
             memberName = path[1]
             argName = path[2] if len(path) > 2 else memberName
             for construct in reversed(self._constructsByName.get(constructName, ())):
-                if len(path) == 1:
-                    return construct
                 for member in reversed(construct):
                     if member.name == memberName:
                         if len(path) > 2:
@@ -2198,9 +2166,6 @@ class IDLParser:
             memberName = path[1]
             argName = path[2] if len(path) > 2 else memberName
             for construct in self._constructsByName.get(constructName, ()):
-                if len(path) == 1:
-                    result.append(construct)
-                    continue
                 for member in construct:
                     if member.name == memberName:
                         if len(path) > 2:
@@ -2261,6 +2226,9 @@ class IDLParser:
         if not emptyArgs:
             result = [m for m in candidates if m.matchesArgumentNames(argumentNames)]
         else:
+            # `_getMethodsByName()` walks `self.constructs` in order, so all methods belonging
+            # to the same container object are contiguous in `candidates` (distinct `partial
+            # interface` blocks are separate container objects and intentionally form separate groups).
             result = []
             i = 0
             n = len(candidates)
@@ -2306,6 +2274,8 @@ class IDLParser:
 
         candidates = self._getMethodsByName().get(name)
         if candidates:
+            # Relies on `_getMethodsByName()` keeping each container's methods contiguous so
+            # we return all overloads from the first matching container object.
             if argumentNames is None:
                 firstParent = candidates[0].parent
                 matched = [m for m in candidates if m.parent is firstParent]

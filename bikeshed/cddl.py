@@ -20,10 +20,30 @@ _VALUE_WRAPPERS: dict[str, tuple[str, str]] = {
 }
 
 
+if t.TYPE_CHECKING:
+    CddlTypeT: t.TypeAlias = t.Literal["type", "key", "value", "parameter"]
+
+
+class _CddlDefKey(t.NamedTuple):
+    cddlType: CddlTypeT
+    name: str
+    dfnFor: str | None
+
+
+class _CddlNameKey(t.NamedTuple):
+    name: str
+    dfnFor: str | None
+
+
+class _ResolvedCddlDfns(t.NamedTuple):
+    newDfns: list[t.ElementT]
+    localDfns: set[t.ElementT]
+
+
 class CDDLBuilder:
     """
-    Walks a cddlparser AST and populates a DOM container directly,
-    wrapping CDDL definitions and references in <cddl> and <a> elements.
+    Walks a `cddlparser` AST directly into DOM nodes without HTML round-tripping,
+    wrapping CDDL definitions and references in `<cddl>` and `<a>` elements.
     """
 
     # Keep pointers on the current rule context to track generic parameters
@@ -32,10 +52,10 @@ class CDDLBuilder:
     currentParameters: set[str]
 
     # Track all CDDL terms defined so far across blocks to report duplicates:
-    # - defined: (type, name, dfnFor) for exact duplicate errors
-    # - definedNonParams: (name, dfnFor) -> first non-parameter type, for cross-type duplicate warnings
-    defined: set[tuple[str, str, str | None]]
-    definedNonParams: dict[tuple[str, str | None], str]
+    # - defined: exact (type, name, dfnFor) duplicates -> fatal error
+    # - definedNonParams: (name, dfnFor) -> first non-parameter type -> cross-type duplicate warning
+    defined: set[_CddlDefKey]
+    definedNonParams: dict[_CddlNameKey, CddlTypeT]
 
     def __init__(self) -> None:
         self.currentRule = None
@@ -83,33 +103,40 @@ class CDDLBuilder:
         self._container.appendElement(child)
         return child
 
-    def _recordDefinition(self, type: str, name: str, dfnFor: str | None = None) -> bool:
-        exactKey = (type, name, dfnFor)
+    def _recordDefinition(self, cddlType: CddlTypeT, name: str, dfnFor: str | None = None) -> bool:
+        exactKey = _CddlDefKey(cddlType, name, dfnFor)
         if exactKey in self.defined:
             forText = "" if dfnFor is None else f' defined in type "{dfnFor}"'
             m.die(
-                f"CDDL {type} {name}{forText} creates a duplicate and cannot be referenced.\nPlease create additional CDDL types to disambiguate.",
+                f"CDDL {cddlType} {name}{forText} creates a duplicate and cannot be referenced.\nPlease create additional CDDL types to disambiguate.",
             )
             return False
-        if type != "parameter":
-            nameKey = (name, dfnFor)
+        if cddlType != "parameter":
+            nameKey = _CddlNameKey(name, dfnFor)
             existingType = self.definedNonParams.get(nameKey)
             if existingType is not None:
                 forText = "" if dfnFor is None else f' defined in type "{dfnFor}"'
                 m.warn(
-                    f"CDDL {type} {name}{forText} creates a duplicate with a CDDL {existingType}.\nLink type needs to be specified to reference the term.\nConsider creating additional CDDL types to disambiguate.",
+                    f"CDDL {cddlType} {name}{forText} creates a duplicate with a CDDL {existingType}.\nLink type needs to be specified to reference the term.\nConsider creating additional CDDL types to disambiguate.",
                 )
             else:
-                self.definedNonParams[nameKey] = type
+                self.definedNonParams[nameKey] = cddlType
         self.defined.add(exactKey)
         return True
 
-    def _emitCddl(self, cddlType: str, name: str, lt: str, dfnFor: str | None = None) -> None:
+    def _emitCddl(self, cddlType: CddlTypeT, name: str, lt: str, dfnFor: str | None = None) -> None:
         if dfnFor is None:
             attrs = {"bs-cddl-type": cddlType, "bs-lt": lt}
         else:
             attrs = {"bs-cddl-type": cddlType, "bs-cddl-for": dfnFor, "bs-lt": lt}
         self.cddlElements.append(self._emitElement("cddl", attrs, name))
+
+    def _emitPreludeLink(self, name: str) -> None:
+        self._emitElement(
+            "a",
+            {"data-link-type": "cddl-type", "bs-link-for": "/", "bs-link-spec": "rfc8610"},
+            name,
+        )
 
     def _emitValue(
         self,
@@ -173,11 +200,7 @@ class CDDLBuilder:
             if not parent.hasColon:
                 # The key is actually a reference to a type
                 if name in _PRELUDE_TYPES:
-                    self._emitElement(
-                        "a",
-                        {"data-link-type": "cddl-type", "bs-link-for": "/", "bs-link-spec": "rfc8610"},
-                        name,
-                    )
+                    self._emitPreludeLink(name)
                 else:
                     self._emitElement("a", {"data-link-type": "cddl-type", "bs-link-for": "/"}, name)
                 return
@@ -205,11 +228,7 @@ class CDDLBuilder:
                 self._emitText(name)
         elif name in _PRELUDE_TYPES:
             # Link types that come from the CDDL prelude in RFC 8610
-            self._emitElement(
-                "a",
-                {"data-link-type": "cddl-type", "bs-link-for": "/", "bs-link-spec": "rfc8610"},
-                name,
-            )
+            self._emitPreludeLink(name)
         elif name in self.currentParameters:
             # Name is a reference to a generic parameter
             assert self.currentRule is not None
@@ -228,6 +247,9 @@ class CDDLBuilder:
         forName: str | None,
         genericOwner: str | None = None,
     ) -> None:
+        # Mirror `cddlparser`'s exact serialization order (`unwrapped` -> `comments` -> `whitespace`
+        # -> `openToken` -> node body -> `closeToken` -> `separator`) so the emitted DOM text is
+        # byte-identical to `cddlparser`'s own serializer.
         if isinstance(node, cddlparser.ast.TokenNode):
             if isinstance(node, cddlparser.ast.Typename):
                 self._emitToken(node.unwrapped)
@@ -258,6 +280,8 @@ class CDDLBuilder:
                 if isinstance(node.parameters, cddlparser.ast.GenericParameters):
                     self._visit(node.parameters, node, forName, genericOwner=node.name)
                 else:
+                    # Generic arguments inside a member key (e.g. `foo<"bar"> => baz`) scope their
+                    # literal values under `parentRule/keyName` rather than `parentRule`.
                     argFor = (
                         f"{forName}/{node.name}"
                         if (isinstance(parent, cddlparser.ast.Memberkey) and forName is not None)
@@ -360,7 +384,7 @@ def markupCDDL(doc: t.SpecT) -> None:
 def resolveCDDLElements(
     cddlEls: t.Iterable[t.ElementT],
     doc: t.SpecT,
-) -> tuple[list[t.ElementT], set[t.ElementT]]:
+) -> _ResolvedCddlDfns:
     """
     Convert <cddl> elements into "dfn" or links.
     """
@@ -421,10 +445,7 @@ def resolveCDDLElements(
             el.set("bs-lt", matchedText)
             if cddlFor:
                 el.set("bs-link-for", cddlFor)
-            if el.get("id"):
-                # ID was defensively added by the Marker.
-                el.removeAttr("id")
-    return newDfns, localDfns
+    return _ResolvedCddlDfns(newDfns, localDfns)
 
 
 def combineCDDLLinkingTexts(t1: str | None, t2: str | None) -> str:

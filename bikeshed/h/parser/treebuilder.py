@@ -9,6 +9,7 @@ from ..tree import DocumentIndex, Element
 from .nodes import (
     Comment,
     Doctype,
+    EmphDelim,
     EndTag,
     ParserNode,
     RawElement,
@@ -36,8 +37,14 @@ _EMPTY_INT_LIST: list[int] = []
 _EMPTY_BY_TAG: dict[str, dict[Element, None]] = {}
 
 
-def buildDocument(nodes: t.Iterable[ParserNode]) -> tuple[Element, Element, Element]:
-    """Build a full indexed Element document from `nodes` and return `(html, head, body)`."""
+class BuiltDocument(t.NamedTuple):
+    document: Element
+    head: Element
+    body: Element
+
+
+def buildDocument(nodes: t.Iterable[ParserNode]) -> BuiltDocument:
+    """Build a full indexed Element document from `nodes` and return `BuiltDocument(html, head, body)`."""
     builder = TreeBuilder(indexed=True)
     consumeNodes(nodes, builder)
     return builder.finish()
@@ -87,6 +94,9 @@ def consumeNodes(nodes: t.Iterable[ParserNode], builder: TreeBuilder) -> None:
     startTag = builder.startTag
     endTag = builder.endTag
     selfClosedTag = builder.selfClosedTag
+    # Hoisted-local sync discipline: `elStack` is mutated in-place, `inHead` is read-only here,
+    # and `curEl` / `pIdx` must be flushed back to `builder` before calling any `builder.*()` method
+    # (and reloaded along with `inHead` afterward).
     elStack = builder._elStack
     curEl = builder._curEl
     inHead = builder._inHead
@@ -94,7 +104,8 @@ def consumeNodes(nodes: t.Iterable[ParserNode], builder: TreeBuilder) -> None:
     index = builder._index
     byTag: dict[str, dict[Element, None]] = index.byTag if index is not None else _EMPTY_BY_TAG
 
-    # Per-Stream sequential line:col cache for pre-built StartTags.
+    # Per-Stream sequential line:col cache for pre-built StartTags (inlined from `Stream.lineIndex()`/
+    # `Stream.loc()` with +1/+2 line steps to avoid per-tag method overhead; keep in sync with `stream.py`).
     lastS = None
     lastRawHtml = False
     lastCtx: str | None = None
@@ -278,8 +289,9 @@ def consumeNodes(nodes: t.Iterable[ParserNode], builder: TreeBuilder) -> None:
             pIdx = builder._pIdx
         elif nodeType is Comment or nodeType is Doctype:
             pass
-        elif isinstance(node, RawText):
-            text = node.text
+        elif nodeType is EmphDelim:
+            # Only reachable if `consumeNodes()` is called before `markdown.resolveEmphasis()`.
+            text = node.text  # type: ignore[attr-defined]
             if text:
                 builder._curEl = curEl
                 builder._pIdx = pIdx
@@ -287,53 +299,6 @@ def consumeNodes(nodes: t.Iterable[ParserNode], builder: TreeBuilder) -> None:
                 curEl = builder._curEl
                 inHead = builder._inHead
                 pIdx = builder._pIdx
-        elif isinstance(node, SafeText):
-            text = node.text
-            if text:
-                builder._curEl = curEl
-                builder._pIdx = pIdx
-                characters(text)
-                curEl = builder._curEl
-                inHead = builder._inHead
-                pIdx = builder._pIdx
-        elif isinstance(node, StartTag):
-            builder._curEl = curEl
-            builder._pIdx = pIdx
-            el = _elementFromNode(node)
-            if el._tag in voidEls:
-                selfClosedTag(el)
-            else:
-                startTag(el)
-            curEl = builder._curEl
-            inHead = builder._inHead
-            pIdx = builder._pIdx
-        elif isinstance(node, EndTag):
-            builder._curEl = curEl
-            builder._pIdx = pIdx
-            endTag(node.tag)
-            curEl = builder._curEl
-            inHead = builder._inHead
-            pIdx = builder._pIdx
-        elif isinstance(node, SelfClosedTag):
-            builder._curEl = curEl
-            builder._pIdx = pIdx
-            selfClosedTag(_elementFromNode(node))
-            curEl = builder._curEl
-            inHead = builder._inHead
-            pIdx = builder._pIdx
-        elif isinstance(node, (RawElement, SafeElement)):
-            builder._curEl = curEl
-            builder._pIdx = pIdx
-            el = _elementFromNode(node.startTag)
-            startTag(el)
-            if node.data:
-                characters(node.data)
-            endTag(node.tag)
-            curEl = builder._curEl
-            inHead = builder._inHead
-            pIdx = builder._pIdx
-        elif isinstance(node, (Comment, Doctype)):
-            pass
         else:
             msg = f"Unexpected parser node type: {node!r}"
             raise TypeError(msg)
@@ -350,13 +315,13 @@ class TreeBuilder:
     # pushed — their attributes are deferred and merged in `finish()`.
     __slots__ = (
         "_body",
-        "_bodyAttrs",
         "_curEl",
+        "_deferredBodyEls",
+        "_deferredHeadEls",
+        "_deferredHtmlEls",
         "_elStack",
         "_head",
-        "_headAttrs",
         "_html",
-        "_htmlAttrs",
         "_inHead",
         "_index",
         "_pIdx",
@@ -370,11 +335,13 @@ class TreeBuilder:
     _curEl: Element
     _index: DocumentIndex | None
     _elStack: list[Element]
+    # Stack index of the sole open `<p>` (or -1): at most one `<p>` can exist on `_elStack`
+    # because opening `<p>` always auto-closes any earlier `<p>` via `AUTO_CLOSE_P_START_ELEMENTS`.
     _pIdx: int
     _inHead: bool
-    _htmlAttrs: list[Element]
-    _headAttrs: list[Element]
-    _bodyAttrs: list[Element]
+    _deferredHtmlEls: list[Element]
+    _deferredHeadEls: list[Element]
+    _deferredBodyEls: list[Element]
 
     def __init__(self, *, indexed: bool = True, fragment: bool = False) -> None:
         """Initialize the builder with an `<html><head>` skeleton (or a bare fragment container in body context)."""
@@ -400,9 +367,9 @@ class TreeBuilder:
             self._rootContainer = self._head
             self._curEl = self._head
             self._inHead = True
-        self._htmlAttrs = []
-        self._headAttrs = []
-        self._bodyAttrs = []
+        self._deferredHtmlEls = []
+        self._deferredHeadEls = []
+        self._deferredBodyEls = []
         self._elStack = [self._rootContainer]
         self._pIdx = -1
 
@@ -411,8 +378,8 @@ class TreeBuilder:
         self.autoCloseAll()
         return self._rootContainer
 
-    def finish(self) -> tuple[Element, Element, Element]:
-        """Close all open tags, apply deferred root attributes, and return `(html, head, body)`."""
+    def finish(self) -> BuiltDocument:
+        """Close all open tags, apply deferred root attributes, and return `BuiltDocument(html, head, body)`."""
         if self._inHead:
             self.startBody()
         self.autoCloseAll()
@@ -421,34 +388,37 @@ class TreeBuilder:
             # Flip building=False before applying deferred attributes to root/head/body
             # so any attributes/classes added to them mark buckets dirty if needed.
             self._index.building = False
-        if self._htmlAttrs:
-            for src in self._htmlAttrs:
+        if self._deferredHtmlEls:
+            for src in self._deferredHtmlEls:
                 src.transferAttributes(self._html, mergeClass=True)
-        if self._headAttrs:
-            for src in self._headAttrs:
+        if self._deferredHeadEls:
+            for src in self._deferredHeadEls:
                 src.transferAttributes(self._head, mergeClass=True)
-        if self._bodyAttrs:
-            for src in self._bodyAttrs:
+        if self._deferredBodyEls:
+            for src in self._deferredBodyEls:
                 src.transferAttributes(self._body, mergeClass=True)
-        return self._html, self._head, self._body
+        return BuiltDocument(self._html, self._head, self._body)
 
-    def startTag(self, el: Element) -> None:
-        """Emit an opening element, handling root-element deferral, head-to-body transitions, and HTML auto-closing."""
+    def _handleRootTag(self, el: Element, *, closeAll: bool) -> None:
+        """Defer attributes from `<html>`/`<head>`/`<body>` tags for merging in `finish()`."""
         tagName = el._tag
-        if tagName in _ROOT_TAGS:
-            if tagName == "html":
-                if el.hasAttrs():
-                    self._htmlAttrs.append(el)
-                return
-            if tagName == "head":
-                if el.hasAttrs():
-                    self._headAttrs.append(el)
-                return
+        if tagName == "html":
+            if el.hasAttrs():
+                self._deferredHtmlEls.append(el)
+        elif tagName == "head":
+            if el.hasAttrs():
+                self._deferredHeadEls.append(el)
+        else:
             if self._inHead:
                 self.startBody()
             if el.hasAttrs():
-                self._bodyAttrs.append(el)
-            return
+                self._deferredBodyEls.append(el)
+        if closeAll:
+            self.autoCloseAll()
+
+    def _appendElement(self, el: Element) -> None:
+        """Transition to `<body>`, run auto-closing/implicit `<tbody>`, and attach `el` to `_curEl`."""
+        tagName = el._tag
         if self._inHead and tagName not in elements.HEAD_ELEMENTS:
             self.startBody()
         if len(self._elStack) > 1 and tagName in _AUTO_CLOSE_START_TRIGGERS:
@@ -470,6 +440,14 @@ class TreeBuilder:
             el._sibOrder = last._sibOrder + 1.0
         if self._index is not None:
             self._index.registerDuringBuild(el)
+
+    def startTag(self, el: Element) -> None:
+        """Emit an opening element, handling root-element deferral, head-to-body transitions, and HTML auto-closing."""
+        tagName = el._tag
+        if tagName in _ROOT_TAGS:
+            self._handleRootTag(el, closeAll=False)
+            return
+        self._appendElement(el)
         if tagName == "p":
             self._pIdx = len(self._elStack)
         self._elStack.append(el)
@@ -494,6 +472,7 @@ class TreeBuilder:
                     self._curEl = elStack[-1]
                     break
             return
+        # Any non-head end tag (including `</head>` or `</html>`) terminates `<head>` and enters `<body>`.
         self.startBody()
         if tagName in _ROOT_TAGS:
             self.autoCloseAll()
@@ -527,45 +506,10 @@ class TreeBuilder:
 
     def selfClosedTag(self, el: Element) -> None:
         """Emit a void/self-closed element without pushing onto the open-element stack."""
-        tagName = el._tag
-        if tagName in _ROOT_TAGS:
-            if tagName == "html":
-                if el.hasAttrs():
-                    self._htmlAttrs.append(el)
-                self.autoCloseAll()
-                return
-            if tagName == "head":
-                if el.hasAttrs():
-                    self._headAttrs.append(el)
-                self.autoCloseAll()
-                return
-            if self._inHead:
-                self.startBody()
-            if el.hasAttrs():
-                self._bodyAttrs.append(el)
-            self.autoCloseAll()
+        if el._tag in _ROOT_TAGS:
+            self._handleRootTag(el, closeAll=True)
             return
-        if self._inHead and tagName not in elements.HEAD_ELEMENTS:
-            self.startBody()
-        if len(self._elStack) > 1 and tagName in _AUTO_CLOSE_START_TRIGGERS:
-            self.autoCloseStart(tagName)
-        if tagName == "tr" and len(self._elStack) > 1 and self._curEl._tag == "table":
-            self.startTag(Element.newEmpty("tbody"))
-        parent = self._curEl
-        parent.children.append(el)
-        el.parent = parent
-        last = parent._lastChildEl
-        if last is None:
-            parent._firstChildEl = el
-            parent._lastChildEl = el
-            el._sibOrder = 1.0
-        else:
-            last._nextEl = el
-            el._prevEl = last
-            parent._lastChildEl = el
-            el._sibOrder = last._sibOrder + 1.0
-        if self._index is not None:
-            self._index.registerDuringBuild(el)
+        self._appendElement(el)
 
     def characters(self, chars: str) -> None:
         """Append character data, transitioning from `<head>` to `<body>` on non-whitespace text."""
@@ -601,15 +545,6 @@ class TreeBuilder:
             del self._elStack[1:]
             self._pIdx = -1
             self._curEl = self._rootContainer
-
-    def autoCloseEnd(self, tagName: str) -> None:
-        """Close all open elements above `tagName` on `_elStack`."""
-        elStack = self._elStack
-        while len(elStack) > 1 and elStack[-1]._tag != tagName:
-            elStack.pop()
-        if self._pIdx >= len(elStack):
-            self._pIdx = -1
-        self._curEl = elStack[-1]
 
     def autoCloseStart(self, tagName: str) -> None:
         """Close any HTML elements implicitly terminated by opening `tagName`."""

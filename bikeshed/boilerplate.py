@@ -43,7 +43,7 @@ def addBikeshedVersion(doc: t.SpecT) -> None:
         if remotes and any("bikeshed" in url for urls in remotes.values() for url in urls):
             # In Bikeshed's repo (-e install); cache by (gitDir, HEAD) to avoid repeated git calls.
             headRev = repository.getGitHeadRevision(scriptDir, dirs=gitDirs)
-            cacheKey = (gitDirs[0], headRev)
+            cacheKey = (gitDirs.gitDir, headRev)
             bikeshedVersion = _BIKESHED_VERSION_CACHE.get(cacheKey)
             if bikeshedVersion is None:
                 import subprocess  # noqa: PLC0415
@@ -746,10 +746,18 @@ def addPropertyIndex(doc: t.SpecT) -> None:
             )
 
 
+class CDDLModule(t.NamedTuple):
+    id: str
+    names: list[str]
+
+
 def addIDLSection(doc: t.SpecT) -> None:
     if doc.normativeIdlBlocks:
+        # Filter to blocks still attached to the document (`x.index is not None`), in case an
+        # intermediate pass (e.g. conditional include/exclude) removed one after `markupIDL()`.
         idlBlocks = [x for x in doc.normativeIdlBlocks if x.index is not None]
     else:
+        # Fallback if `addIDLSection` is called directly without `idl.markupIDL()` populating the cache.
         idlBlocks = [x for x in h.findByClass(doc, "idl") if x.tag in ("pre", "xmp") and h.isNormative(doc, x)]
     if len(idlBlocks) == 0:
         return
@@ -801,27 +809,27 @@ def addCDDLSection(doc: t.SpecT) -> None:
     if len(cddlModuleEls) > 1 and doc.document.index is not None:
         cddlModuleEls = doc.document.index.sortInDocumentOrder(cddlModuleEls)
     cddlModules = [
-        (
+        CDDLModule(
             x.get("id", ""),
-            x.get("data-lt", x.children[0] if x.children and isinstance(x.children[0], str) else "").split("|"),
+            (x.get("data-lt") or x.textContent()).split("|"),
         )
         for x in cddlModuleEls
     ]
     if len(cddlModules) == 0:
-        cddlModules = [("", [""])]
+        cddlModules = [CDDLModule("", [""])]
     for module in cddlModules:
         cddlBlocks = []
         for block in allCddlBlocks:
             forModules = [x.strip() for x in block.get("bs-cddl-module", "").split(",")]
-            if (len(forModules) == 1 and forModules[0] == "") or any(name in forModules for name in module[1]):
+            if (len(forModules) == 1 and forModules[0] == "") or any(name in forModules for name in module.names):
                 cddlBlocks.append(block)
         if len(cddlBlocks) == 0:
             continue
-        if module[1][0] != "":
+        if module.names[0] != "":
             html.appendChild(
                 h.E.h3(
-                    {"class": "no-num no-ref", "id": h.safeID(doc, "cddl-index-" + module[0])},
-                    _t(module[1][0].capitalize()),
+                    {"class": "no-num no-ref", "id": h.safeID(doc, "cddl-index-" + module.id)},
+                    _t(module.names[0].capitalize()),
                 ),
             )
         container = html.appendChild(h.E.pre({"class": "cddl"}))
@@ -1154,7 +1162,7 @@ def createMdEntry(key: str, dirtyVals: t.Sequence[MetadataValueT], doc: t.SpecT)
         ret = [h.E.dt(displayKey, ":")]
     # Add all the values, wrapping in a <dd> if necessary.
     for val in vals:
-        if h.isElement(val) and h.tagName(val) == "dd":
+        if h.isElement(val) and val.tag == "dd":
             ret.append(val)
         else:
             ret.append(h.E.dd({}, val))

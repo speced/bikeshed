@@ -12,6 +12,21 @@ from . import utils
 if t.TYPE_CHECKING:
     import kdl
 
+    # Compact positional list encodings stored in `doctypes.json` (version 1):
+    # Status: [name, longName, requires, groupTypes]
+    SerializedStatus: t.TypeAlias = tuple[str, str, list[str], list[str]] | list[t.Any]
+    # Group: [name, privSec, requires, type]
+    SerializedGroup: t.TypeAlias = tuple[str, bool, list[str], str] | list[t.Any]
+    # Org: [name, groups, statuses]
+    SerializedOrg: t.TypeAlias = tuple[str, list[SerializedGroup], list[SerializedStatus]] | list[t.Any]
+
+    class DoctypesCacheDict(t.TypedDict):
+        version: int
+        genericStatuses: list[list[t.Any]]
+        orgs: list[list[t.Any]]
+        sourceHash: t.NotRequired[str]
+
+
 DOCTYPES_CACHE_VERSION = 1
 
 
@@ -32,6 +47,7 @@ class DoctypeManager:
 
     @staticmethod
     def fromKdlStr(data: str) -> DoctypeManager:
+        # Lazy-loaded so specs hitting the `doctypes.json` cache never pay `kdl` import cost.
         import kdl as kdlMod
 
         self = DoctypeManager()
@@ -47,8 +63,10 @@ class DoctypeManager:
 
         return self
 
-    def toJsonDict(self, *, sourceHash: str | None = None) -> dict[str, t.Any]:
-        data: dict[str, t.Any] = {
+    def toJsonDict(self, *, sourceHash: str | None = None) -> DoctypesCacheDict:
+        # Encoded as compact positional lists (not per-object dicts) to keep `doctypes.json` small
+        # and fast to parse; bump `DOCTYPES_CACHE_VERSION` if the field order ever changes.
+        data: DoctypesCacheDict = {
             "version": DOCTYPES_CACHE_VERSION,
             "genericStatuses": [[s.name, s.longName, s.requires, s.groupTypes] for s in self.genericStatuses.values()],
             "orgs": [
@@ -262,7 +280,8 @@ class Status:
 NIL_STATUS = Status("(not provided)", "", org=NIL_ORG)
 
 
-def _writeDoctypesCache(cachePath: str, payload: dict[str, t.Any]) -> None:
+def _writeDoctypesCache(cachePath: str, payload: DoctypesCacheDict) -> None:
+    """Atomically write the JSON cache; silently skip on read-only installs (`OSError`)."""
     tmpPath = f"{cachePath}.{os.getpid()}.{id(payload)}.tmp"
     try:
         with open(tmpPath, "w", encoding="utf-8") as fh:

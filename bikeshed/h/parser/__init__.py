@@ -17,7 +17,6 @@ from .nodes import (
     Doctype,
     EndTag,
     ParserNode,
-    ParserNodeT,
     RawElement,
     RawText,
     SafeElement,

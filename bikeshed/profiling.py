@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import cProfile
 import dataclasses
+import gc
 import html
 import json
 import os
@@ -872,7 +873,8 @@ def generateHtmlReport(
 ) -> str:
     """Generate a standalone interactive HTML dashboard with flamegraph, phases, and function explorer."""
     svgFlamegraph = generateSvgFlamegraph(analysis)
-    jsonData = json.dumps(exportJson(analysis))
+    # Escape `</` so profiled paths/names containing `</script>` cannot break out of `<script>`.
+    jsonData = json.dumps(exportJson(analysis)).replace("</", "<\\/")
 
     targetName = html.escape(analysis.targetName)
     wallTimeStr = formatDuration(analysis.totalWallTime)
@@ -1130,6 +1132,10 @@ def generateHtmlReport(
     let sortAsc = false;
     let selectedRowIndex = null;
 
+    function escHtml(s) {{
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }}
+
     function formatDur(sec) {{
       if (sec >= 1.0) return sec.toFixed(2) + 's';
       if (sec >= 0.001) return (sec * 1000).toFixed(1) + 'ms';
@@ -1186,11 +1192,11 @@ def generateHtmlReport(
         tr.style.cursor = 'pointer';
         tr.onclick = () => toggleDetails(idx, fn, tr);
 
-        const badgeClass = 'badge-' + (fn.category || 'stdlib');
+        const badgeClass = 'badge-' + escHtml(fn.category || 'stdlib');
         tr.innerHTML = `
-          <td><strong>${{fn.name}}</strong></td>
-          <td><span class="badge ${{badgeClass}}">${{fn.category}}</span></td>
-          <td style="color:var(--text-muted); font-family:monospace;">${{fn.location}}</td>
+          <td><strong>${{escHtml(fn.name)}}</strong></td>
+          <td><span class="badge ${{badgeClass}}">${{escHtml(fn.category)}}</span></td>
+          <td style="color:var(--text-muted); font-family:monospace;">${{escHtml(fn.location)}}</td>
           <td style="text-align:right;">${{fn.calls.toLocaleString()}}</td>
           <td style="text-align:right;">${{formatDur(fn.tottime)}}</td>
           <td style="text-align:right;">${{fn.tottime_percent.toFixed(1)}}%</td>
@@ -1220,7 +1226,7 @@ def generateHtmlReport(
         callersHtml = '<table><thead><tr><th>Caller</th><th>Calls</th><th>Cumul Time</th><th>% of Callee</th></tr></thead><tbody>';
         fn.callers.forEach(c => {{
           callersHtml += `<tr>
-            <td><span class="jump-link" onclick="searchFor('${{c.name}}')">${{c.name}}</span> <span style="color:var(--text-muted); font-size:11px;">(${{c.location}})</span></td>
+            <td><span class="jump-link" data-search="${{escHtml(c.name)}}" onclick="searchFor(this.dataset.search)">${{escHtml(c.name)}}</span> <span style="color:var(--text-muted); font-size:11px;">(${{escHtml(c.location)}})</span></td>
             <td>${{c.calls.toLocaleString()}}</td>
             <td>${{formatDur(c.cumtime)}}</td>
             <td>${{c.percent_of_callee.toFixed(1)}}%</td>
@@ -1234,7 +1240,7 @@ def generateHtmlReport(
         calleesHtml = '<table><thead><tr><th>Callee</th><th>Calls</th><th>Cumul Time</th><th>% of Caller</th></tr></thead><tbody>';
         fn.callees.forEach(c => {{
           calleesHtml += `<tr>
-            <td><span class="jump-link" onclick="searchFor('${{c.name}}')">${{c.name}}</span> <span style="color:var(--text-muted); font-size:11px;">(${{c.location}})</span></td>
+            <td><span class="jump-link" data-search="${{escHtml(c.name)}}" onclick="searchFor(this.dataset.search)">${{escHtml(c.name)}}</span> <span style="color:var(--text-muted); font-size:11px;">(${{escHtml(c.location)}})</span></td>
             <td>${{c.calls.toLocaleString()}}</td>
             <td>${{formatDur(c.cumtime)}}</td>
             <td>${{c.percent_of_caller.toFixed(1)}}%</td>
@@ -1300,44 +1306,50 @@ def profileSpec(
     pr = cProfile.Profile()
     startWall = time.perf_counter()
 
+    # Mirror `cli.handleSpec()`'s GC disabling so profiled spec builds match real CLI builds.
+    gcWasEnabled = gc.isenabled()
+    gc.disable()
     pr.enable()
-    with Spec(
-        inputFilename=infile if inputSource is None else None,
-        inputSource=inputSource,
-        debug=getattr(options, "debug", False),
-        debugPrint=getattr(options, "debugPrint", None),
-        token=getattr(options, "ghToken", None),
-        lineNumbers=getattr(options, "lineNumbers", False),
-        timer=timer,
-    ) as doc:
-        if not doc.valid:
-            pr.disable()
-            m.die("Spec is in an invalid state; exitting.")
-            sys.exit(1)
+    try:
+        with Spec(
+            inputFilename=infile if inputSource is None else None,
+            inputSource=inputSource,
+            debug=getattr(options, "debug", False),
+            debugPrint=getattr(options, "debugPrint", None),
+            token=getattr(options, "ghToken", None),
+            lineNumbers=getattr(options, "lineNumbers", False),
+            timer=timer,
+        ) as doc:
+            if not doc.valid:
+                m.die("Spec is in an invalid state; exitting.")
+                sys.exit(1)
 
-        doc.mdCommandLine = metadata.fromCommandLine(extras)
-        errorLevel = getattr(options, "errorLevel", None) or "nothing"
-        doc.mdCommandLine.addData("Die On", errorLevel)
-        if getattr(options, "errorTiming", None):
-            doc.mdCommandLine.addData("Die When", options.errorTiming)
-        if getattr(options, "byos", False):
-            doc.mdCommandLine.addData("Group", "byos")
+            doc.mdCommandLine = metadata.fromCommandLine(extras)
+            errorLevel = getattr(options, "errorLevel", None) or "nothing"
+            doc.mdCommandLine.addData("Die On", errorLevel)
+            if getattr(options, "errorTiming", None):
+                doc.mdCommandLine.addData("Die When", options.errorTiming)
+            if getattr(options, "byos", False):
+                doc.mdCommandLine.addData("Group", "byos")
 
-        doc.preprocess()
+            doc.preprocess()
 
-        # Finish & serialize
-        outfile = getattr(options, "outfile", None)
-        shouldSaveOutput = saveOutput or getattr(options, "saveOutput", False) or bool(outfile)
+            # Finish & serialize
+            outfile = getattr(options, "outfile", None)
+            shouldSaveOutput = saveOutput or getattr(options, "saveOutput", False) or bool(outfile)
 
-        if shouldSaveOutput:
-            doc.finish(outputFilename=outfile or defaultOutfile)
-        else:
-            # Dry run finish: serialize without writing file
-            doc.serialize()
+            if shouldSaveOutput:
+                doc.finish(outputFilename=outfile or defaultOutfile)
+            else:
+                # Dry run finish: serialize without writing file
+                doc.serialize()
 
+            resolvedTarget = targetName or infile or (doc.inputSource.sourceName if doc.inputSource else "index.bs")
+    finally:
         pr.disable()
         elapsedWall = time.perf_counter() - startWall
-        resolvedTarget = targetName or infile or (doc.inputSource.sourceName if doc.inputSource else "index.bs")
+        if gcWasEnabled:
+            gc.enable()
 
     analysis = analyzeProfile(
         pr=pr,
@@ -1416,21 +1428,22 @@ def profileTest(options: argparse.Namespace) -> ProfileAnalysis:
     from . import test  # noqa: PLC0415
 
     filters = test.TestFilter.fromOptions(options)
-    timer = PhaseTimer(enabled=True)
 
     pr = cProfile.Profile()
     startWall = time.perf_counter()
 
     pr.enable()
-    test.run(filters)
-    pr.disable()
+    try:
+        test.run(filters)
+    finally:
+        pr.disable()
 
     elapsedWall = time.perf_counter() - startWall
 
     analysis = analyzeProfile(
         pr=pr,
         wallTime=elapsedWall,
-        phases=timer.phases,
+        phases=[],
         targetName=f"test (filters={filters})",
         rootFilter=getattr(options, "root", None),
         leafFilter=getattr(options, "leaf", None),
@@ -1441,7 +1454,6 @@ def profileTest(options: argparse.Namespace) -> ProfileAnalysis:
 def profileCommand(commandStr: str, options: argparse.Namespace, cliMain: t.Callable[[], None]) -> ProfileAnalysis:
     """Run an arbitrary Bikeshed CLI command string under the profiler."""
     origArgv = sys.argv[:]
-    timer = PhaseTimer(enabled=True)
     pr = cProfile.Profile()
     startWall = time.perf_counter()
 
@@ -1460,7 +1472,7 @@ def profileCommand(commandStr: str, options: argparse.Namespace, cliMain: t.Call
     analysis = analyzeProfile(
         pr=pr,
         wallTime=elapsedWall,
-        phases=timer.phases,
+        phases=[],
         targetName=f"command: {commandStr}",
         rootFilter=getattr(options, "root", None),
         leafFilter=getattr(options, "leaf", None),

@@ -1,6 +1,7 @@
 # pylint: disable=protected-access
 from __future__ import annotations
 
+import enum
 import functools
 import hashlib
 import html
@@ -10,9 +11,6 @@ from .. import t
 from ..messages import die, warn
 from . import elements, parser
 from .tree import INDEXED_ATTRS, INDEXED_BS_ATTRS, DocumentIndex, Element, _orderKey
-
-if t.TYPE_CHECKING:
-    type FlattenListT = t.Iterable[t.NodeT | FlattenListT]
 
 
 def unescape(string: str) -> str:
@@ -234,28 +232,59 @@ def _unescapeCSSIdent(s: str) -> str:
     return _CSS_UNESCAPE_RE.sub(_repl, s)
 
 
-type _AttrTestT = tuple[str, str, str]  # (name, op, value)
-type _SimpleSelT = tuple[
-    str | None,  # tag (None for *)
-    str | None,  # id
-    tuple[str, ...],  # classes
-    tuple[_AttrTestT, ...],  # attr tests
-    tuple[str, ...],  # pseudos: "empty", "first-child", "nth-child:N"
-    tuple[_SimpleSelT, ...],  # :not(...) simple selectors
-]
-# A complex selector is a tuple of `(combinator, simpleSel)` where the first combinator is ""
-# and subsequent combinators are " " (descendant) or ">" (child).
-type _ComplexSelT = tuple[tuple[str, _SimpleSelT], ...]
+_VALID_ATTR_OPS = frozenset({"=", "~=", "^=", "$=", "*=", "|="})
 
 
-def _parseSimpleSelector(s: str, pos: int) -> tuple[_SimpleSelT, int]:
+class _AttrTest(t.NamedTuple):
+    name: str
+    op: str
+    value: str
+
+
+class _SimpleSelector(t.NamedTuple):
+    tag: str | None
+    idVal: str | None
+    classes: tuple[str, ...]
+    attrs: tuple[_AttrTest, ...]
+    empty: bool
+    firstChild: bool
+    nthChildren: tuple[int, ...]
+    nots: tuple[_SimpleSelector, ...]
+
+
+class _Combinator(enum.Enum):
+    NONE = 0
+    DESCENDANT = 1
+    CHILD = 2
+
+
+class _SelectorStep(t.NamedTuple):
+    combinator: _Combinator
+    simple: _SimpleSelector
+
+
+type _ComplexSelT = tuple[_SelectorStep, ...]
+
+
+class _BucketKind(enum.Enum):
+    NONE = 0
+    ALL_ID = 1
+    CLASS = 2
+    BS = 3
+    ATTR = 4
+    TAG = 5
+
+
+def _parseSimpleSelector(s: str, pos: int) -> tuple[_SimpleSelector, int]:
     n = len(s)
     tag: str | None = None
     idVal: str | None = None
     classes: list[str] = []
-    attrs: list[_AttrTestT] = []
-    pseudos: list[str] = []
-    nots: list[_SimpleSelT] = []
+    attrs: list[_AttrTest] = []
+    empty = False
+    firstChild = False
+    nthChildren: list[int] = []
+    nots: list[_SimpleSelector] = []
 
     if pos < n and s[pos] == "*":
         pos += 1
@@ -300,11 +329,14 @@ def _parseSimpleSelector(s: str, pos: int) -> tuple[_SimpleSelT, int]:
             while pos < n and s[pos] not in "=^$*~|] \t\n\r":
                 pos += 1
             attrName = s[start:pos]
+            if not attrName:
+                msg = f"Expected attribute name in selector '{s}'"
+                raise ValueError(msg)
             while pos < n and s[pos].isspace():
                 pos += 1
             if pos < n and s[pos] == "]":
                 pos += 1
-                attrs.append((attrName, "", ""))
+                attrs.append(_AttrTest(attrName, "", ""))
             else:
                 opStart = pos
                 if pos < n and s[pos] in "^$*~|":
@@ -312,6 +344,9 @@ def _parseSimpleSelector(s: str, pos: int) -> tuple[_SimpleSelT, int]:
                 if pos < n and s[pos] == "=":
                     pos += 1
                 op = s[opStart:pos]
+                if op not in _VALID_ATTR_OPS:
+                    msg = f"Invalid attribute operator '{op}' in selector '{s}'"
+                    raise ValueError(msg)
                 while pos < n and s[pos].isspace():
                     pos += 1
                 if pos < n and s[pos] in ('"', "'"):
@@ -325,6 +360,9 @@ def _parseSimpleSelector(s: str, pos: int) -> tuple[_SimpleSelT, int]:
                         else:
                             valChars.append(s[pos])
                             pos += 1
+                    if pos >= n or s[pos] != q:
+                        msg = f"Unclosed attribute quote in selector '{s}'"
+                        raise ValueError(msg)
                     pos += 1  # skip closing quote
                     attrVal = _unescapeCSSIdent("".join(valChars))
                 else:
@@ -337,9 +375,11 @@ def _parseSimpleSelector(s: str, pos: int) -> tuple[_SimpleSelT, int]:
                     attrVal = _unescapeCSSIdent(s[vStart:pos])
                 while pos < n and s[pos].isspace():
                     pos += 1
-                if pos < n and s[pos] == "]":
-                    pos += 1
-                attrs.append((attrName, op, attrVal))
+                if pos >= n or s[pos] != "]":
+                    msg = f"Unclosed '[' in selector '{s}'"
+                    raise ValueError(msg)
+                pos += 1
+                attrs.append(_AttrTest(attrName, op, attrVal))
         elif ch == ":":
             pos += 1
             start = pos
@@ -347,27 +387,43 @@ def _parseSimpleSelector(s: str, pos: int) -> tuple[_SimpleSelT, int]:
                 pos += 1
             pName = s[start:pos]
             if pName == "not":
-                if pos < n and s[pos] == "(":
+                if pos >= n or s[pos] != "(":
+                    msg = f"Expected '(' after ':not' in selector '{s}'"
+                    raise ValueError(msg)
+                pos += 1
+                while pos < n and s[pos].isspace():
                     pos += 1
-                    while pos < n and s[pos].isspace():
-                        pos += 1
-                    inner, pos = _parseSimpleSelector(s, pos)
-                    while pos < n and s[pos].isspace():
-                        pos += 1
-                    if pos < n and s[pos] == ")":
-                        pos += 1
-                    nots.append(inner)
+                inner, pos = _parseSimpleSelector(s, pos)
+                while pos < n and s[pos].isspace():
+                    pos += 1
+                if pos >= n or s[pos] != ")":
+                    msg = f"Unclosed ':not(' in selector '{s}'"
+                    raise ValueError(msg)
+                pos += 1
+                nots.append(inner)
             elif pName == "nth-child":
-                if pos < n and s[pos] == "(":
+                if pos >= n or s[pos] != "(":
+                    msg = f"Expected '(' after ':nth-child' in selector '{s}'"
+                    raise ValueError(msg)
+                pos += 1
+                argStart = pos
+                while pos < n and s[pos] != ")":
                     pos += 1
-                    argStart = pos
-                    while pos < n and s[pos] != ")":
-                        pos += 1
-                    arg = s[argStart:pos].strip()
-                    pos += 1
-                    pseudos.append(f"nth-child:{arg}")
-            elif pName in ("empty", "first-child"):
-                pseudos.append(pName)
+                if pos >= n:
+                    msg = f"Unclosed ':nth-child(' in selector '{s}'"
+                    raise ValueError(msg)
+                arg = s[argStart:pos].strip()
+                pos += 1
+                try:
+                    nthIdx = int(arg)
+                except ValueError:
+                    msg = f"Unsupported :nth-child({arg}) argument in selector '{s}' (only integers are supported)"
+                    raise ValueError(msg) from None
+                nthChildren.append(nthIdx)
+            elif pName == "empty":
+                empty = True
+            elif pName == "first-child":
+                firstChild = True
             else:
                 msg = f"Unsupported pseudo-class ':{pName}' in selector '{s}'"
                 raise ValueError(msg)
@@ -375,7 +431,10 @@ def _parseSimpleSelector(s: str, pos: int) -> tuple[_SimpleSelT, int]:
             msg = f"Unexpected character '{ch}' at position {pos} in selector '{s}'"
             raise ValueError(msg)
 
-    return (tag, idVal, tuple(classes), tuple(attrs), tuple(pseudos), tuple(nots)), pos
+    return (
+        _SimpleSelector(tag, idVal, tuple(classes), tuple(attrs), empty, firstChild, tuple(nthChildren), tuple(nots)),
+        pos,
+    )
 
 
 @functools.lru_cache(maxsize=256)
@@ -388,15 +447,15 @@ def _compileSelector(sel: str) -> tuple[_ComplexSelT, ...]:
             pos += 1
         if pos >= n:
             break
-        parts: list[tuple[str, _SimpleSelT]] = []
-        comb = ""
+        parts: list[_SelectorStep] = []
+        comb = _Combinator.NONE
         while pos < n:
             simple, newPos = _parseSimpleSelector(sel, pos)
             if newPos == pos:
                 msg = f"Failed to parse selector '{sel}' at position {pos}"
                 raise ValueError(msg)
             pos = newPos
-            parts.append((comb, simple))
+            parts.append(_SelectorStep(comb, simple))
             ws = False
             while pos < n and sel[pos].isspace():
                 ws = True
@@ -406,12 +465,12 @@ def _compileSelector(sel: str) -> tuple[_ComplexSelT, ...]:
                     pos += 1
                 break
             if sel[pos] == ">":
-                comb = ">"
+                comb = _Combinator.CHILD
                 pos += 1
                 while pos < n and sel[pos].isspace():
                     pos += 1
             elif ws:
-                comb = " "
+                comb = _Combinator.DESCENDANT
             else:
                 msg = f"Unexpected token at position {pos} in selector '{sel}'"
                 raise ValueError(msg)
@@ -419,8 +478,8 @@ def _compileSelector(sel: str) -> tuple[_ComplexSelT, ...]:
     return tuple(branches)
 
 
-def _matchSimple(el: Element, simple: _SimpleSelT) -> bool:
-    tag, idVal, classes, attrs, pseudos, nots = simple
+def _matchSimple(el: Element, simple: _SimpleSelector) -> bool:
+    tag, idVal, classes, attrs, empty, firstChild, nthChildren, nots = simple
     if tag is not None and el._tag != tag:
         return False
     if idVal is not None:
@@ -458,30 +517,27 @@ def _matchSimple(el: Element, simple: _SimpleSelT) -> bool:
             elif op == "|=":
                 if val != expected and not val.startswith(expected + "-"):
                     return False
-    if pseudos:
-        for pseudo in pseudos:
-            if pseudo == "empty":
-                if el.children:
+    if empty and el.children:
+        return False
+    if firstChild:
+        parent = el.parent
+        if parent is None or parent.firstChildElement() is not el:
+            return False
+    if nthChildren:
+        if el.parent is None:
+            return False
+        for targetIdx in nthChildren:
+            if targetIdx < 1:
+                return False
+            count = 1
+            cur = el._prevEl
+            while cur is not None:
+                count += 1
+                if count > targetIdx:
                     return False
-            elif pseudo == "first-child":
-                parent = el.parent
-                if parent is None or parent.firstChildElement() is not el:
-                    return False
-            elif pseudo.startswith("nth-child:"):
-                if el.parent is None:
-                    return False
-                targetIdx = int(pseudo[10:])
-                if targetIdx < 1:
-                    return False
-                count = 1
-                cur = el._prevEl
-                while cur is not None:
-                    count += 1
-                    if count > targetIdx:
-                        return False
-                    cur = cur._prevEl
-                if count != targetIdx:
-                    return False
+                cur = cur._prevEl
+            if count != targetIdx:
+                return False
     if nots:
         for neg in nots:
             if _matchSimple(el, neg):
@@ -489,53 +545,50 @@ def _matchSimple(el: Element, simple: _SimpleSelT) -> bool:
     return True
 
 
+def _matchComplexAt(cur: Element, branch: _ComplexSelT, idx: int, root: Element) -> bool:
+    """Recursively match `branch[0..idx]` against `cur` (which already matched `branch[idx].simple`)."""
+    if idx == 0:
+        return True
+    # Ancestor combinators must stay within `root` (though `root` itself can match an ancestor part).
+    if cur is root:
+        return False
+    comb = branch[idx].combinator
+    targetSimple = branch[idx - 1].simple
+    if comb is _Combinator.CHILD:
+        parent = cur.parent
+        return (
+            parent is not None and _matchSimple(parent, targetSimple) and _matchComplexAt(parent, branch, idx - 1, root)
+        )
+    # Descendant combinator: try every matching ancestor up to `root` so left-side combinators can backtrack.
+    parent = cur.parent
+    while parent is not None:
+        if _matchSimple(parent, targetSimple) and _matchComplexAt(parent, branch, idx - 1, root):
+            return True
+        if parent is root:
+            break
+        parent = parent.parent
+    return False
+
+
 def _matchComplex(el: Element, branch: _ComplexSelT, root: Element) -> bool:
-    if not _matchSimple(el, branch[-1][1]):
+    if not _matchSimple(el, branch[-1].simple):
         return False
     if len(branch) == 1:
         return True
-    cur = el
-    for i in range(len(branch) - 1, 0, -1):
-        # Ancestor combinators must stay within `root` (though `root` itself can match an ancestor part).
-        if cur is root:
-            return False
-        comb = branch[i][0]
-        targetSimple = branch[i - 1][1]
-        if comb == ">":
-            parent = cur.parent
-            if parent is None:
-                return False
-            if not _matchSimple(parent, targetSimple):
-                return False
-            cur = parent
-        else:
-            # Descendant combinator
-            parent = cur.parent
-            matched = False
-            while parent is not None:
-                if _matchSimple(parent, targetSimple):
-                    cur = parent
-                    matched = True
-                    break
-                if parent is root:
-                    break
-                parent = parent.parent
-            if not matched:
-                return False
-    return True
+    return _matchComplexAt(el, branch, len(branch) - 1, root)
 
 
-def _indexedCandidates(idx: DocumentIndex, simple: _SimpleSelT) -> list[Element] | None:
+def _indexedCandidates(idx: DocumentIndex, simple: _SimpleSelector) -> list[Element] | None:
     """Pick the narrowest DocumentIndex bucket for the rightmost simple selector, if any."""
-    tag, idVal, classes, attrs, _, _ = simple
+    tag, idVal, classes, attrs, _, _, _, _ = simple
     if idVal is not None:
         return idx.byIdOrdered(idVal)
     # Pick smallest bucket among classes, indexed attrs, indexed bs-attrs, id, and tag.
     bestLen: int | None = None
-    bestKind: str = ""
+    bestKind = _BucketKind.NONE
     bestKey: str = ""
 
-    def consider(bucket: dict[Element, None] | None, kind: str, key: str) -> bool:
+    def consider(bucket: dict[Element, None] | None, kind: _BucketKind, key: str) -> bool:
         """Consider `bucket` as candidate source; returns False if bucket is empty (impossible match)."""
         nonlocal bestLen, bestKind, bestKey
         if not bucket:
@@ -549,7 +602,7 @@ def _indexedCandidates(idx: DocumentIndex, simple: _SimpleSelT) -> list[Element]
 
     if classes:
         for c in classes:
-            if not consider(idx.byClass.get(c), "class", c):
+            if not consider(idx.byClass.get(c), _BucketKind.CLASS, c):
                 return []
     if attrs:
         for attrName, op, expected in attrs:
@@ -561,34 +614,34 @@ def _indexedCandidates(idx: DocumentIndex, simple: _SimpleSelT) -> list[Element]
                 idCount = len(idx.byId)
                 if bestLen is None or idCount < bestLen:
                     bestLen = idCount
-                    bestKind = "allId"
+                    bestKind = _BucketKind.ALL_ID
                     bestKey = ""
             elif attrName == "class" and op == "~=" and expected:
-                if not consider(idx.byClass.get(expected), "class", expected):
+                if not consider(idx.byClass.get(expected), _BucketKind.CLASS, expected):
                     return []
             elif attrName in INDEXED_BS_ATTRS:
-                if not consider(idx.byBs.get(attrName), "bs", attrName):
+                if not consider(idx.byBs.get(attrName), _BucketKind.BS, attrName):
                     return []
             elif attrName in INDEXED_ATTRS:
-                if not consider(idx.byAttr.get(attrName), "attr", attrName):
+                if not consider(idx.byAttr.get(attrName), _BucketKind.ATTR, attrName):
                     return []
     if tag is not None:
-        if not consider(idx.byTag.get(tag), "tag", tag):
+        if not consider(idx.byTag.get(tag), _BucketKind.TAG, tag):
             return []
 
-    if bestKind == "":
-        return None
-    if bestKind == "allId":
-        return idx.allWithIdOrdered()
-    if bestKind == "class":
-        return idx.byClassOrdered(bestKey)
-    if bestKind == "bs":
-        return idx.byBsOrdered(bestKey)
-    if bestKind == "attr":
-        return idx.byAttrOrdered(bestKey)
-    if bestKind == "tag":
-        return idx.byTagOrdered(bestKey)
-    return None
+    match bestKind:
+        case _BucketKind.NONE:
+            return None
+        case _BucketKind.ALL_ID:
+            return idx.allWithIdOrdered()
+        case _BucketKind.CLASS:
+            return idx.byClassOrdered(bestKey)
+        case _BucketKind.BS:
+            return idx.byBsOrdered(bestKey)
+        case _BucketKind.ATTR:
+            return idx.byAttrOrdered(bestKey)
+        case _BucketKind.TAG:
+            return idx.byTagOrdered(bestKey)
 
 
 def findAll(sel: str, context: t.SpecT | t.ElementT) -> list[t.ElementT]:
@@ -608,10 +661,10 @@ def findAll(sel: str, context: t.SpecT | t.ElementT) -> list[t.ElementT]:
     if len(branches) == 1:
         branch = branches[0]
         if idx is not None:
-            candidates = _indexedCandidates(idx, branch[-1][1])
+            candidates = _indexedCandidates(idx, branch[-1].simple)
             if candidates is not None:
                 if len(branch) == 1:
-                    simple = branch[0][1]
+                    simple = branch[0].simple
                     return [el for el in candidates if _matchSimple(el, simple)]
                 return [el for el in candidates if _matchComplex(el, branch, root)]
         return [el for el in root.iterElements() if _matchComplex(el, branch, root)]
@@ -620,12 +673,12 @@ def findAll(sel: str, context: t.SpecT | t.ElementT) -> list[t.ElementT]:
         allIndexed = True
         matched: dict[Element, None] = {}
         for branch in branches:
-            candidates = _indexedCandidates(idx, branch[-1][1])
+            candidates = _indexedCandidates(idx, branch[-1].simple)
             if candidates is None:
                 allIndexed = False
                 break
             if len(branch) == 1:
-                simple = branch[0][1]
+                simple = branch[0].simple
                 for el in candidates:
                     if _matchSimple(el, simple):
                         matched[el] = None
@@ -714,6 +767,7 @@ def validUrlUnit(char: str) -> bool:
 def _formatOuterAttr(k: str, v: str) -> str:
     if "&" in v:
         v = v.replace("&", "&amp;")
+    # Prefer single quotes when `"` appears without `'` to match lxml's diagnostic output format.
     if '"' in v and "'" not in v:
         return f" {k}='{v}'"
     if '"' in v:
@@ -814,7 +868,7 @@ def _allAttrItems(node: Element, *, includeBs: bool = True) -> list[tuple[str, s
     return items
 
 
-def printNodeTree(node: t.NodeT | str, maxDepth: int | None = None, depth: int = 0) -> str:
+def printNodeTree(node: t.NodeT, maxDepth: int | None = None, depth: int = 0) -> str:
     # Debugging tool
     if isinstance(node, str):
         content = repr(node)
@@ -893,7 +947,7 @@ class DuplicatedLinkText(Exception):
         self.allTexts = allTexts
         self.el = el
 
-    def __unicode__(self) -> str:
+    def __str__(self) -> str:
         return f"<Text '{self.offendingText}' shows up in both lt and local-lt>"
 
 
@@ -928,6 +982,8 @@ _FOLD_WS_RE = re.compile(r"[\s\xa0]+")
 
 
 def foldWhitespace(text: str) -> str:
+    # Fast-path: single-spaced printable ASCII (checked via `isascii()` to rule out NBSP \xa0 and
+    # other Unicode whitespace, plus ASCII vertical/form-feed/CR/LF/tab) needs no regex pass.
     if (
         "\n" not in text
         and "\t" not in text
@@ -1084,6 +1140,8 @@ def collectLinksWithSectionNames(
             if firstChild is not None:
                 nxt = cur._nextEl
                 if nxt is not None:
+                    # Save `(nxt, curName)` so headings nested inside `cur` don't leak past `cur`,
+                    # matching `sectionName()`/`scopingElements()` scoping rules.
                     stack.append((nxt, curName))
                 cur = firstChild
                 continue
@@ -1224,6 +1282,23 @@ def addOldIDs(els: t.Iterable[t.ElementT]) -> None:
 _ISSUE_ID_RE = re.compile(r"issue-[0-9a-fA-F]{8}$")
 
 
+class _DupeGroup(t.NamedTuple):
+    orderKey: tuple[float, ...]
+    dupeId: str
+    els: list[Element]
+
+
+class _ElLocation(t.NamedTuple):
+    sortKey: SortableLineNumber
+    el: Element
+    approxLine: str | None
+
+
+class _DupeComplaint(t.NamedTuple):
+    sortKey: SortableLineNumber
+    message: str
+
+
 def dedupIDs(doc: t.SpecT) -> None:
     idx = doc.document.index
     hasTranslateIds = bool(doc.md.translateIDs)
@@ -1233,16 +1308,17 @@ def dedupIDs(doc: t.SpecT) -> None:
     if idx is not None:
         if not idx.dupeIds:
             return
-        dupesOrdered: list[tuple[tuple[float, ...], str, list[Element]]] = []
+        dupesOrdered: list[_DupeGroup] = []
         for dupeId in list(idx.dupeIds):
             els = idx.byIdOrdered(dupeId)
             if len(els) > 1:
-                dupesOrdered.append((_orderKey(els[0]), dupeId, els))
+                dupesOrdered.append(_DupeGroup(_orderKey(els[0]), dupeId, els))
         if not dupesOrdered:
             return
-        dupesOrdered.sort(key=lambda x: x[0])
-        dupesList = [(dupeId, els) for _, dupeId, els in dupesOrdered]
+        dupesOrdered.sort(key=lambda x: x.orderKey)
+        dupesList = [(g.dupeId, g.els) for g in dupesOrdered]
         # When translateIDs is empty, idx.byId is kept live by el.set("id", ...) so no copy is needed.
+        # With translateIDs, we need a separate set tracking both pre-translation `altId` and post-translation `newId`.
         if hasTranslateIds:
             seenIds = set(idx.byId.keys())
     else:
@@ -1264,8 +1340,13 @@ def dedupIDs(doc: t.SpecT) -> None:
         dupesList = list(dupes.items())
         seenIds = set(firstSeen.keys())
 
-    byId = idx.byId if idx is not None and seenIds is None else None
-    complaints: list[tuple[SortableLineNumber, str]] = []
+    usedIds: t.Container[str]
+    if idx is not None and seenIds is None:
+        usedIds = idx.byId
+    else:
+        assert seenIds is not None
+        usedIds = seenIds
+    complaints: list[_DupeComplaint] = []
     for dupeId, els in dupesList:
         warnAboutDupes = not (dupeId.startswith("ref-for-") or _ISSUE_ID_RE.match(dupeId))
         complaintEls: list[Element] = []
@@ -1276,7 +1357,7 @@ def dedupIDs(doc: t.SpecT) -> None:
         dedupIndex = 1
         for el in els[1:]:
             altId = el.rareBs.get("bs-alternate-id") if el.rareBs is not None else None
-            if altId and (altId not in byId if byId is not None else altId not in seenIds):  # type: ignore[operator]
+            if altId and altId not in usedIds:
                 newId = safeID(doc, altId) if hasTranslateIds else altId
                 el.set("id", newId)
                 if seenIds is not None:
@@ -1286,15 +1367,9 @@ def dedupIDs(doc: t.SpecT) -> None:
                     complaintEls.remove(el)
                 continue
             altId = f"{dupeId}{circledDigits(dedupIndex)}"
-            if byId is not None:
-                while altId in byId:
-                    dedupIndex += 1
-                    altId = f"{dupeId}{circledDigits(dedupIndex)}"
-            else:
-                assert seenIds is not None
-                while altId in seenIds:
-                    dedupIndex += 1
-                    altId = f"{dupeId}{circledDigits(dedupIndex)}"
+            while altId in usedIds:
+                dedupIndex += 1
+                altId = f"{dupeId}{circledDigits(dedupIndex)}"
             dedupIndex += 1
             newId = safeID(doc, altId) if hasTranslateIds else altId
             el.set("id", newId)
@@ -1304,17 +1379,20 @@ def dedupIDs(doc: t.SpecT) -> None:
 
         if len(complaintEls) > 1:
             elLocations = sorted(
-                ((sortableLineNumber(approx := approximateLineNumber(el)), el, approx) for el in complaintEls),
-                key=lambda x: x[0],
+                (
+                    _ElLocation(sortableLineNumber(approx := approximateLineNumber(el)), el, approx)
+                    for el in complaintEls
+                ),
+                key=lambda x: x.sortKey,
             )
-            details = ", ".join(f"<{el._tag}> on line {approx}" for _, el, approx in elLocations)
-            complaints.append((elLocations[0][0], f"  '{dupeId}': {details}"))
+            details = ", ".join(f"<{loc.el._tag}> on line {loc.approxLine}" for loc in elLocations)
+            complaints.append(_DupeComplaint(elLocations[0].sortKey, f"  '{dupeId}': {details}"))
 
     if complaints:
-        complaints.sort(key=lambda x: x[0])
+        complaints.sort(key=lambda x: x.sortKey)
         warn(
             "Multiple elements have the same id; deduping, but these IDs may not be stable across revisions:\n"
-            + "\n".join(msg for _, msg in complaints),
+            + "\n".join(c.message for c in complaints),
         )
 
 
@@ -1381,31 +1459,35 @@ def circledDigits(num: int) -> str:
     return str(num).translate(_CIRCLED_DIGITS_TABLE)
 
 
-def _bodyFastPathExcluded(el: Element, idx: DocumentIndex | None) -> tuple[bool, Element | None]:
+class _BodyFastPath(t.NamedTuple):
+    docIndex: DocumentIndex
+    excludedHead: Element | None
+
+
+def _bodyFastPathExcluded(el: Element) -> _BodyFastPath | None:
     """
     Determine whether an indexed document-wide lookup can answer a query rooted at `el`.
-    Returns `(True, None)` when `el` is the document root, `(True, head)` when `el` is the
-    sole `<body>` sibling of `<head>` under `idx.root`, or `(False, None)` otherwise.
+    Returns `_BodyFastPath(idx, None)` when `el` is the document root, `_BodyFastPath(idx, head)`
+    when `el` is the sole `<body>` sibling of `<head>` under `idx.root`, or `None` otherwise.
     """
+    idx = el.index
     if idx is None or idx.root is None:
-        return False, None
+        return None
     root = idx.root
     if el is root:
-        return True, None
+        return _BodyFastPath(idx, None)
     if el.parent is root:
         head = root._firstChildEl
         if head is not None and head._nextEl is el and el._nextEl is None:
-            return True, head
-    return False, None
+            return _BodyFastPath(idx, head)
+    return None
 
 
 def collectIds(el: t.ElementT, ids: dict[str, t.ElementT] | None = None) -> dict[str, t.ElementT]:
     if ids is None:
         ids = {}
-    idx = el.index
-    useIndex, head = _bodyFastPathExcluded(el, idx)
-    if useIndex:
-        assert idx is not None
+    if (fast := _bodyFastPathExcluded(el)) is not None:
+        idx, head = fast
         excluded: set[Element] | None = None
         if head is not None:
             ex: set[Element] = set()
@@ -1446,10 +1528,8 @@ def collectIds(el: t.ElementT, ids: dict[str, t.ElementT] | None = None) -> dict
 def collectAutolinks(el: t.ElementT, links: list[t.ElementT] | None = None) -> list[t.ElementT]:
     if links is None:
         links = []
-    idx = el.index
-    useIndex, head = _bodyFastPathExcluded(el, idx)
-    if useIndex:
-        assert idx is not None
+    if (fast := _bodyFastPathExcluded(el)) is not None:
+        idx, head = fast
         excluded = set(head.iterElements("a", "bs-link")) if head is not None else None
         if excluded is not None and not excluded:
             excluded = None
@@ -1482,10 +1562,8 @@ def collectAutolinks(el: t.ElementT, links: list[t.ElementT] | None = None) -> l
 def collectSyntaxHighlightables(el: t.ElementT, els: list[t.ElementT] | None = None) -> list[t.ElementT]:
     if els is None:
         els = []
-    idx = el.index
-    useIndex, head = _bodyFastPathExcluded(el, idx)
-    if useIndex:
-        assert idx is not None
+    if (fast := _bodyFastPathExcluded(el)) is not None:
+        idx, head = fast
         excluded = set(head.iterElements("xmp", "pre", "code")) if head is not None else None
         candidates: list[Element] = []
         for tag in ("xmp", "pre"):

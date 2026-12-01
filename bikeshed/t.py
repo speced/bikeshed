@@ -26,6 +26,7 @@ if TYPE_CHECKING:
         Any,
         AnyStr,
         Awaitable,
+        BinaryIO,
         Callable,
         Collection,
         Container,
@@ -56,7 +57,7 @@ if TYPE_CHECKING:
         TypeIs,
     )
 
-    from .h.tree import DocumentIndex, Element
+    from .h.tree import Element
 
     type ElementT = Element
     type NodeT = str | ElementT
