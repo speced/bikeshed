@@ -35,6 +35,9 @@ if t.TYPE_CHECKING:
 _STRIP_PARENS_RE = re.compile(r"(.*)\(.*\)(.*)")
 _METHOD_SIG_RE = re.compile(r"(.*)\((.*)\)(.*)")
 _FIND_METHOD_RE = re.compile(r"(?:([^./(]+)[./])?([^./(]+)(?:\((.*)\))?")
+# Comma-separated bare argument names (with optional `...` variadic prefix) cannot be a typed WebIDL ArgumentList
+# because every WebIDL Argument requires `<Type> <name>` (at least two tokens per argument).
+_BARE_ARG_NAMES_RE = re.compile(r"^(?:\.\.\.)?[A-Za-z0-9_-]+(?:\s*,\s*(?:\.\.\.)?[A-Za-z0-9_-]+)*$")
 
 
 def _setExtAttrParent(extAttrs: ast.ExtendedAttributeList | None, parent: ast.Construct) -> None:
@@ -1983,6 +1986,9 @@ def _parseTopLevel(stream: TokenStream) -> ast.Construct:
 
 def parseArgumentListText(argText: str) -> ast.ArgumentList | None:
     """Try to parse `argText` as a non-empty WebIDL `ArgumentList` (used for method signature normalization)."""
+    stripped = argText.strip()
+    if not stripped or _BARE_ARG_NAMES_RE.match(stripped) is not None:
+        return None
     stream = TokenStream(argText)
     if stream.n == 0:
         return None
@@ -1990,13 +1996,25 @@ def parseArgumentListText(argText: str) -> ast.ArgumentList | None:
 
 
 class IDLParser:
-    """Single-pass WebIDL parser with symbol table and Bikeshed query helpers."""
+    """Single-pass WebIDL parser with symbol table and indexed Bikeshed query helpers."""
 
-    __slots__ = ("constructs", "symbolTable", "ui")
+    __slots__ = (
+        "_constructsByName",
+        "_methodsByName",
+        "_typedMembersByFull",
+        "_typedMembersByNoFor",
+        "constructs",
+        "symbolTable",
+        "ui",
+    )
 
     ui: IDLUIProtocol | None
     symbolTable: dict[str, ast.Construct]
     constructs: list[ast.Construct]
+    _constructsByName: dict[str, list[ast.Construct]]
+    _methodsByName: dict[str, list[ast.Construct]] | None
+    _typedMembersByFull: dict[tuple[str, str, str], list[ast.Attribute | ast.DictionaryMember]] | None
+    _typedMembersByNoFor: dict[tuple[str, str], list[ast.Attribute | ast.DictionaryMember]] | None
 
     def __init__(
         self,
@@ -2007,30 +2025,101 @@ class IDLParser:
         self.ui = ui
         self.symbolTable = symbolTable if symbolTable is not None else {}
         self.constructs = []
+        self._constructsByName = {}
+        self._methodsByName = None
+        self._typedMembersByFull = None
+        self._typedMembersByNoFor = None
         if text:
             self.parse(text)
 
     def reset(self) -> None:
-        """Clear all parsed constructs."""
+        """Clear all parsed constructs and query indices."""
         self.constructs = []
+        self._constructsByName = {}
+        self._methodsByName = None
+        self._typedMembersByFull = None
+        self._typedMembersByNoFor = None
 
     def parse(self, text: str, ui: IDLUIProtocol | None = None) -> list[ast.Construct]:
         """Parse `text`, append constructs and register top-level symbols, and return the new constructs."""
         activeUi = ui if ui is not None else self.ui
         stream = TokenStream(text, activeUi)
         startIdx = len(self.constructs)
+        constructsByName = self._constructsByName
         while stream.pos < stream.n:
             construct = _parseTopLevel(stream)
             self.constructs.append(construct)
-            if (
-                isinstance(
+            cname = construct.name
+            if cname:
+                bucket = constructsByName.get(cname)
+                if bucket is None:
+                    constructsByName[cname] = [construct]
+                else:
+                    bucket.append(construct)
+                if isinstance(
                     construct,
                     (ast.Interface, ast.Namespace, ast.Dictionary, ast.Enum, ast.Typedef, ast.Callback),
-                )
-                and construct.name
-            ):
-                self.symbolTable[construct.name] = construct
+                ):
+                    self.symbolTable[cname] = construct
+        self._methodsByName = None
+        self._typedMembersByFull = None
+        self._typedMembersByNoFor = None
         return self.constructs[startIdx:]
+
+    def _getMethodsByName(self) -> dict[str, list[ast.Construct]]:
+        if self._methodsByName is None:
+            methodsByName: dict[str, list[ast.Construct]] = {}
+            for construct in self.constructs:
+                for member in construct:
+                    if member.idlType == "method" and member.name:
+                        bucket = methodsByName.get(member.name)
+                        if bucket is None:
+                            methodsByName[member.name] = [member]
+                        else:
+                            bucket.append(member)
+            self._methodsByName = methodsByName
+        return self._methodsByName
+
+    def _ensureTypedMemberIndex(self) -> None:
+        if self._typedMembersByFull is not None:
+            return
+        byFull: dict[tuple[str, str, str], list[ast.Attribute | ast.DictionaryMember]] = {}
+        byNoFor: dict[tuple[str, str], list[ast.Attribute | ast.DictionaryMember]] = {}
+        for construct in self.constructs:
+            for member in construct:
+                if isinstance(member, (ast.Attribute, ast.DictionaryMember)):
+                    refType = member.idlType
+                    mName = member.name
+                    noForKey = (refType, mName)
+                    bucket = byNoFor.get(noForKey)
+                    if bucket is None:
+                        byNoFor[noForKey] = [member]
+                    else:
+                        bucket.append(member)
+                    parentName = member.parent.fullName if member.parent is not None else None
+                    if parentName:
+                        fullKey = (refType, mName, parentName)
+                        fBucket = byFull.get(fullKey)
+                        if fBucket is None:
+                            byFull[fullKey] = [member]
+                        else:
+                            fBucket.append(member)
+        self._typedMembersByFull = byFull
+        self._typedMembersByNoFor = byNoFor
+
+    def findTypedMembers(
+        self,
+        refType: str,
+        memberName: str,
+        containerName: str | None = None,
+    ) -> list[ast.Attribute | ast.DictionaryMember]:
+        """Find all `Attribute` or `DictionaryMember` AST nodes matching `(refType, memberName[, containerName])`."""
+        self._ensureTypedMemberIndex()
+        if containerName is not None:
+            assert self._typedMembersByFull is not None
+            return self._typedMembersByFull.get((refType, memberName, containerName), [])
+        assert self._typedMembersByNoFor is not None
+        return self._typedMembersByNoFor.get((refType, memberName), [])
 
     def __bool__(self) -> bool:
         return bool(self.constructs)
@@ -2043,10 +2132,11 @@ class IDLParser:
 
     def find(self, name: str) -> ast.Construct | None:
         """Find the last parsed construct, member, or argument matching `name`."""
-        match = _STRIP_PARENS_RE.match(name)
-        while match:
-            name = match.group(1) + match.group(2)
+        if "(" in name:
             match = _STRIP_PARENS_RE.match(name)
+            while match:
+                name = match.group(1) + match.group(2)
+                match = _STRIP_PARENS_RE.match(name)
 
         path: list[str] | None = None
         if "/" in name:
@@ -2058,27 +2148,26 @@ class IDLParser:
             constructName = path[0]
             memberName = path[1]
             argName = path[2] if len(path) > 2 else memberName
-            for construct in reversed(self.constructs):
-                if construct.name == constructName:
-                    if len(path) == 1:
-                        return construct
-                    for member in reversed(construct):
-                        if member.name == memberName:
-                            if len(path) > 2:
-                                arg = member.findArgument(argName)
-                                if arg is not None:
-                                    return arg
-                            else:
-                                return member
-                    if len(path) == 2:
-                        arg = construct.findArgument(argName, searchMembers=False)
-                        if arg is not None:
-                            return arg
+            for construct in reversed(self._constructsByName.get(constructName, ())):
+                if len(path) == 1:
+                    return construct
+                for member in reversed(construct):
+                    if member.name == memberName:
+                        if len(path) > 2:
+                            arg = member.findArgument(argName)
+                            if arg is not None:
+                                return arg
+                        else:
+                            return member
+                if len(path) == 2:
+                    arg = construct.findArgument(argName, searchMembers=False)
+                    if arg is not None:
+                        return arg
             return None
 
-        for construct in reversed(self.constructs):
-            if construct.name == name:
-                return construct
+        topMatches = self._constructsByName.get(name)
+        if topMatches:
+            return topMatches[-1]
         for construct in reversed(self.constructs):
             member = construct.findMember(name)
             if member is not None:
@@ -2091,10 +2180,11 @@ class IDLParser:
 
     def findAll(self, name: str) -> list[ast.Construct]:
         """Find all constructs, members, or arguments matching `name`."""
-        match = _STRIP_PARENS_RE.match(name)
-        while match:
-            name = match.group(1) + match.group(2)
+        if "(" in name:
             match = _STRIP_PARENS_RE.match(name)
+            while match:
+                name = match.group(1) + match.group(2)
+                match = _STRIP_PARENS_RE.match(name)
 
         path: list[str] | None = None
         if "/" in name:
@@ -2107,28 +2197,27 @@ class IDLParser:
             constructName = path[0]
             memberName = path[1]
             argName = path[2] if len(path) > 2 else memberName
-            for construct in self.constructs:
-                if construct.name == constructName:
-                    if len(path) == 1:
-                        result.append(construct)
-                        continue
-                    for member in construct:
-                        if member.name == memberName:
-                            if len(path) > 2:
-                                arg = member.findArgument(argName)
-                                if arg is not None:
-                                    result.append(arg)
-                            else:
-                                result.append(member)
-                    if len(path) == 2:
-                        arg = construct.findArgument(argName, searchMembers=False)
-                        if arg is not None:
-                            result.append(arg)
+            for construct in self._constructsByName.get(constructName, ()):
+                if len(path) == 1:
+                    result.append(construct)
+                    continue
+                for member in construct:
+                    if member.name == memberName:
+                        if len(path) > 2:
+                            arg = member.findArgument(argName)
+                            if arg is not None:
+                                result.append(arg)
+                        else:
+                            result.append(member)
+                if len(path) == 2:
+                    arg = construct.findArgument(argName, searchMembers=False)
+                    if arg is not None:
+                        result.append(arg)
             return result
 
-        for construct in self.constructs:
-            if construct.name == name:
-                result.append(construct)
+        topMatches = self._constructsByName.get(name)
+        if topMatches:
+            result.extend(topMatches)
         for construct in self.constructs:
             result.extend(construct.findMembers(name))
         for construct in self.constructs:
@@ -2155,30 +2244,41 @@ class IDLParser:
             argumentNames = None
 
         if interfaceName:
-            for interface in self.findAll(interfaceName):
+            for interface in self._constructsByName.get(interfaceName, ()):
                 methods = interface.findMethods(name, argumentNames)
                 if not methods and emptyArgs:
                     methods = interface.findMethods(name)
-                methods.reverse()
                 if methods:
+                    methods.reverse()
                     return methods
             return []
 
-        result: list[ast.Construct] = []
-        for construct in self.constructs:
-            methods = construct.findMethods(name, argumentNames)
-            if not methods and emptyArgs:
-                methods = construct.findMethods(name)
-            if methods:
-                result.extend(methods)
+        candidates = self._getMethodsByName().get(name)
+        if not candidates:
+            return []
+        if argumentNames is None:
+            return list(reversed(candidates))
+        if not emptyArgs:
+            result = [m for m in candidates if m.matchesArgumentNames(argumentNames)]
+        else:
+            result = []
+            i = 0
+            n = len(candidates)
+            while i < n:
+                parent = candidates[i].parent
+                j = i + 1
+                while j < n and candidates[j].parent is parent:
+                    j += 1
+                group = candidates[i:j]
+                matched = [m for m in group if m.matchesArgumentNames(argumentNames)]
+                result.extend(matched or group)
+                i = j
         if result:
             result.reverse()
             return result
 
-        found = self.find(name)
-        if found is not None and found.idlType == "method":
-            return [found]
-        return []
+        # Fallback: matches widlparser behavior when `name` exists as a method even with mismatched args.
+        return [candidates[-1]]
 
     def normalizedMethodNames(self, methodText: str, interfaceName: str | None = None) -> list[str]:
         """Return all possible normalized linking names for a WebIDL method signature."""
@@ -2196,19 +2296,30 @@ class IDLParser:
             argumentNames = None
 
         if interfaceName:
-            interface = self.find(interfaceName)
-            if interface is not None:
-                methods = interface.findMethods(name, argumentNames)
-                if methods:
-                    return list(itertools.chain.from_iterable(m.methodNames for m in methods))
+            topMatches = self._constructsByName.get(interfaceName)
+            if topMatches:
+                for iface in reversed(topMatches):
+                    methods = iface.findMethods(name, argumentNames)
+                    if methods:
+                        return list(itertools.chain.from_iterable(m.methodNames for m in methods))
             return [f"{name}({', '.join(argumentNames or [])})"]
 
-        for construct in self.constructs:
-            methods = construct.findMethods(name, argumentNames)
-            if methods:
-                return list(itertools.chain.from_iterable(m.methodNames for m in methods))
+        candidates = self._getMethodsByName().get(name)
+        if candidates:
+            if argumentNames is None:
+                firstParent = candidates[0].parent
+                matched = [m for m in candidates if m.parent is firstParent]
+                return list(itertools.chain.from_iterable(m.methodNames for m in matched))
+            matchedParent: ast.Construct | None = None
+            matched = []
+            for cand in candidates:
+                if matchedParent is not None and cand.parent is not matchedParent:
+                    break
+                if cand.matchesArgumentNames(argumentNames):
+                    matchedParent = cand.parent
+                    matched.append(cand)
+            if matched:
+                return list(itertools.chain.from_iterable(m.methodNames for m in matched))
+            return candidates[-1].methodNames
 
-        found = self.find(name)
-        if found is not None and found.idlType == "method":
-            return found.methodNames
         return [f"{name}({', '.join(argumentNames or [])})"]

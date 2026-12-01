@@ -76,6 +76,11 @@ class IdlType:
         self.unionMembers = unionMembers
 
     @property
+    def nullable(self) -> bool:
+        """Return True if this type has a trailing `?` nullable suffix."""
+        return self.endTok > self.baseEndTok and self.stream.texts[self.endTok - 1] == "?"
+
+    @property
     def suffixText(self) -> str:
         """Return any trailing `?` / `[]` type suffix text."""
         if self.endTok > self.baseEndTok:
@@ -86,6 +91,12 @@ class IdlType:
     def unattributedText(self) -> str:
         """Return the type text without leading extended attributes (e.g. for `bs-type`)."""
         return self.stream.slice(self.innerStartTok, self.endTok)
+
+    @property
+    def unattributedNonNullText(self) -> str:
+        """Return the type text without leading extended attributes or a trailing `?`."""
+        endTok = self.endTok - 1 if self.nullable else self.endTok
+        return self.stream.slice(self.innerStartTok, endTok)
 
     @property
     def typeNames(self) -> list[str]:
@@ -119,6 +130,16 @@ class DefaultValue:
         self.endTok = endTok
         self.valueTok = valueTok
         self.isKeyword = isKeyword
+
+    @property
+    def valueText(self) -> str:
+        """Return normalized RHS value text (without leading `=`, collapsing `[...]` / `{...}` to `[]` / `{}`)."""
+        value = str(self).split("=", 1)[1].strip()
+        if value.startswith("["):
+            return "[]"
+        if value.startswith("{"):
+            return "{}"
+        return value
 
     def __str__(self) -> str:
         return self.stream.slice(self.startTok, self.endTok)
@@ -563,6 +584,10 @@ class Attribute(Construct):
     def name(self) -> str:
         return self._name
 
+    def targetInfoFields(self) -> tuple[str, bool, bool, str | None]:
+        """Return `(typeText, nullable, readonly, defaultText)` for `attribute-info` spans."""
+        return (self.type.unattributedNonNullText.strip(), self.type.nullable, self.readonly, None)
+
 
 class Operation(Construct):
     """WebIDL operation member (regular, special, static, stringifier, or constructor)."""
@@ -798,6 +823,11 @@ class DictionaryMember(Construct):
     @property
     def name(self) -> str:
         return self._name
+
+    def targetInfoFields(self) -> tuple[str, bool, bool, str | None]:
+        """Return `(typeText, nullable, readonly, defaultText)` for `dict-member-info` spans."""
+        defaultText = self.default.valueText if self.default is not None else None
+        return (self.type.unattributedNonNullText.strip(), self.type.nullable, False, defaultText)
 
 
 class _ContainerConstruct(Construct):

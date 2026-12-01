@@ -1381,7 +1381,7 @@ def formatArgumentdefTables(doc: t.SpecT) -> None:
             arg = method.findArgument(argName)
             if arg is not None:
                 typeCell.appendChild(idl.nodesFromType(arg.type))
-                if str(arg.type).strip().endswith("?"):
+                if arg.type.nullable:
                     nullCell.appendChild(h.E.span({"class": "yes"}, "✔"))
                 else:
                     nullCell.appendChild(h.E.span({"class": "no"}, "✘"))
