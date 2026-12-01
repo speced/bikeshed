@@ -1487,12 +1487,32 @@ def collectSyntaxHighlightables(el: t.ElementT, els: list[t.ElementT] | None = N
     if useIndex:
         assert idx is not None
         excluded = set(head.iterElements("xmp", "pre", "code")) if head is not None else None
-        if excluded:
-            for child in idx.byTagsOrdered("xmp", "pre", "code"):
-                if child not in excluded:
-                    els.append(child)
-        else:
-            els.extend(idx.byTagsOrdered("xmp", "pre", "code"))
+        candidates: list[Element] = []
+        for tag in ("xmp", "pre"):
+            if b := idx.byTag.get(tag):
+                for child in b:
+                    if excluded is None or child not in excluded:
+                        candidates.append(child)
+        if b := idx.byTag.get("code"):
+            for child in b:
+                if excluded is not None and child in excluded:
+                    continue
+                # Skip auto-generated <code bs-nohighlight> inside <dfn>/<a> in <pre class="idl">:
+                # determineHighlightLang always returns None and determineLineNumbers is a no-op.
+                if (
+                    child.bsNohighlight
+                    and child.rareBs is None
+                    and (p := child.parent) is not None
+                    and (gp := p.parent) is not None
+                    and gp._tag in ("pre", "xmp")
+                    and gp.classes is not None
+                    and "idl" in gp.classes
+                    and not gp.bsNohighlight
+                    and (gp.rareBs is None or "bs-highlight" not in gp.rareBs)
+                ):
+                    continue
+                candidates.append(child)
+        els.extend(idx.sortInDocumentOrder(candidates))
         return els
     els.extend(el.iterElements("xmp", "pre", "code"))
     return els
