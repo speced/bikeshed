@@ -1018,6 +1018,36 @@ class Element:
         self.clearChildren()
         return self.appendContents(newElements)
 
+    def setFreshChildren(self, nodes: list[Element | str]) -> None:
+        """
+        Fast-path replacement of children with freshly constructed, detached `Element | str` nodes.
+        Assumes no `Element` in `nodes` has a parent or live `DocumentIndex`.
+        """
+        self.clearChildren()
+        if not nodes:
+            return
+        self.children = nodes
+        prevEl: Element | None = None
+        order = 1.0
+        idx = self.index
+        for n in nodes:
+            if isinstance(n, Element):
+                n.parent = self
+                n._sibOrder = order
+                order += 1.0
+                if prevEl is None:
+                    self._firstChildEl = n
+                else:
+                    prevEl._nextEl = n
+                    n._prevEl = prevEl
+                prevEl = n
+        self._lastChildEl = prevEl
+        if idx is not None and self._firstChildEl is not None:
+            cur: Element | None = self._firstChildEl
+            while cur is not None:
+                idx.attachSubtree(cur)
+                cur = cur._nextEl
+
     def wrapContents(self, wrapperEl: Element) -> Element:
         wrapperEl.appendContents(self)
         self.appendChild(wrapperEl, allowEmpty=True)

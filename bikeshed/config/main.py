@@ -100,15 +100,22 @@ def reSubObject[SubT](
     return pieces
 
 
+_SIMPLIFY_DIRTY_RE = re.compile(r"[^a-z0-9_-]")
+_SIMPLIFY_SEP_RE = re.compile(r"[\s/(,]+")
+
+
 def simplifyText(text: str) -> str:
     # Remove anything that's not a name character.
     text = text.strip().lower()
+    if _SIMPLIFY_DIRTY_RE.search(text) is None:
+        return text.rstrip("-")
     # I convert ( to - so foo(bar) becomes foo-bar,
     # but then I have to remove () because there's nothing to separate,
     # otherwise I get a double-dash in some cases.
-    text = re.sub(r"\(\)", "", text)
-    text = re.sub(r"[\s/(,]+", "-", text)
-    text = re.sub(r"[^a-z0-9_-]", "", text)
+    if "()" in text:
+        text = text.replace("()", "")
+    text = _SIMPLIFY_SEP_RE.sub("-", text)
+    text = _SIMPLIFY_DIRTY_RE.sub("", text)
     text = text.rstrip("-")
     return text
 

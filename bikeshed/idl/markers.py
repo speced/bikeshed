@@ -10,9 +10,11 @@ from . import ast
 from .tokenizer import TokenStream
 
 if t.TYPE_CHECKING:
+    from ..refs.ref import Ref
     from .parser import IDLParser
 
     ElementSpecT = tuple[str, dict[str, str]] | None
+    NewIdlDfnT = tuple[t.ElementT, str, list[str], list[str]]
 
 
 _BUILTIN_TYPES: dict[str, str] = {
@@ -33,6 +35,236 @@ _SPEC_LINK_EXT_ATTR: tuple[str, dict[str, str]] = ("a", {"data-link-type": "exte
 _SPEC_BUILTIN_TYPES: dict[str, tuple[str, dict[str, str]]] = {
     name: ("a", {"bs-link-spec": "webidl", "data-link-type": linkType}) for name, linkType in _BUILTIN_TYPES.items()
 }
+
+_DFN_TYPE_TO_PREFIX: dict[str, str] = {v: k for k, v in config.dfnClassToType.items()}
+_IDL_FUNCTIONISH_TYPES: frozenset[str] = config.functionishTypes & config.idlTypes
+_IDL_TYPES_USING_FOR: frozenset[str] = config.idlTypes & config.typesUsingFor
+
+
+def normalizeIdlWhitespace(text: str) -> str:
+    # Remove all whitespace, then add a single space after commas.
+    return "".join(text.split()).replace(",", ", ")
+
+
+def findLocalManualDfn(
+    doc: t.SpecT,
+    idlType: str,
+    linkingTexts: t.Sequence[str],
+    linkFors: t.Sequence[str],
+    el: t.ElementT | None = None,
+) -> tuple[Ref | str | None, str]:
+    """
+    Fast local-only lookup matching `doc.refs.getRef(..., status='local', error=False)`.
+    Checks `localRefs.refs` directly in O(1) and only falls back to full `getRef` on
+    ambiguous matches, `dfn` conjugations, or IDL text variations (`_foo`, `foo()`, enum quotes).
+    """
+    localRefs = doc.refs.localRefs
+    refsDict = localRefs.refs
+    localMethods = localRefs.methods
+    linkTypes = config.linkTypeToDfnType.get(idlType) or frozenset((idlType,))
+    forsToCheck: t.Sequence[str | None] = linkFors if linkFors else (None,)
+    lastText = ""
+    for idlText in linkingTexts:
+        lastText = idlText
+        if idlType == "dfn":
+            for linkFor in forsToCheck:
+                ref = doc.refs.getRef(
+                    text=idlText,
+                    linkType=idlType,
+                    linkFor=linkFor,
+                    status="local",
+                    el=el,
+                    error=False,
+                )
+                if ref:
+                    return ref, idlText
+            continue
+
+        directCandidates = refsDict.get(idlText)
+        hasVariation = False
+        if not directCandidates:
+            alt1 = idlText[1:] if idlText.startswith("_") else ("_" + idlText)
+            if alt1 in refsDict:
+                hasVariation = True
+            elif "(" not in idlText and (
+                (idlText + "()") in refsDict or (localMethods and (idlText + "()") in localMethods)
+            ):
+                hasVariation = True
+            elif idlText.endswith("()") and localMethods and idlText in localMethods:
+                hasVariation = True
+            elif idlType == "enum-value":
+                altQuote = (
+                    idlText[1:-1] if len(idlText) >= 2 and idlText[0] == '"' and idlText[-1] == '"' else f'"{idlText}"'
+                )
+                if altQuote in refsDict:
+                    hasVariation = True
+
+        for linkFor in forsToCheck:
+            if directCandidates:
+                if linkFor is None:
+                    matched = [r for r in directCandidates if r.type in linkTypes]
+                else:
+                    matched = [r for r in directCandidates if r.type in linkTypes and linkFor in r.for_]
+                if len(matched) == 1:
+                    if linkFor is not None or not matched[0].for_:
+                        return matched[0], idlText
+                    # For-less match on a for-full local ref requires getRef's ambiguity check.
+                    ref = doc.refs.getRef(
+                        text=idlText,
+                        linkType=idlType,
+                        linkFor=linkFor,
+                        status="local",
+                        el=el,
+                        error=False,
+                    )
+                    if ref:
+                        return ref, idlText
+                    continue
+                if len(matched) > 1:
+                    ref = doc.refs.getRef(
+                        text=idlText,
+                        linkType=idlType,
+                        linkFor=linkFor,
+                        status="local",
+                        el=el,
+                        error=False,
+                    )
+                    if ref:
+                        return ref, idlText
+                    continue
+            if hasVariation or (
+                directCandidates and idlText.endswith("()") and localMethods and idlText in localMethods
+            ):
+                ref = doc.refs.getRef(
+                    text=idlText,
+                    linkType=idlType,
+                    linkFor=linkFor,
+                    status="local",
+                    el=el,
+                    error=False,
+                )
+                if ref:
+                    return ref, idlText
+    return None, lastText
+
+
+def mergeManualDfnLinkingTexts(
+    dfn: t.ElementT,
+    idlLinkingTexts: t.Sequence[str],
+    updatedLocalDfns: dict[t.ElementT, list[str]],
+) -> None:
+    """
+    Merge auto-generated IDL linking texts onto a matched manual `<dfn>`, updating `data-lt`
+    only when changed and recording only genuinely new linking texts for `localRefs` registration.
+    """
+    oldLt = dfn.get("data-lt")
+    if (
+        len(idlLinkingTexts) == 1
+        and oldLt == idlLinkingTexts[0]
+        and " " not in oldLt
+        and "\t" not in oldLt
+        and "\n" not in oldLt
+        and "," not in oldLt
+    ):
+        return
+    oldParts = oldLt.split("|") if oldLt is not None else []
+    oldRawSet = set(oldParts)
+    newParts = [normalizeIdlWhitespace(x) for x in idlLinkingTexts]
+    for lt in (normalizeIdlWhitespace(x) for x in oldParts):
+        if lt not in newParts:
+            newParts.append(lt)
+    newLt = "|".join(newParts)
+    if newLt != oldLt:
+        dfn.set("data-lt", newLt)
+    added = [lt for lt in newParts if lt not in oldRawSet]
+    if added:
+        existingAdded = updatedLocalDfns.get(dfn)
+        if existingAdded is None:
+            updatedLocalDfns[dfn] = added
+        else:
+            for lt in added:
+                if lt not in existingAdded:
+                    existingAdded.append(lt)
+
+
+def checkDictionaryArguments(
+    argList: ast.ArgumentList,
+    symbolTable: dict[str, ast.Construct],
+    ui: IDLUI | None,
+) -> None:
+    """Validate that required dictionary arguments without required members are flagged."""
+    args = argList.arguments
+    if not args:
+        return
+    for index, argument in enumerate(args):
+        if argument.required:
+            for typeName in argument.type.typeNames:
+                sym = symbolTable.get(typeName)
+                if (
+                    isinstance(sym, ast.Dictionary)
+                    and not sym.hasRequiredMembers(symbolTable)
+                    and not any(arg2.required for arg2 in args[index + 1 :])
+                ):
+                    lineOffset = (
+                        argList.stream.lineAt(argList.closeParenTok)
+                        if argList.closeParenTok >= 0
+                        else argList.stream.lineAfter(argList.endTok - 1)
+                    )
+                    lineNum = ui.formatLineNum(lineOffset) if ui is not None else None
+                    m.die(
+                        f'Dictionary argument "{argument.name}" without required members must be marked optional',
+                        lineNum=lineNum,
+                    )
+
+
+def validateIDLConstructs(
+    constructs: t.Sequence[ast.Construct],
+    *,
+    symbolTable: dict[str, ast.Construct],
+    ui: IDLUI | None,
+) -> None:
+    """
+    Run semantic WebIDL validations (`[Constructor]` deprecation and required-dictionary-argument checks)
+    directly on parsed constructs with exact line numbers, without building DOM.
+    """
+
+    def checkExtAttrs(extAttrs: ast.ExtendedAttributeList | None) -> None:
+        if extAttrs is None:
+            return
+        for ea in extAttrs.attributes:
+            if ea.idlType == "constructor" and ea.attribute == "Constructor":
+                parentName = ea.parent.name if ea.parent is not None else None
+                tok = ea.attrTok if ea.attrTok >= 0 else ea.startTok
+                lineNum = ea.stream.formatLineAt(tok)
+                m.die(
+                    f"The [Constructor] extended attribute (on {parentName}) is deprecated, please switch to a constructor() method.",
+                    lineNum=lineNum,
+                )
+            elif ea.arguments is not None and ea.arguments.arguments:
+                checkDictionaryArguments(ea.arguments, symbolTable, ui)
+
+    def walkConstruct(construct: ast.Construct) -> None:
+        checkExtAttrs(construct.extendedAttributes)
+        if isinstance(construct, ast.Interface):
+            for member in construct.members:
+                if member.idlType != "constructor":
+                    walkConstruct(member)
+        elif isinstance(construct, ast.Callback):
+            if construct.interface is not None:
+                for member in construct.interface.members:
+                    if member.idlType != "constructor":
+                        walkConstruct(member)
+            elif construct.arguments is not None and construct.arguments.arguments:
+                checkDictionaryArguments(construct.arguments, symbolTable, ui)
+        elif isinstance(construct, (ast.Dictionary, ast.Namespace)):
+            for member in construct.members:
+                walkConstruct(member)
+        elif isinstance(construct, (ast.Operation, ast.IterableMember)):
+            if construct.arguments is not None and construct.arguments.arguments:
+                checkDictionaryArguments(construct.arguments, symbolTable, ui)
+
+    for construct in constructs:
+        walkConstruct(construct)
 
 
 @dataclasses.dataclass
@@ -128,6 +360,7 @@ class IDLTreeBuilder:
 
     def __init__(self) -> None:
         self._parentEl: t.ElementT | None = None
+        self._fastChildren: list[t.NodeT] | None = None
         self._raw: str = ""
         self._starts: list[int] = []
         self._ends: list[int] = []
@@ -154,22 +387,29 @@ class IDLTreeBuilder:
         self._curLine = 1
         self._curLineStr = str(self._lineBase + 1) if self._lineBase is not None else None
 
-    def buildIntoConstructs(
+    def _runConstructs(
         self,
         container: t.ElementT,
         constructs: t.Sequence[ast.Construct],
         *,
-        symbolTable: dict[str, ast.Construct] | None = None,
-        ui: IDLUI | None = None,
+        symbolTable: dict[str, ast.Construct] | None,
+        ui: IDLUI | None,
     ) -> None:
-        container.clearContents()
-        self._parentEl = container
         self._strippingLeading = True
         self._symbolTable = symbolTable
         self._ui = ui
         self._lineBase = ui.lineStart if ui is not None else None
         self._parseContext = ui.parseContext if ui is not None else None
         self.idlElements = []
+
+        useFast = not self._isDebug
+        if useFast:
+            self._fastChildren = []
+            self._parentEl = None
+        else:
+            container.clearContents()
+            self._fastChildren = None
+            self._parentEl = container
 
         if constructs:
             curStream: TokenStream | None = None
@@ -184,6 +424,11 @@ class IDLTreeBuilder:
             if curStream is not None:
                 self._emitRawSlice(len(curStream.raw))
 
+        if useFast:
+            assert self._fastChildren is not None
+            container.setFreshChildren(self._fastChildren)
+            self._fastChildren = None
+
         self._parentEl = None
         self._symbolTable = None
         self._ui = None
@@ -195,6 +440,16 @@ class IDLTreeBuilder:
         self._ends = []
         self._texts = []
 
+    def buildIntoConstructs(
+        self,
+        container: t.ElementT,
+        constructs: t.Sequence[ast.Construct],
+        *,
+        symbolTable: dict[str, ast.Construct] | None = None,
+        ui: IDLUI | None = None,
+    ) -> None:
+        self._runConstructs(container, constructs, symbolTable=symbolTable, ui=ui)
+
     def buildNodes(self, widl: IDLParser) -> list[t.NodeT]:
         return self.buildNodesFromConstructs(widl.constructs, symbolTable=widl.symbolTable)
 
@@ -205,7 +460,7 @@ class IDLTreeBuilder:
         symbolTable: dict[str, ast.Construct] | None = None,
         ui: IDLUI | None = None,
     ) -> list[t.NodeT]:
-        container = h.Element("div")
+        container = h.Element.newEmpty("div")
         self.buildIntoConstructs(container, constructs, symbolTable=symbolTable, ui=ui)
         return container.clearChildren()
 
@@ -227,27 +482,41 @@ class IDLTreeBuilder:
             if not text:
                 return
             self._strippingLeading = False
-        assert self._parentEl is not None
-        self._parentEl.appendText(text)
+        fastChildren = self._fastChildren
+        if fastChildren is not None:
+            if fastChildren and isinstance(fastChildren[-1], str):
+                fastChildren[-1] += text
+            else:
+                fastChildren.append(text)
+        else:
+            assert self._parentEl is not None
+            self._parentEl.appendText(text)
+
+    def _appendLeafElement(self, child: t.ElementT, text: str, endChar: int) -> None:
+        fastChildren = self._fastChildren
+        if fastChildren is not None:
+            fastChildren.append(child)
+        else:
+            assert self._parentEl is not None
+            self._parentEl.appendElement(child)
+        self._cursor = endChar
+        self._advanceLines(text)
 
     def _emitLeafSpan(self, spec: ElementSpecT, startChar: int, endChar: int) -> None:
         if spec is None:
             return
         self._emitRawSlice(startChar)
         self._strippingLeading = False
-        assert self._parentEl is not None
         tag, attrs = spec
         child = h.Element(tag, attrs)
         child.lineNumber = self._curLineStr
         child.parseContext = self._parseContext
         text = self._raw[startChar:endChar]
         if text:
-            child.appendText(text)
-        self._parentEl.appendElement(child)
+            child.children.append(text)
         if tag == "idl":
             self.idlElements.append(child)
-        self._cursor = endChar
-        self._advanceLines(text)
+        self._appendLeafElement(child, text, endChar)
 
     def _pushWrapper(self, spec: ElementSpecT, startChar: int) -> t.ElementT | None:
         if spec is None:
@@ -301,28 +570,19 @@ class IDLTreeBuilder:
 
     def _checkDictionaryArguments(self, argList: ast.ArgumentList) -> None:
         assert self._symbolTable is not None
-        args = argList.arguments
-        if not args:
-            return
-        for index, argument in enumerate(args):
-            if argument.required:
-                for typeName in argument.type.typeNames:
-                    sym = self._symbolTable.get(typeName)
-                    if (
-                        isinstance(sym, ast.Dictionary)
-                        and not sym.hasRequiredMembers(self._symbolTable)
-                        and not any(arg2.required for arg2 in args[index + 1 :])
-                    ):
-                        lineOffset = (
-                            argList.stream.lineAt(argList.closeParenTok)
-                            if argList.closeParenTok >= 0
-                            else argList.stream.lineAfter(argList.endTok - 1)
-                        )
-                        lineNum = self._ui.formatLineNum(lineOffset) if self._ui is not None else None
-                        m.die(
-                            f'Dictionary argument "{argument.name}" without required members must be marked optional',
-                            lineNum=lineNum,
-                        )
+        checkDictionaryArguments(argList, self._symbolTable, self._ui)
+
+    def _emitPrimitiveSpan(self, startChar: int, endChar: int, construct: ast.Construct) -> None:
+        self._emitLeafSpan(self._primitiveTypeSpec(self._raw[startChar:endChar], construct), startChar, endChar)
+
+    def _emitStringSpan(self, startChar: int, endChar: int, construct: ast.Construct) -> None:
+        self._emitLeafSpan(self._stringTypeSpec(self._raw[startChar:endChar], construct), startChar, endChar)
+
+    def _emitBufferSpan(self, startChar: int, endChar: int, construct: ast.Construct) -> None:
+        self._emitLeafSpan(self._bufferTypeSpec(self._raw[startChar:endChar], construct), startChar, endChar)
+
+    def _emitObjectSpan(self, startChar: int, endChar: int, construct: ast.Construct) -> None:
+        self._emitLeafSpan(self._objectTypeSpec(self._raw[startChar:endChar], construct), startChar, endChar)
 
     def _visitExtAttrs(self, extAttrs: ast.ExtendedAttributeList | None) -> None:
         if extAttrs is None:
@@ -354,7 +614,7 @@ class IDLTreeBuilder:
             startChar = self._starts[idlType.innerStartTok]
             endChar = self._ends[idlType.baseEndTok - 1]
             if not self._isDebug:
-                self._emitLeafSpan(self._primitiveTypeSpec(self._raw[startChar:endChar], construct), startChar, endChar)
+                self._emitPrimitiveSpan(startChar, endChar, construct)
             else:
                 prevPrim = self._pushWrapper(
                     self._primitiveTypeSpec(self._raw[startChar:endChar], construct),
@@ -367,7 +627,7 @@ class IDLTreeBuilder:
             startChar = self._starts[idlType.innerStartTok]
             endChar = self._ends[idlType.baseEndTok - 1]
             if not self._isDebug:
-                self._emitLeafSpan(self._stringTypeSpec(self._raw[startChar:endChar], construct), startChar, endChar)
+                self._emitStringSpan(startChar, endChar, construct)
             else:
                 prevStr = self._pushWrapper(self._stringTypeSpec(self._raw[startChar:endChar], construct), startChar)
                 self._emitKeyword(idlType.innerStartTok, construct)
@@ -376,7 +636,7 @@ class IDLTreeBuilder:
             startChar = self._starts[idlType.innerStartTok]
             endChar = self._ends[idlType.baseEndTok - 1]
             if not self._isDebug:
-                self._emitLeafSpan(self._bufferTypeSpec(self._raw[startChar:endChar], construct), startChar, endChar)
+                self._emitBufferSpan(startChar, endChar, construct)
             else:
                 prevBuf = self._pushWrapper(self._bufferTypeSpec(self._raw[startChar:endChar], construct), startChar)
                 self._emitKeyword(idlType.innerStartTok, construct)
@@ -385,7 +645,7 @@ class IDLTreeBuilder:
             startChar = self._starts[idlType.innerStartTok]
             endChar = self._ends[idlType.baseEndTok - 1]
             if not self._isDebug:
-                self._emitLeafSpan(self._objectTypeSpec(self._raw[startChar:endChar], construct), startChar, endChar)
+                self._emitObjectSpan(startChar, endChar, construct)
             else:
                 prevObj = self._pushWrapper(self._objectTypeSpec(self._raw[startChar:endChar], construct), startChar)
                 self._emitKeyword(idlType.innerStartTok, construct)
@@ -401,7 +661,7 @@ class IDLTreeBuilder:
             keyStart = self._starts[idlType.keyTok]
             keyEnd = self._ends[idlType.keyTok]
             if not self._isDebug:
-                self._emitLeafSpan(self._stringTypeSpec(self._raw[keyStart:keyEnd], construct), keyStart, keyEnd)
+                self._emitStringSpan(keyStart, keyEnd, construct)
             else:
                 prevKey = self._pushWrapper(self._stringTypeSpec(self._raw[keyStart:keyEnd], construct), keyStart)
                 self._emitKeyword(idlType.keyTok, construct)
@@ -688,6 +948,441 @@ class IDLBuilder(IDLTreeBuilder):
         self._cachedMethod: ast.Operation | None = None
         self._cachedMethodTexts: list[str] = []
         self._cachedMethodFor: str | None = None
+        self._cachedMethodForList: list[str] = []
+        # Direct AST-driven emission state (active only during `buildDirectInto`).
+        self._directDoc: t.SpecT | None = None
+        self._forcedInterfaces: set[str] | None = None
+        self._inheritedExportAttr: str | None = None
+        self._inheritedDfnFor: str | None = None
+        self._canPreResolve: bool = False
+        self._preResolvedRefs: dict[t.ElementT, Ref] | None = None
+        self._newIdlDfns: list[NewIdlDfnT] | None = None
+        self._updatedLocalDfns: dict[t.ElementT, list[str]] | None = None
+
+    def buildDirectInto(
+        self,
+        container: t.ElementT,
+        constructs: t.Sequence[ast.Construct],
+        *,
+        doc: t.SpecT,
+        ui: IDLUI | None,
+        newIdlDfns: list[NewIdlDfnT],
+        updatedLocalDfns: dict[t.ElementT, list[str]],
+    ) -> None:
+        """
+        Walk parsed WebIDL AST constructs and emit final `<dfn>` and `<a>` elements directly
+        into `container` (detached via `Element.newEmpty`, single bulk attach), resolving local
+        manual `<dfn>`s on the fly without intermediate `<idl>` placeholders.
+        """
+        rawForce = container.treeAttr("bs-dfn-force")
+        if rawForce:
+            forced: set[str] = set()
+            for x in rawForce.split():
+                x = x.strip()
+                if x.endswith("<interface>"):
+                    x = x[:-11]
+                forced.add(x)
+            self._forcedInterfaces = forced
+        else:
+            self._forcedInterfaces = None
+
+        exportAttr, _ = container.closestAttr("data-export", "data-noexport")
+        self._inheritedExportAttr = exportAttr
+        self._inheritedDfnFor = container.treeAttr("data-dfn-for")
+        self._canPreResolve = not (
+            container.treeAttr("bs-link-spec")
+            or container.treeAttr("bs-link-status")
+            or container.treeAttr("bs-link-for")
+            or container.treeAttr("bs-link-for-hint")
+        )
+        self._directDoc = doc
+        self._preResolvedRefs = doc.preResolvedRefs
+        self._newIdlDfns = newIdlDfns
+        self._updatedLocalDfns = updatedLocalDfns
+        try:
+            self._runConstructs(container, constructs, symbolTable=None, ui=ui)
+        finally:
+            self._directDoc = None
+            self._forcedInterfaces = None
+            self._inheritedExportAttr = None
+            self._inheritedDfnFor = None
+            self._canPreResolve = False
+            self._preResolvedRefs = None
+            self._newIdlDfns = None
+            self._updatedLocalDfns = None
+
+    def _emitDirectBuiltinLink(
+        self,
+        linkType: str,
+        startChar: int,
+        endChar: int,
+        *,
+        explicitWebidlSpec: bool = False,
+    ) -> None:
+        self._emitRawSlice(startChar)
+        self._strippingLeading = False
+        child = h.Element.newEmpty("a")
+        child.attrs = {"data-link-type": linkType}
+        if explicitWebidlSpec:
+            child.rareBs = {"bs-link-spec": "webidl"}
+        child.lineNumber = self._curLineStr
+        child.parseContext = self._parseContext
+        text = self._raw[startChar:endChar]
+        if text:
+            child.children.append(text)
+        self._appendLeafElement(child, text, endChar)
+
+    def _emitDirectLink(
+        self,
+        linkType: str,
+        startChar: int,
+        endChar: int,
+        *,
+        bsLt: str | None = None,
+        bsLinkFor: str | None = None,
+        extraAttrs: dict[str, str] | None = None,
+        rareBs: dict[str, str] | None = None,
+        preRef: Ref | None = None,
+    ) -> None:
+        self._emitRawSlice(startChar)
+        self._strippingLeading = False
+        child = h.Element.newEmpty("a")
+        if extraAttrs is not None:
+            attrs = {"data-link-type": linkType}
+            attrs.update(extraAttrs)
+            child.attrs = attrs
+        else:
+            child.attrs = {"data-link-type": linkType}
+        child.bsLt = bsLt
+        child.bsLinkFor = bsLinkFor
+        child.rareBs = rareBs
+        child.lineNumber = self._curLineStr
+        child.parseContext = self._parseContext
+        text = self._raw[startChar:endChar]
+        if text:
+            child.children.append(text)
+        if preRef is not None and self._canPreResolve and self._preResolvedRefs is not None:
+            self._preResolvedRefs[child] = preRef
+        self._appendLeafElement(child, text, endChar)
+
+    def _emitDirectIdl(
+        self,
+        idlType: str,
+        linkingTexts: list[str],
+        *,
+        forList: list[str],
+        forStr: str | None,
+        startChar: int,
+        endChar: int,
+        presetId: str | None = None,
+        presetExport: bool = False,
+    ) -> None:
+        doc = self._directDoc
+        assert doc is not None
+        forceDfn = bool(
+            self._forcedInterfaces
+            and idlType == "interface"
+            and any(lt in self._forcedInterfaces for lt in linkingTexts),
+        )
+        ref: Ref | str | None = None
+        matchedText = ""
+        if not forceDfn:
+            ref, matchedText = findLocalManualDfn(doc, idlType, linkingTexts, forList)
+
+        if ref is not None and not isinstance(ref, str):
+            dfn = ref.el
+            assert dfn is not None
+            assert self._updatedLocalDfns is not None
+            mergeManualDfnLinkingTexts(dfn, linkingTexts, self._updatedLocalDfns)
+            self._emitDirectLink(
+                idlType,
+                startChar,
+                endChar,
+                bsLt=matchedText,
+                bsLinkFor=forStr,
+                preRef=ref if ref.text == matchedText else None,
+            )
+            return
+
+        self._emitRawSlice(startChar)
+        self._strippingLeading = False
+        el = h.Element.newEmpty("dfn")
+        el.lineNumber = self._curLineStr
+        el.parseContext = self._parseContext
+        text = self._raw[startChar:endChar]
+
+        primaryDfnText = linkingTexts[0]
+        if len(primaryDfnText) > 300:
+            m.warn(
+                f"Dfn has extremely long text - did you forget the </dfn> tag?\n{h.outerHTML(el)}",
+                el=el,
+            )
+
+        effectiveForStr = forStr
+        effectiveForList = forList
+        if effectiveForStr is None and self._inheritedDfnFor:
+            effectiveForStr = self._inheritedDfnFor
+            effectiveForList = config.splitForValues(effectiveForStr) or []
+
+        attrs: dict[str, str] = {
+            "data-dfn-type": idlType,
+            "data-lt": "|".join(linkingTexts),
+        }
+        el.attrs = attrs
+        if text:
+            el.children.append(text)
+
+        if effectiveForStr and idlType in config.typesNotUsingFor:
+            m.die(
+                f"'{idlType}' definitions don't use a 'for' attribute, but this one claims it's for '{effectiveForStr}' (perhaps inherited from an ancestor). This is probably a markup error.\n{h.outerHTML(el)}",
+                el=el,
+            )
+
+        if effectiveForStr:
+            attrs["data-dfn-for"] = effectiveForStr
+
+        if idlType != "dfn":
+            codeEl = h.Element.newEmpty("code")
+            codeEl.bsNohighlight = True
+            if text:
+                codeEl.children.append(text)
+            el.setFreshChildren([codeEl])
+
+        if presetId is not None:
+            attrs["id"] = presetId
+        else:
+            singleFor = effectiveForList[0] if effectiveForList else None
+            if idlType in _IDL_FUNCTIONISH_TYPES:
+                parenIdx = primaryDfnText.find("(")
+                parenlessID = primaryDfnText[:parenIdx] if parenIdx >= 0 else primaryDfnText
+                rawId = config.simplifyText(f"{singleFor}-{parenlessID}()")
+                altId = config.simplifyText(f"dom-{singleFor}-{primaryDfnText}")
+                if primaryDfnText.startswith("[["):
+                    rawId += "-slot"
+                    altId += "-slot"
+                el.rareBs = {"bs-alternate-id": altId}
+                rawId = f"dom-{rawId}" if rawId else "dom"
+            else:
+                rawId = (
+                    config.simplifyText(f"{singleFor}-{primaryDfnText}")
+                    if singleFor
+                    else config.simplifyText(primaryDfnText)
+                )
+                if idlType in ("dfn", "interface"):
+                    pass
+                elif idlType == "attribute" and primaryDfnText.startswith("[["):
+                    rawId = f"dom-{rawId}-slot" if rawId else "dom--slot"
+                elif idlType in _IDL_TYPES_USING_FOR:
+                    rawId = f"dom-{rawId}" if rawId else "dom"
+                else:
+                    rawId = f"{_DFN_TYPE_TO_PREFIX[idlType]}-{rawId}"
+            attrs["id"] = h.safeID(doc, rawId)
+
+        if presetExport:
+            attrs["data-export"] = ""
+        elif self._inheritedExportAttr is not None:
+            attrs[self._inheritedExportAttr] = ""
+        elif idlType == "dfn":
+            attrs["data-noexport"] = "by-default"
+        else:
+            attrs["data-export"] = "by-default"
+
+        assert self._newIdlDfns is not None
+        self._newIdlDfns.append((el, idlType, linkingTexts, effectiveForList))
+        self._appendLeafElement(el, text, endChar)
+
+    def _emitPrimitiveSpan(self, startChar: int, endChar: int, construct: ast.Construct) -> None:
+        if self._directDoc is not None:
+            self._emitDirectBuiltinLink("interface", startChar, endChar)
+        else:
+            super()._emitPrimitiveSpan(startChar, endChar, construct)
+
+    def _emitStringSpan(self, startChar: int, endChar: int, construct: ast.Construct) -> None:
+        if self._directDoc is not None:
+            self._emitDirectBuiltinLink("interface", startChar, endChar)
+        else:
+            super()._emitStringSpan(startChar, endChar, construct)
+
+    def _emitBufferSpan(self, startChar: int, endChar: int, construct: ast.Construct) -> None:
+        if self._directDoc is not None:
+            self._emitDirectBuiltinLink("interface", startChar, endChar)
+        else:
+            super()._emitBufferSpan(startChar, endChar, construct)
+
+    def _emitObjectSpan(self, startChar: int, endChar: int, construct: ast.Construct) -> None:
+        if self._directDoc is not None:
+            self._emitDirectBuiltinLink("interface", startChar, endChar)
+        else:
+            super()._emitObjectSpan(startChar, endChar, construct)
+
+    def _emitKeyword(self, tokIdx: int, construct: ast.Construct) -> None:
+        if self._directDoc is None:
+            super()._emitKeyword(tokIdx, construct)
+            return
+        if tokIdx < 0:
+            return
+        text = self._texts[tokIdx]
+        startChar = self._starts[tokIdx]
+        endChar = self._ends[tokIdx]
+        if text == "stringifier":
+            assert construct.parent is not None and construct.parent.fullName is not None
+            parentName = construct.parent.fullName
+            if construct.name is None:
+                self._emitDirectLink(
+                    "dfn",
+                    startChar,
+                    endChar,
+                    bsLt="stringification behavior",
+                    extraAttrs={"for": parentName},
+                )
+            else:
+                self._emitDirectIdl(
+                    "dfn",
+                    ["stringification behavior"],
+                    forList=[parentName],
+                    forStr=parentName,
+                    startChar=startChar,
+                    endChar=endChar,
+                    presetId=f"{parentName}-stringification-behavior",
+                    presetExport=True,
+                )
+            return
+        if text in ("getter", "setter", "deleter") and construct.idlType == "method":
+            if construct.name == f"__{text}__":
+                assert construct.parent is not None and construct.parent.fullName is not None
+                self._emitDirectLink(
+                    "method",
+                    startChar,
+                    endChar,
+                    bsLt=t.cast(str, construct.normalName),
+                    bsLinkFor=construct.parent.fullName,
+                    rareBs={"bs-okay-to-fail": "", "bs-unwrap-on-link-fail": ""},
+                )
+            return
+        builtinType = _BUILTIN_TYPES.get(text)
+        if builtinType is not None:
+            self._emitDirectBuiltinLink(builtinType, startChar, endChar, explicitWebidlSpec=True)
+
+    def _emitTypeName(self, tokIdx: int, construct: ast.Construct) -> None:
+        if self._directDoc is None:
+            super()._emitTypeName(tokIdx, construct)
+            return
+        if tokIdx < 0:
+            return
+        text = self._texts[tokIdx]
+        startChar = self._starts[tokIdx]
+        endChar = self._ends[tokIdx]
+        if construct.idlType == "extended-attribute":
+            if construct.name == "Exposed":
+                return
+            if construct.name == "PutForwards":
+                assert isinstance(construct.parent, ast.Attribute)
+                typeName = construct.parent.type.unattributedNonNullText.strip()
+                self._emitDirectLink("attribute", startChar, endChar, bsLinkFor=typeName)
+                return
+            if construct.name == "LegacyWindowAlias":
+                self._emitDirectIdl("interface", [text], forList=[], forStr=None, startChar=startChar, endChar=endChar)
+                return
+        elif construct.idlType == "constructor":
+            assert construct.parent is not None and construct.parent.name is not None
+            methodName = construct.normalName
+            assert methodName is not None
+            parentName = construct.parent.name
+            self._emitDirectIdl(
+                "constructor",
+                [methodName],
+                forList=[parentName],
+                forStr=parentName,
+                startChar=startChar,
+                endChar=endChar,
+            )
+            return
+        self._emitDirectLink("idl-name", startChar, endChar)
+
+    def _emitName(self, tokIdx: int, construct: ast.Construct) -> None:
+        if self._directDoc is None:
+            super()._emitName(tokIdx, construct)
+            return
+        if tokIdx < 0:
+            return
+        idlType = construct.idlType
+        if idlType not in config.idlTypes:
+            return
+        text = self._texts[tokIdx]
+        startChar = self._starts[tokIdx]
+        endChar = self._ends[tokIdx]
+        if idlType == "constructor":
+            if text == "Constructor":
+                return
+            self._emitDirectLink("extended-attribute", startChar, endChar, bsLinkFor="")
+            return
+        if idlType == "argument" and construct.parent is not None and construct.parent.idlType == "constructor":
+            return
+
+        refType = "idl"
+        if idlType == "method":
+            assert isinstance(construct, ast.Operation)
+            if construct.isConstructor:
+                idlType = "constructor"
+            linkingTexts = self._getMethodLinkingTexts(construct)
+        elif idlType in config.functionishTypes:
+            assert isinstance(construct, ast.Operation)
+            linkingTexts = self._getMethodLinkingTexts(construct)
+        else:
+            normalName = construct.normalName
+            assert normalName is not None
+            linkingTexts = [normalName]
+
+        if idlType in config.functionishTypes:
+            pass
+        elif idlType == "extended-attribute":
+            refType = "link"
+        elif idlType in ("interface", "namespace", "dictionary"):
+            if isinstance(construct, (ast.Interface, ast.Namespace, ast.Dictionary)) and construct.partial:
+                refType = "link"
+
+        if refType == "link":
+            self._emitDirectLink(idlType, startChar, endChar, bsLt=linkingTexts[0])
+            return
+
+        if idlType in config.typesUsingFor:
+            assert construct.parent is not None
+            if idlType == "argument" and construct.parent.idlType == "method":
+                assert isinstance(construct.parent, ast.Operation)
+                forStr, forList = self._getMethodArgForAndList(construct.parent)
+            else:
+                parentName = construct.parent.fullName
+                assert parentName is not None
+                forStr = parentName
+                forList = [parentName]
+        else:
+            forStr = None
+            forList = []
+
+        self._emitDirectIdl(
+            idlType,
+            linkingTexts,
+            forList=forList,
+            forStr=forStr,
+            startChar=startChar,
+            endChar=endChar,
+        )
+
+    def _emitEnumValue(self, tokIdx: int, construct: ast.Construct) -> None:
+        if self._directDoc is None:
+            super()._emitEnumValue(tokIdx, construct)
+            return
+        text = self._texts[tokIdx]
+        parentName = t.cast(str, construct.name)
+        linkingTexts = text.split("|") if "|" in text else [text]
+        self._emitDirectIdl(
+            "enum-value",
+            linkingTexts,
+            forList=[parentName],
+            forStr=parentName,
+            startChar=self._starts[tokIdx],
+            endChar=self._ends[tokIdx],
+        )
 
     def _primitiveTypeSpec(self, text: str, construct: ast.Construct) -> ElementSpecT:
         del text, construct
@@ -854,17 +1549,23 @@ class IDLBuilder(IDLTreeBuilder):
             self._cachedMethod = method
             self._cachedMethodTexts = self.methodLinkingTexts(method)
             self._cachedMethodFor = None
+            self._cachedMethodForList = []
         return self._cachedMethodTexts
 
-    def _getMethodArgFor(self, method: ast.Operation) -> str:
+    def _getMethodArgForAndList(self, method: ast.Operation) -> tuple[str, list[str]]:
         if self._cachedMethod is method and self._cachedMethodFor is not None:
-            return self._cachedMethodFor
+            return self._cachedMethodFor, self._cachedMethodForList
         linkingTexts = self._getMethodLinkingTexts(method)
         assert method.parent is not None
         interfaceName = method.parent.name
-        result = ", ".join(f"{interfaceName}/{meth}" for meth in linkingTexts)
+        forList = [f"{interfaceName}/{meth}" for meth in linkingTexts]
+        result = ", ".join(forList)
         self._cachedMethodFor = result
-        return result
+        self._cachedMethodForList = forList
+        return result, forList
+
+    def _getMethodArgFor(self, method: ast.Operation) -> str:
+        return self._getMethodArgForAndList(method)[0]
 
     def _enumValueSpec(self, text: str, construct: ast.Construct) -> ElementSpecT:
         return ("idl", {"bs-idl-type": "enum-value", "bs-idl-for": t.cast(str, construct.name), "bs-lt": text})

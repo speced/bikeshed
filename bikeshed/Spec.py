@@ -48,6 +48,8 @@ from . import messages as m
 if t.TYPE_CHECKING:
     import types
 
+    from .idl import ast as idl_ast
+    from .idl.markers import IDLUI
     from .idl.parser import IDLParser
 
 
@@ -152,6 +154,8 @@ class Spec:
 
         self._widl: IDLParser | None = None
         self.pendingIdlBlocks: list[tuple[t.ElementT, list[t.ElementT]]] = []
+        self.pendingParsedIdlBlocks: list[tuple[t.ElementT, IDLUI, list[idl_ast.Construct]]] = []
+        self.preResolvedRefs: dict[t.ElementT, refs.Ref] = {}
         self.pendingCddlEls: list[t.ElementT] = []
 
         self.languages: dict[str, language.Language] = fetchLanguages(self.dataFile)
@@ -471,6 +475,8 @@ class Spec:
         self._widl = None
         for attr in (
             "pendingIdlBlocks",
+            "pendingParsedIdlBlocks",
+            "preResolvedRefs",
             "pendingCddlEls",
             "cachedLinksFromHref",
             "cachedLinkSectionNames",

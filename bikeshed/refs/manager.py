@@ -373,6 +373,164 @@ class ReferenceManager:
                     self.localRefs.addMethodVariants(linkText, dfnForList, ref.shortname)
         self.cachedRefs.clear()
 
+    def addIdlLocalDfns(
+        self,
+        idlDfns: t.Iterable[tuple[t.ElementT, str, list[str], list[str]]],
+    ) -> None:
+        """
+        Fast-path local dfn registration for auto-generated IDL `<dfn>` elements whose
+        type, linking texts, and `for` lists are already known from the WebIDL AST.
+        """
+        localRefs = self.localRefs
+        refsDict = localRefs.refs
+        forsDict = localRefs.fors
+        spec = self.spec
+        shortname = self.shortname
+        level = self.specLevel
+        for el, linkType, linkingTexts, rawFors in idlDfns:
+            elId = el.attrs.get("id") if el.attrs is not None else None
+            if elId is None:
+                continue
+            dfnForList = sorted(set(rawFors)) if len(rawFors) > 1 else rawFors
+            url = "#" + elId
+            isLowercase = linkType in config.lowercaseTypes
+            for linkText in linkingTexts:
+                if not linkText.isascii():
+                    linkText = h.unfixTypography(linkText)
+                if isLowercase:
+                    linkText = linkText.lower()
+                existing = refsDict.get(linkText)
+                if existing:
+                    if not dfnForList:
+                        dupFound = False
+                        for r in existing:
+                            if r.type == linkType and not r.for_ and r.el is not el:
+                                dupFound = True
+                                break
+                        if dupFound:
+                            m.die(
+                                f"Multiple local '{linkType}' <dfn>s have the same linking text '{linkText}'.",
+                                el=el,
+                            )
+                            continue
+                    else:
+                        encounteredError = False
+                        for singleFor in dfnForList:
+                            for r in existing:
+                                if r.type == linkType and r.el is not el and singleFor in r.for_:
+                                    encounteredError = True
+                                    m.die(
+                                        f"Multiple local '{linkType}' <dfn>s for '{singleFor}' have the same linking text '{linkText}'.",
+                                        el=el,
+                                    )
+                                    break
+                            if encounteredError:
+                                break
+                        if encounteredError:
+                            continue
+                refKey, displayKey = config.adjustKey(linkText, linkType) if isLowercase else (linkText, linkText)
+                ref = Ref(
+                    text=refKey,
+                    displayText=displayKey,
+                    type=linkType,
+                    status="local",
+                    spec=spec,
+                    shortname=shortname,
+                    level=level,
+                    url=url,
+                    export=True,
+                    normative=True,
+                    for_=dfnForList,
+                    el=el,
+                )
+                refsDict[linkText].append(ref)
+                for for_ in dfnForList:
+                    forsDict[for_].append(linkText)
+                parenIdx = linkText.find("(")
+                if parenIdx > 0 and parenIdx + 1 < len(linkText) and linkText[parenIdx + 1] != ")":
+                    localRefs.addMethodVariants(linkText, dfnForList, shortname)
+        self.cachedRefs.clear()
+
+    def addLocalDfnTexts(self, dfn: t.ElementT, extraLinkTexts: t.Iterable[str]) -> None:
+        """
+        Register only newly added linking texts (e.g. optional-argument method aliases)
+        for an already-classified manual local `<dfn>`, avoiding duplicate `Ref` entries.
+        """
+        if dfn.hasClass("no-ref"):
+            return
+        elId = dfn.get("id")
+        if elId is None:
+            return
+        linkType = dfn.treeAttr("data-dfn-type")
+        if linkType not in config.dfnTypes:
+            m.die(f"Unknown local dfn type '{linkType}':\n  {h.outerHTML(dfn)}", el=dfn)
+            return
+        dfnForAttr = dfn.treeAttr("data-dfn-for")
+        dfnFor: set[str] = set(config.splitForValues(dfnForAttr)) if dfnForAttr is not None else set()
+        for term in dfnFor.copy():
+            match = re.match(r"@[a-zA-Z0-9-_]+/(.*)", term)
+            if match:
+                dfnFor.add(match.group(1).strip())
+        dfnForList = sorted(dfnFor)
+        localRefs = self.localRefs
+        refsDict = localRefs.refs
+        forsDict = localRefs.fors
+        url = "#" + elId
+        isLowercase = linkType in config.lowercaseTypes
+        for linkText in extraLinkTexts:
+            if not linkText.isascii():
+                linkText = h.unfixTypography(linkText)
+            if isLowercase:
+                linkText = linkText.lower()
+            existing = refsDict.get(linkText)
+            if existing:
+                if not dfnForList:
+                    if any(r.type == linkType and not r.for_ and r.el is not dfn for r in existing):
+                        m.die(
+                            f"Multiple local '{linkType}' <dfn>s have the same linking text '{linkText}'.",
+                            el=dfn,
+                        )
+                        continue
+                    if any(r.type == linkType and not r.for_ and r.el is dfn for r in existing):
+                        continue
+                else:
+                    encounteredError = False
+                    alreadyRegistered = True
+                    for singleFor in dfnForList:
+                        if any(r.type == linkType and singleFor in r.for_ and r.el is not dfn for r in existing):
+                            encounteredError = True
+                            m.die(
+                                f"Multiple local '{linkType}' <dfn>s for '{singleFor}' have the same linking text '{linkText}'.",
+                                el=dfn,
+                            )
+                            break
+                        if not any(r.type == linkType and singleFor in r.for_ and r.el is dfn for r in existing):
+                            alreadyRegistered = False
+                    if encounteredError or alreadyRegistered:
+                        continue
+            refKey, displayKey = config.adjustKey(linkText, linkType)
+            ref = Ref(
+                text=refKey,
+                displayText=displayKey,
+                type=linkType,
+                status="local",
+                spec=self.spec,
+                shortname=self.shortname,
+                level=self.specLevel,
+                url=url,
+                export=True,
+                normative=True,
+                for_=dfnForList,
+                el=dfn,
+            )
+            refsDict[linkText].append(ref)
+            for for_ in dfnForList:
+                forsDict[for_].append(linkText)
+            parenIdx = linkText.find("(")
+            if parenIdx > 0 and parenIdx + 1 < len(linkText) and linkText[parenIdx + 1] != ")":
+                localRefs.addMethodVariants(linkText, dfnForList, self.shortname)
+        self.cachedRefs.clear()
+
     def filterObsoletes(self, refs: list[Ref]) -> list[Ref]:
         return utils.filterObsoletes(
             refs,
