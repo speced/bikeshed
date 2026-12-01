@@ -6,11 +6,11 @@ import re
 
 from .. import config, h, t
 from .. import messages as m
+from ..refs.ref import Ref
 from . import ast
 from .tokenizer import TokenStream
 
 if t.TYPE_CHECKING:
-    from ..refs.ref import Ref
     from .parser import IDLParser
 
     ElementSpecT = tuple[str, dict[str, str]] | None
@@ -40,10 +40,113 @@ _DFN_TYPE_TO_PREFIX: dict[str, str] = {v: k for k, v in config.dfnClassToType.it
 _IDL_FUNCTIONISH_TYPES: frozenset[str] = config.functionishTypes & config.idlTypes
 _IDL_TYPES_USING_FOR: frozenset[str] = config.idlTypes & config.typesUsingFor
 
+# Pre-populated WebIDL built-in Ref objects matching Shepherd's webidl anchor records.
+# Used as a fast path for IDL-block links when not building WebIDL itself and not overridden
+# locally, via <pre class=anchors>, or via link-defaults.
+_WEBIDL_BUILTIN_SPECS: tuple[tuple[str, str, str], ...] = (
+    ("DOMString", "interface", "idl-DOMString"),
+    ("USVString", "interface", "idl-USVString"),
+    ("ByteString", "interface", "idl-ByteString"),
+    ("boolean", "interface", "idl-boolean"),
+    ("byte", "interface", "idl-byte"),
+    ("octet", "interface", "idl-octet"),
+    ("short", "interface", "idl-short"),
+    ("unsigned short", "interface", "idl-unsigned-short"),
+    ("long", "interface", "idl-long"),
+    ("unsigned long", "interface", "idl-unsigned-long"),
+    ("long long", "interface", "idl-long-long"),
+    ("unsigned long long", "interface", "idl-unsigned-long-long"),
+    ("float", "interface", "idl-float"),
+    ("unrestricted float", "interface", "idl-unrestricted-float"),
+    ("double", "interface", "idl-double"),
+    ("unrestricted double", "interface", "idl-unrestricted-double"),
+    ("undefined", "interface", "idl-undefined"),
+    ("bigint", "interface", "idl-bigint"),
+    ("object", "interface", "idl-object"),
+    ("symbol", "interface", "idl-symbol"),
+    ("ArrayBuffer", "interface", "idl-ArrayBuffer"),
+    ("SharedArrayBuffer", "interface", "idl-SharedArrayBuffer"),
+    ("DataView", "interface", "idl-DataView"),
+    ("Int8Array", "interface", "idl-Int8Array"),
+    ("Int16Array", "interface", "idl-Int16Array"),
+    ("Int32Array", "interface", "idl-Int32Array"),
+    ("Uint8Array", "interface", "idl-Uint8Array"),
+    ("Uint16Array", "interface", "idl-Uint16Array"),
+    ("Uint32Array", "interface", "idl-Uint32Array"),
+    ("Uint8ClampedArray", "interface", "idl-Uint8ClampedArray"),
+    ("BigInt64Array", "interface", "idl-BigInt64Array"),
+    ("BigUint64Array", "interface", "idl-BigUint64Array"),
+    ("Float16Array", "interface", "idl-Float16Array"),
+    ("Float32Array", "interface", "idl-Float32Array"),
+    ("Float64Array", "interface", "idl-Float64Array"),
+    ("any", "interface", "idl-any"),
+    ("Promise", "interface", "idl-promise"),
+    ("FrozenArray", "interface", "idl-frozen-array"),
+    ("ObservableArray", "interface", "idl-observable-array"),
+    ("sequence", "dfn", "idl-sequence"),
+    ("record", "dfn", "idl-record"),
+    ("iterable", "dfn", "dfn-iterable"),
+    ("maplike", "dfn", "dfn-maplike"),
+    ("setlike", "dfn", "dfn-setlike"),
+)
+
+_WEBIDL_BUILTIN_REFS: dict[tuple[str, str], Ref] = {
+    (name, linkType): Ref(
+        text=name,
+        displayText=name,
+        type=linkType,
+        status="current",
+        spec="webidl",
+        shortname="webidl",
+        level="1",
+        url=f"https://webidl.spec.whatwg.org/#{frag}",
+        export=True,
+        normative=True,
+        for_=[],
+    )
+    for name, linkType, frag in _WEBIDL_BUILTIN_SPECS
+}
+
 
 def normalizeIdlWhitespace(text: str) -> str:
     # Remove all whitespace, then add a single space after commas.
     return "".join(text.split()).replace(",", ", ")
+
+
+def resolveWebIDLBuiltin(
+    doc: t.SpecT,
+    text: str,
+    linkType: str,
+    cache: dict[tuple[str, str], Ref | None],
+) -> Ref | None:
+    """Return the pre-populated WebIDL built-in `Ref` if safe to bypass `getRef`, else `None`."""
+    key = (text, linkType)
+    if key in cache:
+        return cache[key]
+    ref = _WEBIDL_BUILTIN_REFS.get(key)
+    if ref is None:
+        cache[key] = None
+        return None
+    refsMgr = doc.refs
+    if (
+        refsMgr.shortname == "webidl"
+        or "webidl" in refsMgr.ignoredSpecs
+        or any(old == "webidl" for old, _ in refsMgr.replacedSpecs)
+    ):
+        cache[key] = None
+        return None
+    if text in refsMgr.localRefs.refs or text in refsMgr.anchorBlockRefs.refs:
+        cache[key] = None
+        return None
+    for candText in (text, text.lower()):
+        defaults = refsMgr.defaultSpecs.get(candText)
+        if defaults:
+            for dfnSpec, dfnType, dfnStatus, _ in defaults:
+                if (dfnSpec != "webidl" or dfnStatus not in (None, "current")) and config.linkTypeIn(dfnType, linkType):
+                    cache[key] = None
+                    return None
+    cache[key] = ref
+    return ref
 
 
 def findLocalManualDfn(
@@ -958,6 +1061,7 @@ class IDLBuilder(IDLTreeBuilder):
         self._preResolvedRefs: dict[t.ElementT, Ref] | None = None
         self._newIdlDfns: list[NewIdlDfnT] | None = None
         self._updatedLocalDfns: dict[t.ElementT, list[str]] | None = None
+        self._builtinCache: dict[tuple[str, str], Ref | None] | None = None
 
     def buildDirectInto(
         self,
@@ -968,11 +1072,12 @@ class IDLBuilder(IDLTreeBuilder):
         ui: IDLUI | None,
         newIdlDfns: list[NewIdlDfnT],
         updatedLocalDfns: dict[t.ElementT, list[str]],
+        builtinCache: dict[tuple[str, str], Ref | None],
     ) -> None:
         """
         Walk parsed WebIDL AST constructs and emit final `<dfn>` and `<a>` elements directly
         into `container` (detached via `Element.newEmpty`, single bulk attach), resolving local
-        manual `<dfn>`s on the fly without intermediate `<idl>` placeholders.
+        manual `<dfn>`s and WebIDL built-ins on the fly without intermediate `<idl>` placeholders.
         """
         rawForce = container.treeAttr("bs-dfn-force")
         if rawForce:
@@ -999,6 +1104,7 @@ class IDLBuilder(IDLTreeBuilder):
         self._preResolvedRefs = doc.preResolvedRefs
         self._newIdlDfns = newIdlDfns
         self._updatedLocalDfns = updatedLocalDfns
+        self._builtinCache = builtinCache
         try:
             self._runConstructs(container, constructs, symbolTable=None, ui=ui)
         finally:
@@ -1010,6 +1116,7 @@ class IDLBuilder(IDLTreeBuilder):
             self._preResolvedRefs = None
             self._newIdlDfns = None
             self._updatedLocalDfns = None
+            self._builtinCache = None
 
     def _emitDirectBuiltinLink(
         self,
@@ -1030,6 +1137,10 @@ class IDLBuilder(IDLTreeBuilder):
         text = self._raw[startChar:endChar]
         if text:
             child.children.append(text)
+        if self._canPreResolve and self._directDoc is not None and self._builtinCache is not None:
+            ref = resolveWebIDLBuiltin(self._directDoc, text, linkType, self._builtinCache)
+            if ref is not None and self._preResolvedRefs is not None:
+                self._preResolvedRefs[child] = ref
         self._appendLeafElement(child, text, endChar)
 
     def _emitDirectLink(

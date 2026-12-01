@@ -201,6 +201,7 @@ def processIDL(doc: t.SpecT) -> None:
 
     newIdlDfns: list[NewIdlDfnT] = []
     updatedLocalDfns: dict[t.ElementT, list[str]] = {}
+    builtinCache: dict[tuple[str, str], Ref | None] = {}
 
     if doc.pendingParsedIdlBlocks:
         builder = IDLBuilder()
@@ -212,6 +213,7 @@ def processIDL(doc: t.SpecT) -> None:
                 ui=ui,
                 newIdlDfns=newIdlDfns,
                 updatedLocalDfns=updatedLocalDfns,
+                builtinCache=builtinCache,
             )
         doc.pendingParsedIdlBlocks.clear()
 
