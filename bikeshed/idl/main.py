@@ -14,7 +14,6 @@ from .markers import (
     normalizeIdlWhitespace,
     validateIDLConstructs,
 )
-from .merge import mergeMarkup
 from .parser import IDLParser
 
 if t.TYPE_CHECKING:
@@ -66,6 +65,8 @@ def markupIDL(doc: t.SpecT) -> None:
             if not el.hasChildElements():
                 builder.buildIntoConstructs(el, blockConstructs, symbolTable=symbolTable, ui=ui)
             else:
+                from .merge import mergeMarkup  # noqa: PLC0415
+
                 parsed = builder.buildNodesFromConstructs(blockConstructs, symbolTable=symbolTable, ui=ui)
                 merged = mergeMarkup(el, parsed)
                 el.replaceContents(merged)
@@ -80,6 +81,8 @@ def markupIDL(doc: t.SpecT) -> None:
         else:
             # Block with manual author markup inside <pre class=idl>: merge eagerly before
             # processDfns so manual <dfn>s inherit bs-idl-type / bs-idl-for.
+            from .merge import mergeMarkup  # noqa: PLC0415
+
             idlBuilder = IDLBuilder()
             parsed = idlBuilder.buildNodesFromConstructs(blockConstructs, symbolTable=symbolTable, ui=ui)
             if idlBuilder.errors:
