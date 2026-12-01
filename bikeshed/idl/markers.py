@@ -681,9 +681,7 @@ class IDLBuilder(IDLTreeBuilder):
             # In [PutForwards=value] attribute DOMString foo
             # the "value" is a DOMString attr
             assert isinstance(construct.parent, ast.Attribute)
-            typeName = str(construct.parent.type).strip()
-            if typeName.endswith("?"):
-                typeName = typeName[:-1]
+            typeName = construct.parent.type.unattributedNonNullText.strip()
             return ("a", {"data-link-type": "attribute", "bs-link-for": typeName})
 
         # LegacyWindowAlias defines additional names for the construct,
@@ -784,21 +782,6 @@ class IDLBuilder(IDLTreeBuilder):
             pass
         elif idlType == "extended-attribute":
             refType = "link"
-        elif idlType == "attribute":
-            assert isinstance(construct, ast.Attribute)
-            if construct.readonly:
-                attrs["bs-readonly"] = ""
-            attrs["bs-type"] = construct.type.unattributedText
-        elif idlType == "dict-member":
-            assert isinstance(construct, ast.DictionaryMember)
-            attrs["bs-type"] = construct.type.unattributedText
-            if construct.default is not None:
-                value = str(construct.default).split("=", 1)[1].strip()
-                if value.startswith("["):
-                    value = "[]"
-                elif value.startswith("}"):
-                    value = "{}"
-                attrs["bs-default"] = value
         elif idlType in ("interface", "namespace", "dictionary"):
             if isinstance(construct, (ast.Interface, ast.Namespace, ast.Dictionary)) and construct.partial:
                 refType = "link"

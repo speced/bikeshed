@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections import defaultdict
 
 from .. import config, h, t
 from .. import messages as m
@@ -60,29 +59,12 @@ def fillAttributeInfoSpans(doc: t.SpecT) -> None:
     if not spans:
         return
 
-    # Pre-index candidate IDL target links once instead of scanning the document per span.
-    byFull: defaultdict[tuple[str, str, str], list[t.ElementT]] = defaultdict(list)
-    byNoFor: defaultdict[tuple[str, str], list[t.ElementT]] = defaultdict(list)
-    for a in h.findByAttr(doc, "data-link-type", ordered=False):
-        if a.tag != "a":
-            continue
-        linkType = a.get("data-link-type")
-        if linkType not in ("attribute", "dict-member"):
-            continue
-        lt = a.bsLt
-        if lt is None:
-            continue
-        byNoFor[(linkType, lt)].append(a)
-        linkFor = a.bsLinkFor
-        if linkFor is not None:
-            byFull[(linkType, lt, linkFor)].append(a)
-
     for el in spans:
         if not el.isEmpty():
             # Manually filled, bail
             return
 
-        info = getTargetInfo(doc, el, byFull=byFull, byNoFor=byNoFor)
+        info = getTargetInfo(doc, el)
         if info is None:
             continue
 
@@ -100,9 +82,6 @@ class TargetInfo:
 def getTargetInfo(
     doc: t.SpecT,
     el: t.ElementT,
-    *,
-    byFull: dict[tuple[str, str, str], list[t.ElementT]] | None = None,
-    byNoFor: dict[tuple[str, str], list[t.ElementT]] | None = None,
 ) -> TargetInfo | None:
     if el.get("bs-attribute-info") is not None:
         refType = "attribute"
@@ -114,27 +93,12 @@ def getTargetInfo(
         m.die("Missing for='' reference in attribute info span.", el=el)
         return None
     if "/" in referencedAttribute:
-        interface, referencedAttribute = referencedAttribute.split("/")
-        if byFull is not None:
-            targets = byFull.get((refType, referencedAttribute, interface), [])
-        else:
-            targets = [
-                a
-                for a in h.findByAttr(doc, "data-link-type")
-                if a.tag == "a"
-                and a.get("data-link-type") == refType
-                and a.get("bs-lt") == referencedAttribute
-                and a.get("bs-link-for") == interface
-            ]
+        interface, referencedAttribute = referencedAttribute.split("/", 1)
+        containerName: str | None = interface
     else:
-        if byNoFor is not None:
-            targets = byNoFor.get((refType, referencedAttribute), [])
-        else:
-            targets = [
-                a
-                for a in h.findByAttr(doc, "data-link-type")
-                if a.tag == "a" and a.get("data-link-type") == refType and a.get("bs-lt") == referencedAttribute
-            ]
+        containerName = None
+
+    targets = doc.widl.findTypedMembers(refType, referencedAttribute, containerName) if doc.hasWidl else []
 
     if len(targets) == 0:
         m.die(f"Couldn't find target {referencedAttribute} '{refType}':\n{h.outerHTML(el)}", el=el)
@@ -144,16 +108,7 @@ def getTargetInfo(
         return None
 
     target = targets[0]
-
-    type = target.get("bs-type", "").strip()
-    if type.endswith("?"):
-        nullable = True
-        type = type[:-1]
-    else:
-        nullable = False
-    default = target.get("bs-default")
-    readonly = target.get("bs-readonly") is not None
-    return TargetInfo(type, nullable, readonly, default)
+    return TargetInfo(*target.targetInfoFields())
 
 
 def htmlFromInfo(info: TargetInfo) -> list[t.NodeT]:
