@@ -613,6 +613,40 @@ func<span>ti</span>on f() {
             scripts = "\n".join(s.textContent() for s in h.findByTag(doc, "script"))
             self.assertIn("source.mytest", scripts)
 
+    def test_bikeshed_builtin_grammar_and_alias(self) -> None:
+        mgr = HighlightGrammarManager()
+        self.assertEqual(mgr.normalizeLanguage("bikeshed"), "bikeshed")
+        self.assertEqual(mgr.normalizeLanguage("bs"), "bikeshed")
+        self.assertTrue(mgr.hasGrammar("bikeshed"))
+        self.assertTrue(mgr.hasGrammar("bs"))
+
+        subset = mgr.getGrammarsForLanguages(["bs"])
+        self.assertEqual(set(subset.keys()), {"bikeshed"})
+        self.assertEqual(subset["bikeshed"]["scopeName"], "source.bikeshed")
+
+        body = """
+<xmp id=p-bs highlight=bs>
+<pre class=metadata>
+Title: Example
+</pre>
+See [=foo=] and ''color: <<length>>''.
+</xmp>
+
+<pre id=p-bikeshed class="lang-bikeshed">
+# Heading {#id}
+</pre>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertEqual(console, "")
+        with doc:
+            for eid in ("p-bs", "p-bikeshed"):
+                el = h.find(f"#{eid}", doc)
+                assert el is not None
+                self.assertTrue(el.hasClass("highlight"))
+                self.assertEqual(el.get("data-language"), "bikeshed")
+            scripts = "\n".join(s.textContent() for s in h.findByTag(doc, "script"))
+            self.assertIn("source.bikeshed", scripts)
+
 
 class TestPreAndSimpledef(unittest.TestCase):
     """Covers pre001, pre002, pre004."""

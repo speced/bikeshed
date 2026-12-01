@@ -18,6 +18,7 @@ LANGUAGE_ALIASES: dict[str, str] = {
     "batch": "bat",
     "be": "berry",
     "bison": "yacc",
+    "bs": "bikeshed",
     "c#": "csharp",
     "c++": "cpp",
     "cdc": "cadence",
