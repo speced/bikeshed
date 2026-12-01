@@ -7,7 +7,7 @@ from bikeshed import InputSource, Spec, h, retrieve
 from bikeshed import messages as m
 from bikeshed.idl import ast
 from bikeshed.idl.markers import IDLUI, DebugIDLBuilder, IDLBuilder
-from bikeshed.idl.parser import IDLParser
+from bikeshed.idl.parser import IDLParser, parseArgumentListText
 from bikeshed.idl.productions import nodesFromType
 from bikeshed.idl.tokenizer import (
     TOK_EOF,
@@ -35,6 +35,37 @@ class _CaptureUI:
 
     def note(self, detail: str, lineNum: int | None = None) -> None:
         self.notes.append((lineNum, detail))
+
+    def formatLineNum(self, localNum: int) -> str | None:
+        return str(localNum)
+
+
+_BASE_METADATA = """<pre class=metadata>
+Title: IDL Parser Unit Test
+Group: test
+Shortname: idl-unit-test
+Level: 1
+Status: LS
+ED: https://example.com/idl-unit-test
+Abstract: Testing native IDL parser integration.
+Editor: Example Editor
+Date: 1970-01-01
+{extra}
+</pre>
+"""
+
+
+def _preprocessSpec(body: str, *, extraMeta: str = "") -> tuple[Spec, str]:
+    bsText = _BASE_METADATA.format(extra=extraMeta) + "\n" + body
+    buf = io.StringIO()
+    with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+        doc = Spec(
+            inputSource=InputSource.StringInputSource(bsText, sourceName="<unit-test>"),
+            fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+            testing=True,
+        )
+        doc.preprocess()
+    return doc, buf.getvalue()
 
 
 class TestIdlTokenizer(unittest.TestCase):
@@ -387,7 +418,7 @@ partial interface Host {
         self.assertEqual(container.textContent(), src.lstrip())
         # Deprecated [Constructor] recorded an error
         self.assertEqual(len(builder.errors), 1)
-        self.assertIn("[Constructor] extended attribute (on Host) is deprecated", builder.errors[0])
+        self.assertIn("[Constructor] extended attribute (on Host) is deprecated", builder.errors[0][0])
 
         # [PutForwards=value] links to Target/value (nullable suffix stripped)
         links = h.findByTag(container, "a")
@@ -456,3 +487,184 @@ partial interface Host {
         self.assertEqual(ui.messages[0][1].lineNum, "13 of test.bs")
         self.assertEqual(ui.messages[1][1].lineNum, "14 of test.bs")
         self.assertEqual(ui.messages[2][1].lineNum, "15 of test.bs")
+
+    def test_indexed_queries_nullable_and_default_value_text(self) -> None:
+        parser = IDLParser(
+            """
+            interface Alpha {
+              readonly attribute [EnforceRange] unsigned long? count;
+              undefined ping(long a, optional DOMString b);
+              undefined ping(DOMString s);
+            };
+            partial interface Alpha {
+              attribute DOMString label;
+            };
+            dictionary Opts {
+              sequence<long> items = [ ];
+              object meta = { };
+              DOMString? title = null;
+            };
+            """,
+        )
+        # findTypedMembers indexes attributes and dict-members both scoped and unscoped
+        countMembers = parser.findTypedMembers("attribute", "count", "Alpha")
+        self.assertEqual(len(countMembers), 1)
+        countAttr = countMembers[0]
+        assert isinstance(countAttr, ast.Attribute)
+        self.assertTrue(countAttr.readonly)
+        self.assertTrue(countAttr.type.nullable)
+        self.assertEqual(countAttr.type.unattributedNonNullText, "unsigned long")
+
+        labelMembers = parser.findTypedMembers("attribute", "label")
+        self.assertEqual(len(labelMembers), 1)
+        self.assertFalse(labelMembers[0].type.nullable)
+
+        itemsMembers = parser.findTypedMembers("dict-member", "items", "Opts")
+        self.assertEqual(len(itemsMembers), 1)
+        assert isinstance(itemsMembers[0], ast.DictionaryMember) and itemsMembers[0].default is not None
+        self.assertEqual(itemsMembers[0].default.valueText, "[]")
+
+        metaMembers = parser.findTypedMembers("dict-member", "meta", "Opts")
+        assert isinstance(metaMembers[0], ast.DictionaryMember) and metaMembers[0].default is not None
+        self.assertEqual(metaMembers[0].default.valueText, "{}")
+
+        titleMembers = parser.findTypedMembers("dict-member", "title", "Opts")
+        assert isinstance(titleMembers[0], ast.DictionaryMember) and titleMembers[0].default is not None
+        self.assertTrue(titleMembers[0].type.nullable)
+        self.assertEqual(titleMembers[0].default.valueText, "null")
+
+        # Bare argument-name lists short-circuit without TokenStream backtracking
+        self.assertIsNone(parseArgumentListText(""))
+        self.assertIsNone(parseArgumentListText("a, b"))
+        self.assertIsNone(parseArgumentListText("...items"))
+        self.assertIsNotNone(parseArgumentListText("long a, optional DOMString b"))
+        self.assertEqual(len(parser.findMethods("Alpha/ping(a)")), 1)
+        self.assertEqual(len(parser.findMethods("Alpha/ping()")), 2)
+        self.assertEqual(parser.normalizedMethodNames("ping(a, b)", "Alpha"), ["ping(a, b)", "ping(a)"])
+
+    def test_exact_line_numbers_across_idl_errors_and_lints(self) -> None:
+        body = """<pre class=idl>
+interface GoodHolder {
+  attribute UnknownType1 bad1;
+};
+
+[Constructor()]
+interface OldCtor {
+  attribute UnknownType2 bad2;
+};
+</pre>
+
+<pre class=idl>
+
+namespace UnexposedNs {
+  undefined go(UnknownType3 x);
+};
+</pre>
+
+<script type=idl>
+interface ScriptIface {
+  attribute UnknownType4 bad4;
+};
+</script>
+"""
+        doc, console = _preprocessSpec(body, extraMeta="Complain About: missing-exposed yes")
+        with doc:
+            pre1 = h.find("pre.idl", doc)
+            assert pre1 is not None
+            base = h.parseLineNumber(pre1)
+            assert base is not None
+            self.assertIn(f"LINE {base + 2}: No 'idl-name' refs found for 'UnknownType1'.", console)
+            self.assertIn(
+                f"LINE {base + 5}: The [Constructor] extended attribute (on OldCtor) is deprecated",
+                console,
+            )
+            self.assertIn(f"LINE {base + 7}: No 'idl-name' refs found for 'UnknownType2'.", console)
+            self.assertIn(
+                f"LINE {base + 13}: The 'UnexposedNs' namespace is missing an [Exposed] extended attribute.",
+                console,
+            )
+            self.assertIn(f"LINE {base + 14}: No 'idl-name' refs found for 'UnknownType3'.", console)
+            self.assertIn(f"LINE {base + 20}: No 'idl-name' refs found for 'UnknownType4'.", console)
+            # None of the IDL errors should fall back to approximate '~' line numbers
+            self.assertNotIn("LINE ~", console)
+
+    def test_ast_attribute_info_webidl_builtins_and_deduped_local_refs(self) -> None:
+        body = """
+<pre class=anchors>
+url: https://example.com/custom-byte; type: interface; text: byte;
+</pre>
+
+<xmp class=idl>
+[Exposed=Window]
+interface Sample {
+  readonly attribute [EnforceRange] unsigned long? size;
+  attribute DOMString name;
+  attribute byte customByte;
+  undefined act(long x, optional boolean flag = false);
+};
+
+dictionary SampleInit {
+  required [EnforceRange] short count;
+  sequence<DOMString> tags = [];
+};
+</xmp>
+
+<dl id=sample-members>
+  <dt><dfn attribute for=Sample oldids="legacy-size">size</dfn></dt>
+  <dd>The size.</dd>
+  <dt><dfn attribute for=Sample>name</dfn></dt>
+  <dd>The name.</dd>
+  <dt><dfn method for=Sample lt="act(x)">act(x)</dfn></dt>
+  <dd>Perform an action.</dd>
+  <dt><dfn dict-member for=SampleInit>tags</dfn></dt>
+  <dd>Tags list.</dd>
+</dl>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertEqual(console, "")
+        with doc:
+            # attribute-info / dict-member-info filled from AST (including stripped [EnforceRange])
+            dts = h.findAll("#sample-members > dt", doc)
+            sizeInfo = h.outerHTML(dts[0])
+            self.assertIn("unsigned long", sizeInfo)
+            self.assertIn(", readonly", sizeInfo)
+            self.assertIn(", nullable", sizeInfo)
+            # Manual dfn with oldids must NOT be double-wrapped in <code><code>
+            self.assertNotIn('<code><span class="bs-old-id"', sizeInfo)
+
+            tagsInfo = h.outerHTML(dts[3])
+            self.assertIn("sequence", tagsInfo)
+            self.assertIn("defaulting to <code>[]</code>", tagsInfo)
+
+            # WebIDL built-in fast path resolves DOMString/boolean to webidl, while <pre class=anchors> overrides byte
+            domStrLink = h.find('pre.idl a[href="https://webidl.spec.whatwg.org/#idl-DOMString"]', doc)
+            self.assertIsNotNone(domStrLink)
+            byteLink = h.find('pre.idl a[href="https://example.com/custom-byte"]', doc)
+            self.assertIsNotNone(byteLink)
+
+            # Manual local dfns must not produce duplicate Ref entries in localRefs
+            for refList in doc.refs.localRefs.refs.values():
+                seen: set[tuple[str, str, tuple[str, ...]]] = set()
+                for ref in refList:
+                    key = (ref.type, ref.url, tuple(ref.for_))
+                    self.assertNotIn(key, seen)
+                    seen.add(key)
+
+            # Optional-arg alias `act(x, flag)` was still registered on the manual dfn
+            self.assertIn("act(x, flag)", doc.refs.localRefs.refs)
+
+            # IDL Index cloned detached with <dfn> -> <a href="#..."> and IDs stripped
+            idlIndex = h.find("#idl-index", doc)
+            assert idlIndex is not None
+            idlIndexPre = idlIndex.nextSiblingElement()
+            assert idlIndexPre is not None and idlIndexPre.tag == "pre"
+            self.assertEqual(h.findAll("dfn", idlIndexPre), [])
+            self.assertEqual(h.findByAttr(idlIndexPre, "id"), [])
+            self.assertIsNotNone(h.find('a[href="#sample"]', idlIndexPre))
+
+            # collectSyntaxHighlightables skips auto-generated IDL <code> descendants
+            highlightables = h.collectSyntaxHighlightables(doc.body)
+            for el in highlightables:
+                if el.tag == "code" and el.parent is not None and el.parent.parent is not None:
+                    gp = el.parent.parent
+                    self.assertFalse(gp.tag in ("pre", "xmp") and gp.hasClass("idl"))

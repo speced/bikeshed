@@ -276,10 +276,14 @@ interface Bar {
             bazDfn = h.find("#dom-extattrs-baz", doc)
             memDfn = h.find("#dom-extdict-member1", doc)
             assert barDfn is not None and bazDfn is not None and memDfn is not None
-            # bs-type must reflect the underlying IDL type without the [EnforceRange] prefix
-            self.assertEqual(barDfn.get("bs-type"), "long")
-            self.assertEqual(bazDfn.get("bs-type"), "long?")
-            self.assertEqual(memDfn.get("bs-type"), "short")
+            # Underlying AST types must strip the [EnforceRange] prefix for attribute-info/dict-member-info
+            barMember = doc.widl.findTypedMembers("attribute", "bar", "ExtAttrs")[0]
+            bazMember = doc.widl.findTypedMembers("attribute", "baz", "ExtAttrs")[0]
+            memMember = doc.widl.findTypedMembers("dict-member", "member1", "ExtDict")[0]
+            self.assertEqual(barMember.type.unattributedText, "long")
+            self.assertEqual(bazMember.type.unattributedText, "long?")
+            self.assertTrue(bazMember.type.nullable)
+            self.assertEqual(memMember.type.unattributedText, "short")
 
             # MakeFoo is defined externally so IDL links to #dom-foo-makefoo; MakeBar is defined inline in IDL
             makeFooLink = h.find('a[href="#dom-foo-makefoo"]', doc)

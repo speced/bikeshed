@@ -175,6 +175,9 @@ interface Bad2 {};
         self.assertEqual(console.count("Example is missing an ID."), 1)
         self.assertIn("The 'Bad1' namespace is missing an [Exposed] extended attribute.", console)
         self.assertIn("The 'Bad2' interface is missing an [Exposed] extended attribute.", console)
+        # Missing-exposed lints must report the exact source lines of Bad1 and Bad2
+        self.assertRegex(console, r"LINE \d+: The 'Bad1' namespace is missing an \[Exposed\]")
+        self.assertRegex(console, r"LINE \d+: The 'Bad2' interface is missing an \[Exposed\]")
         self.assertNotIn("Good1", console)
         self.assertNotIn("Good2", console)
         self.assertNotIn("Good3", console)
