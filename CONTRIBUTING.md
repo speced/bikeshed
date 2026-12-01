@@ -37,8 +37,8 @@ which'll invoke all of these in the correct way for you.
 Fix anything that any of these are complaining about;
 if they are all happy, you're good.
 
-Running Tests
--------------
+Testing
+-------
 
 Bikeshed has a decent suite of intentional tests,
 and a comprehensive suite of real-world specs to test against,
@@ -46,8 +46,10 @@ which gives a reasonably good assurance that every codepath is exercised at leas
 We need to keep the tests green,
 so running these before submitting a PR is important.
 
-* `bikeshed test` will run all of the tests,
- giving you diffs where there's failures.
+* `bikeshed test` will run the "fast" tests (unittests and manual, small specs; take just a few seconds),
+    while `bikeshed test --all` will run the whole suite (takes a minute or two, depending on machine speed),
+    giving you diffs where there's failures.
+
 * `bikeshed test --rebase` will rebase all of the tests,
     replacing the `.html` files with their new forms,
     and the `.console.txt` files with the console output.
@@ -81,6 +83,12 @@ so running these before submitting a PR is important.
         When passed without a group flag, it searches all three groups.
         `--file` and `--folder` are accepted as legacy synonyms of `--filter`.
 
+New behavior *must* be tested, ideally with a unittest, but using a manual test if that's either inconvenient,
+or if the behavior crosses functions/stages and would benefit from being a full integration test.
+Fixed bugs should also be tested to verify the bug is fixed and won't recur;
+if the bug only showed up in the `--integration` tests,
+then also write a unit or manual test that exercises it faster.
+
 
 Managing Requirements
 ---------------------
@@ -92,5 +100,5 @@ I've simplified dependency management back to just relying on `requirements.txt`
 If you add a new dependency, make sure to add it to this file.
 Use exact versions **only**, not ranges.
 (It makes installs more predictable, and doesn't affect users.
-It can affect devs, but they can be expected to know how to use `pipenv`
+It can affect devs, but they can be expected to know how to use `pyenv`
 or similar environment isolation tools.)
