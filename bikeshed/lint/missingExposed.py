@@ -34,6 +34,7 @@ def missingExposed(doc: t.SpecT) -> None:
             if not good:
                 m.lint(
                     f"The '{construct.name}' namespace is missing an [Exposed] extended attribute. Does it need [Exposed=Window], or something more?",
+                    lineNum=construct.nameLineNum,
                 )
         elif construct.idlType == "interface":
             good = False
@@ -47,6 +48,7 @@ def missingExposed(doc: t.SpecT) -> None:
             if not good:
                 m.lint(
                     f"The '{construct.name}' interface is missing an [Exposed] extended attribute. Does it need [Exposed=Window], or something more?",
+                    lineNum=construct.nameLineNum,
                 )
         elif construct.idlType == "callback":
             if getattr(construct, "interface", None) is None:

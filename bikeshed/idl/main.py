@@ -49,15 +49,21 @@ def markupIDL(doc: t.SpecT) -> None:
         if not el.hasChildElements():
             builder.buildIntoConstructs(el, blockConstructs, symbolTable=symbolTable, ui=ui)
             if isinstance(builder, IDLBuilder) and builder.errors:
-                for error in builder.errors:
-                    m.die(error, el=el)
+                for errorMsg, lineNum in builder.errors:
+                    if lineNum is not None:
+                        m.die(errorMsg, lineNum=lineNum)
+                    else:
+                        m.die(errorMsg, el=el)
             if builder.idlElements:
                 doc.pendingIdlBlocks.append((el, builder.idlElements))
         else:
             parsed = builder.buildNodesFromConstructs(blockConstructs, symbolTable=symbolTable, ui=ui)
             if isinstance(builder, IDLBuilder) and builder.errors:
-                for error in builder.errors:
-                    m.die(error, el=el)
+                for errorMsg, lineNum in builder.errors:
+                    if lineNum is not None:
+                        m.die(errorMsg, lineNum=lineNum)
+                    else:
+                        m.die(errorMsg, el=el)
             merged = mergeMarkup(el, parsed)
             el.replaceContents(merged)
             idlChildren = list(el.iterElements("idl"))

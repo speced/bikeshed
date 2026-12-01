@@ -13,6 +13,8 @@ if t.TYPE_CHECKING:
 
         def warn(self, msg: str) -> None: ...
 
+        def formatLineNum(self, localNum: int) -> str | None: ...
+
 
 # Integer token kind constants for fast O(1) comparisons in hot loops.
 TOK_EOF = 0
@@ -286,6 +288,12 @@ class TokenStream:
         Matches widlparser's `Tokenizer.line_number` after `_did_parse` consumes trailing whitespace.
         """
         return self.lineAt(tokIdx + 1)
+
+    def formatLineAt(self, tokIdx: int) -> str | None:
+        """Return formatted document line number (including parse context, if any) at token `tokIdx`."""
+        if self.ui is None:
+            return None
+        return self.ui.formatLineNum(self.lineAt(tokIdx))
 
     def seekMatching(self, stopPuncts: tuple[str, ...]) -> int:
         """

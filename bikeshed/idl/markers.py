@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import re
 
@@ -44,6 +45,13 @@ class IDLUI:
     @staticmethod
     def fromEl(el: t.ElementT, *, buffered: bool = False) -> IDLUI:
         lineNum = h.parseLineNumber(el)
+        if lineNum is not None:
+            adjStr = el.get("bs-line-number-content-adjustment")
+            if adjStr is not None:
+                with contextlib.suppress(ValueError):
+                    lineNum += int(adjStr) - 1
+            else:
+                lineNum -= 1
         context = el.get("bs-parse-context", None)
         return IDLUI(lineStart=lineNum, parseContext=context, buffered=buffered)
 
@@ -104,6 +112,10 @@ class IDLSilent:
     def note(self, detail: str, lineNum: int | None = None) -> None:
         pass
 
+    def formatLineNum(self, localNum: int) -> str | None:
+        del localNum
+        return None
+
 
 class IDLTreeBuilder:
     """
@@ -124,10 +136,23 @@ class IDLTreeBuilder:
         self._strippingLeading: bool = True
         self._symbolTable: dict[str, ast.Construct] | None = None
         self._ui: IDLUI | None = None
+        self._lineBase: int | None = None
+        self._parseContext: str | None = None
+        self._curLine: int = 1
+        self._curLineStr: str | None = None
         self.idlElements: list[t.ElementT] = []
 
     def buildInto(self, container: t.ElementT, widl: IDLParser) -> None:
         self.buildIntoConstructs(container, widl.constructs, symbolTable=widl.symbolTable)
+
+    def _initStream(self, stream: TokenStream) -> None:
+        self._raw = stream.raw
+        self._starts = stream.starts
+        self._ends = stream.ends
+        self._texts = stream.texts
+        self._cursor = 0
+        self._curLine = 1
+        self._curLineStr = str(self._lineBase + 1) if self._lineBase is not None else None
 
     def buildIntoConstructs(
         self,
@@ -142,6 +167,8 @@ class IDLTreeBuilder:
         self._strippingLeading = True
         self._symbolTable = symbolTable
         self._ui = ui
+        self._lineBase = ui.lineStart if ui is not None else None
+        self._parseContext = ui.parseContext if ui is not None else None
         self.idlElements = []
 
         if constructs:
@@ -152,11 +179,7 @@ class IDLTreeBuilder:
                     if curStream is not None:
                         self._emitRawSlice(len(curStream.raw))
                     curStream = stream
-                    self._raw = stream.raw
-                    self._starts = stream.starts
-                    self._ends = stream.ends
-                    self._texts = stream.texts
-                    self._cursor = 0
+                    self._initStream(stream)
                 self._visitConstruct(construct)
             if curStream is not None:
                 self._emitRawSlice(len(curStream.raw))
@@ -164,6 +187,9 @@ class IDLTreeBuilder:
         self._parentEl = None
         self._symbolTable = None
         self._ui = None
+        self._lineBase = None
+        self._parseContext = None
+        self._curLineStr = None
         self._raw = ""
         self._starts = []
         self._ends = []
@@ -183,12 +209,19 @@ class IDLTreeBuilder:
         self.buildIntoConstructs(container, constructs, symbolTable=symbolTable, ui=ui)
         return container.clearChildren()
 
+    def _advanceLines(self, text: str) -> None:
+        if "\n" in text:
+            self._curLine += text.count("\n")
+            if self._lineBase is not None:
+                self._curLineStr = str(self._lineBase + self._curLine)
+
     def _emitRawSlice(self, endChar: int) -> None:
         cursor = self._cursor
         if endChar <= cursor:
             return
         text = self._raw[cursor:endChar]
         self._cursor = endChar
+        self._advanceLines(text)
         if self._strippingLeading:
             text = text.lstrip()
             if not text:
@@ -205,6 +238,8 @@ class IDLTreeBuilder:
         assert self._parentEl is not None
         tag, attrs = spec
         child = h.Element(tag, attrs)
+        child.lineNumber = self._curLineStr
+        child.parseContext = self._parseContext
         text = self._raw[startChar:endChar]
         if text:
             child.appendText(text)
@@ -212,6 +247,7 @@ class IDLTreeBuilder:
         if tag == "idl":
             self.idlElements.append(child)
         self._cursor = endChar
+        self._advanceLines(text)
 
     def _pushWrapper(self, spec: ElementSpecT, startChar: int) -> t.ElementT | None:
         if spec is None:
@@ -644,7 +680,7 @@ class DebugIDLBuilder(IDLTreeBuilder):
 
 
 class IDLBuilder(IDLTreeBuilder):
-    errors: list[str]
+    errors: list[tuple[str, str | None]]
 
     def __init__(self) -> None:
         super().__init__()
@@ -751,8 +787,16 @@ class IDLBuilder(IDLTreeBuilder):
             # one of the constructor extended attr, now deprecated
             if text == "Constructor":
                 parentName = construct.parent.name if construct.parent is not None else None
+                tok = (
+                    construct.attrTok
+                    if isinstance(construct, ast.ExtendedAttribute) and construct.attrTok >= 0
+                    else construct.startTok
+                )
                 self.errors.append(
-                    f"The [Constructor] extended attribute (on {parentName}) is deprecated, please switch to a constructor() method.",
+                    (
+                        f"The [Constructor] extended attribute (on {parentName}) is deprecated, please switch to a constructor() method.",
+                        construct.stream.formatLineAt(tok),
+                    ),
                 )
                 return None
             # Otherwise it's [LegacyNamedConstructor] / [LegacyFactoryFunction], which is allowed

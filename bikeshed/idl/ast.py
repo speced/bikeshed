@@ -350,6 +350,16 @@ class Construct:
             return args.matchesNames(argumentNames)
         return not argumentNames
 
+    @property
+    def lineNum(self) -> str | None:
+        """Return formatted source line number at the start of this construct, if available."""
+        return self.stream.formatLineAt(self.startTok)
+
+    @property
+    def nameLineNum(self) -> str | None:
+        """Return formatted source line number at this construct's identifier token (falling back to startTok)."""
+        return self.lineNum
+
     def __str__(self) -> str:
         return self.stream.slice(self.startTok, self.endTok)
 
@@ -938,6 +948,10 @@ class Interface(_ContainerConstruct):
     def name(self) -> str:
         return self._name
 
+    @property
+    def nameLineNum(self) -> str | None:
+        return self.stream.formatLineAt(self.nameTok if self.nameTok >= 0 else self.startTok)
+
 
 class Namespace(_ContainerConstruct):
     """WebIDL `namespace` construct."""
@@ -971,6 +985,10 @@ class Namespace(_ContainerConstruct):
     @property
     def name(self) -> str:
         return self._name
+
+    @property
+    def nameLineNum(self) -> str | None:
+        return self.stream.formatLineAt(self.nameTok if self.nameTok >= 0 else self.startTok)
 
 
 class Dictionary(Construct):
