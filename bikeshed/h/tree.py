@@ -1106,6 +1106,80 @@ class Element:
             newEl.children = []
         return newEl
 
+    def cloneChildrenForIDLIndex(self, outNodes: list[Element | str]) -> None:
+        """
+        Append deep detached clones of this element's children to `outNodes` for the IDL Index,
+        simultaneously stripping `lineNumber` and `id` attributes and converting `<dfn id=X>`
+        into `<a href="#X">` without touching any live `DocumentIndex`.
+        """
+        for c in self.children:
+            if isinstance(c, Element):
+                outNodes.append(c._cloneElForIDLIndex())
+            elif c:
+                if outNodes and isinstance(outNodes[-1], str):
+                    outNodes[-1] += c
+                else:
+                    outNodes.append(c)
+
+    def _cloneElForIDLIndex(self) -> Element:
+        newEl = object.__new__(Element)
+        srcAttrs = self.attrs
+        if srcAttrs is not None and "id" in srcAttrs:
+            idVal = srcAttrs["id"]
+            newAttrs = {k: v for k, v in srcAttrs.items() if k != "id"}
+            if self._tag == "dfn":
+                newEl._tag = "a"
+                newAttrs["href"] = "#" + idVal
+            else:
+                newEl._tag = self._tag
+            newEl.attrs = newAttrs if newAttrs else None
+        else:
+            newEl._tag = self._tag
+            newEl.attrs = srcAttrs.copy() if srcAttrs is not None else None
+        newEl.rareBs = self.rareBs.copy() if self.rareBs is not None else None
+        newEl.classes = self.classes.copy() if self.classes is not None else None
+        newEl.lineNumber = None
+        newEl.parseContext = self.parseContext
+        newEl.bsLt = self.bsLt
+        newEl.bsAutolinkSyntax = self.bsAutolinkSyntax
+        newEl.bsLinkFor = self.bsLinkFor
+        newEl.bsSilentlyDedup = self.bsSilentlyDedup
+        newEl.bsNohighlight = self.bsNohighlight
+        newEl.bsDeco = self.bsDeco
+        newEl.bsIgnore = self.bsIgnore
+        newEl.parent = None
+        newEl._firstChildEl = None
+        newEl._lastChildEl = None
+        newEl._prevEl = None
+        newEl._nextEl = None
+        newEl._sibOrder = 0.0
+        newEl.index = None
+        newEl._normative = None
+        if self.children:
+            newChildren: list[Element | str] = []
+            prevCopy: Element | None = None
+            order = 1.0
+            for c in self.children:
+                if isinstance(c, Element):
+                    cc = c._cloneElForIDLIndex()
+                    cc.parent = newEl
+                    cc._sibOrder = order
+                    order += 1.0
+                    if prevCopy is None:
+                        newEl._firstChildEl = cc
+                    else:
+                        prevCopy._nextEl = cc
+                        cc._prevEl = prevCopy
+                    prevCopy = cc
+                    newChildren.append(cc)
+                else:
+                    newChildren.append(c)
+            newEl._lastChildEl = prevCopy
+            newEl.children = newChildren
+        else:
+            newEl.children = []
+        return newEl
+
     def childNodes(self, *, clear: bool = False) -> list[Element | str]:
         if clear:
             return self.clearChildren()

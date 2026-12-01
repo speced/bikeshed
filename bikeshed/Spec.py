@@ -155,6 +155,7 @@ class Spec:
         self._widl: IDLParser | None = None
         self.pendingIdlBlocks: list[tuple[t.ElementT, list[t.ElementT]]] = []
         self.pendingParsedIdlBlocks: list[tuple[t.ElementT, IDLUI, list[idl_ast.Construct]]] = []
+        self.normativeIdlBlocks: list[t.ElementT] = []
         self.preResolvedRefs: dict[t.ElementT, refs.Ref] = {}
         self.pendingCddlEls: list[t.ElementT] = []
 
@@ -476,6 +477,7 @@ class Spec:
         for attr in (
             "pendingIdlBlocks",
             "pendingParsedIdlBlocks",
+            "normativeIdlBlocks",
             "preResolvedRefs",
             "pendingCddlEls",
             "cachedLinksFromHref",

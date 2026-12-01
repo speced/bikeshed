@@ -25,6 +25,7 @@ if t.TYPE_CHECKING:
 def markupIDL(doc: t.SpecT) -> None:
     doc.pendingIdlBlocks.clear()
     doc.pendingParsedIdlBlocks.clear()
+    doc.normativeIdlBlocks.clear()
     doc.preResolvedRefs.clear()
     idlEls: list[t.ElementT] = []
     for el in h.findByTag(doc, "pre", "xmp", "script"):
@@ -46,6 +47,7 @@ def markupIDL(doc: t.SpecT) -> None:
     parsedBlocks: list[tuple[t.ElementT, IDLUI, t.ElementT | None, list[ast.Construct]]] = []
     for el in idlEls:
         if h.isNormative(doc, el):
+            doc.normativeIdlBlocks.append(el)
             extraneousXmp = checkForExtraneousXmp(el)
             text = el.textContent()
             ui = IDLUI.fromEl(el, buffered=True)

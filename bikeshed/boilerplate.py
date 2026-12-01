@@ -747,7 +747,10 @@ def addPropertyIndex(doc: t.SpecT) -> None:
 
 
 def addIDLSection(doc: t.SpecT) -> None:
-    idlBlocks = [x for x in h.findByClass(doc, "idl") if x.tag in ("pre", "xmp") and h.isNormative(doc, x)]
+    if doc.normativeIdlBlocks:
+        idlBlocks = [x for x in doc.normativeIdlBlocks if x.index is not None]
+    else:
+        idlBlocks = [x for x in h.findByClass(doc, "idl") if x.tag in ("pre", "xmp") and h.isNormative(doc, x)]
     if len(idlBlocks) == 0:
         return
     html = getFillContainer("idl-index", doc=doc, default=True)
@@ -756,19 +759,21 @@ def addIDLSection(doc: t.SpecT) -> None:
 
     html.appendChild(h.E.h2({"class": "no-num no-ref", "id": h.safeID(doc, "idl-index")}, _t("IDL Index")))
 
-    container = html.appendChild(h.E.pre({"class": "idl"}))
+    # Build the IDL Index <pre> completely detached in a single clone pass that strips
+    # IDs and converts <dfn id=X> into <a href="#X">, avoiding live DocumentIndex thrashing.
+    container = h.Element.newEmpty("pre")
+    container.classes = {"idl", "highlight"}
+    nodes: list[t.NodeT] = []
     for block in idlBlocks:
         if block.hasClass("extract"):
             continue
-        blockCopy = block.copy()
-        container.appendContents(blockCopy)
-        container.appendChild("\n")
-    for el in h.findByAttr(container, "id"):
-        if el.tag == "dfn":
-            el.tag = "a"
-            el.set("href", "#" + el.get("id", ""))
-        el.removeAttr("id")
-    container.addClass("highlight")
+        block.cloneChildrenForIDLIndex(nodes)
+        if nodes and isinstance(nodes[-1], str):
+            nodes[-1] += "\n"
+        else:
+            nodes.append("\n")
+    container.setFreshChildren(nodes)
+    html.appendElement(container)
 
 
 def addCDDLSection(doc: t.SpecT) -> None:
