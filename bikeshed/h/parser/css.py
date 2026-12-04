@@ -194,7 +194,7 @@ def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[Parse
 
 
 def parseRangeComponent(s: Stream, i: int, val: str) -> RangeBound | None:
-    """Parse one bound of a CSS range notation (`[min, max]`), returning `RangeBound(formatted, value)` or `None`."""
+    """Parse one bound of a CSS range notation (`[min, max]`)"""
     sign = ""
     signVal = 1
     num: float | int
