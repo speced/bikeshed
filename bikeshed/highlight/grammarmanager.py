@@ -126,8 +126,7 @@ SUPPORTED_THEMES: frozenset[str] = frozenset(
 
 
 class HighlightGrammarManager:
-    def __init__(self, doc: t.SpecT | None = None) -> None:
-        self.doc = doc
+    def __init__(self) -> None:
         self.grammars: dict[str, dict[str, t.Any]] = {}
         self.grammarPaths: dict[str, str] = {}
         self.scopes: dict[str, dict[str, t.Any]] = {}
@@ -181,19 +180,25 @@ class HighlightGrammarManager:
         if isinstance(scopeName, str):
             self.scopes[scopeName] = grammar
 
-    def addGrammarFromFile(self, lang: str, filePath: str, el: t.ElementT | None = None) -> None:
-        if self.doc is None:
+    def addGrammarFromFile(
+        self,
+        lang: str,
+        filePath: str,
+        doc: t.SpecT | None = None,
+        el: t.ElementT | None = None,
+    ) -> None:
+        if doc is None:
             m.die(f"Cannot load grammar '{lang}' without a document context.", el=el)
             return
         try:
-            source = self.doc.inputSource.relative(filePath)
+            source = doc.inputSource.relative(filePath)
             if source is None:
                 m.die(
                     f"Tried to load highlight grammar at '{filePath}', but the current input type can't resolve relative paths.",
                     el=el,
                 )
                 return
-            self.doc.recordDependencies(source)
+            doc.recordDependencies(source)
             input_content = source.read()
             if input_content is None:
                 m.die(f"Couldn't read highlight grammar file at '{filePath}'.", el=el)
@@ -206,13 +211,13 @@ class HighlightGrammarManager:
         except Exception as e:
             m.die(f"Error loading highlight grammar from '{filePath}': {e}", el=el)
 
-    def getGrammar(self, langOrScope: str) -> dict[str, t.Any] | None:
+    def getGrammar(self, langOrScope: str, doc: t.SpecT | None = None) -> dict[str, t.Any] | None:
         normalized = self.normalizeLanguage(langOrScope)
         if normalized and normalized in self.grammars:
             return self.grammars[normalized]
         if normalized and normalized in self.grammarPaths:
             path = self.grammarPaths.pop(normalized)
-            self.addGrammarFromFile(normalized, path)
+            self.addGrammarFromFile(normalized, path, doc=doc)
             if normalized in self.grammars:
                 return self.grammars[normalized]
         if langOrScope in self.scopes:
@@ -254,7 +259,11 @@ class HighlightGrammarManager:
         visit(grammar)
         return languages
 
-    def getGrammarsForLanguages(self, languages: t.Iterable[str]) -> dict[str, dict[str, t.Any]]:
+    def getGrammarsForLanguages(
+        self,
+        languages: t.Iterable[str],
+        doc: t.SpecT | None = None,
+    ) -> dict[str, dict[str, t.Any]]:
         result: dict[str, dict[str, t.Any]] = {}
         pending: set[str] = set()
         for lang in languages:
@@ -268,7 +277,7 @@ class HighlightGrammarManager:
             if curr in visited:
                 continue
             visited.add(curr)
-            grammar = self.getGrammar(curr)
+            grammar = self.getGrammar(curr, doc=doc)
             if grammar is None:
                 continue
             result[curr] = grammar

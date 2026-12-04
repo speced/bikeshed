@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import io
+import tempfile
 import unittest
+from pathlib import Path
 
 from bikeshed import InputSource, Spec, h, retrieve
 from bikeshed import messages as m
@@ -612,6 +614,30 @@ func<span>ti</span>on f() {
             # Custom grammar `mytest` is inlined into the highlighter script payload
             scripts = "\n".join(s.textContent() for s in h.findByTag(doc, "script"))
             self.assertIn("source.mytest", scripts)
+
+        # File-backed Highlight Grammar metadata loads relative to doc.inputSource without caching doc on the manager
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmpPath = Path(tmpdir)
+            (tmpPath / "custom.json").write_text('{"scopeName": "source.fromfile", "patterns": []}', encoding="utf-8")
+            specPath = tmpPath / "spec.bs"
+            specPath.write_text(
+                BASE_METADATA.format(extra="Highlight Grammar: fromfile custom.json")
+                + "\n<pre id=p-file highlight=fromfile>hello</pre>\n",
+                encoding="utf-8",
+            )
+            buf = io.StringIO()
+            with (
+                m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"),
+                Spec(
+                    inputFilename=str(specPath),
+                    fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                    testing=True,
+                ) as fileDoc,
+            ):
+                fileDoc.preprocess()
+                scripts = "\n".join(s.textContent() for s in h.findByTag(fileDoc, "script"))
+                self.assertIn("source.fromfile", scripts)
+            self.assertEqual(buf.getvalue(), "")
 
     def test_bikeshed_builtin_grammar_and_alias(self) -> None:
         mgr = HighlightGrammarManager()

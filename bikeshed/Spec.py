@@ -164,7 +164,7 @@ class Spec:
         self.languages: dict[str, language.Language] = fetchLanguages(self.dataFile)
         self.doctypes: doctypes.DoctypeManager = fetchDoctypes(self.dataFile)
 
-        self.highlightGrammars: highlight.HighlightGrammarManager = highlight.HighlightGrammarManager(self)
+        self.highlightGrammars: highlight.HighlightGrammarManager = highlight.HighlightGrammarManager()
 
         self.extraJC = stylescript.JCManager()
         self.extraJC.addColors()
@@ -471,10 +471,6 @@ class Spec:
         refsMgr = getattr(self, "refs", None)
         if refsMgr is not None:
             refsMgr.close()
-        grammars = getattr(self, "highlightGrammars", None)
-        if grammars is not None:
-            # Break the `Spec <-> HighlightGrammarManager` reference cycle.
-            grammars.doc = None
         self._widl = None
         for attr in (
             "nodes",

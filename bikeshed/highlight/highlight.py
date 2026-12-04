@@ -53,7 +53,7 @@ def addSyntaxHighlighting(doc: t.SpecT) -> None:
                 doc.extraJC.addLineHighlighting()
 
     if usedGrammarLangs:
-        neededGrammars = doc.highlightGrammars.getGrammarsForLanguages(usedGrammarLangs)
+        neededGrammars = doc.highlightGrammars.getGrammarsForLanguages(usedGrammarLangs, doc=doc)
         theme = doc.md.highlightTheme
         doc.extraJC.addSyntaxHighlighting(theme=theme, grammars=neededGrammars)
 
