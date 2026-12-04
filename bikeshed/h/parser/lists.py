@@ -474,50 +474,48 @@ def parseHtmlListItem(
     """Parse an explicit HTML `<li>`/`<dt>`/`<dd>` item mixed into a synthetic Markdown list."""
     nodes: list[ParserNode] = []
     syntheticEntry = s.openEls.pushSynthetic(listStartTag)
-    try:
-        tagDepthBefore = len(s.openEls.tags)
-        bodyStart = consumeIndentAt(s, lineStart, s.config.indent, baseIndent)
-        assert bodyStart is not None
-        lineNodes, i = parseInlineNodes(
-            s,
-            bodyStart,
-            stopAtNewline=True,
-            minIndent=baseIndent,
-            onMacroNodes=onMacroNodes,
+    tagDepthBefore = len(s.openEls.tags)
+    bodyStart = consumeIndentAt(s, lineStart, s.config.indent, baseIndent)
+    assert bodyStart is not None
+    lineNodes, i = parseInlineNodes(
+        s,
+        bodyStart,
+        stopAtNewline=True,
+        minIndent=baseIndent,
+        onMacroNodes=onMacroNodes,
+    )
+    nodes.extend(lineNodes)
+    if not s.inOpaqueElement():
+        nodes.append(RawText(text="\n"))
+
+    if len(s.openEls.tags) > tagDepthBefore:
+        openItemTag = s.openEls.tags[tagDepthBefore].startTag.tag
+        itemStop = ListStop(
+            baseIndent=baseIndent,
+            itemTypes=itemTypes,
+            htmlItemTags=htmlItemTags,
+            htmlCloseTag=openItemTag,
+            tagDepth=len(s.openEls.tags),
+            parent=outerStopAt,
         )
-        nodes.extend(lineNodes)
-        if not s.inOpaqueElement():
-            nodes.append(RawText(text="\n"))
+        bodyNodes, i = parseSubBlocks(
+            s,
+            i,
+            minIndent=baseIndent,
+            minTagDepth=len(s.openEls.tags),
+            stopAt=itemStop,
+            stopAtTagDepth=tagDepthBefore,
+            initialCanStartParagraph=False,
+        )
+        nodes.extend(bodyNodes)
 
-        if len(s.openEls.tags) > tagDepthBefore:
-            openItemTag = s.openEls.tags[tagDepthBefore].startTag.tag
-            itemStop = ListStop(
-                baseIndent=baseIndent,
-                itemTypes=itemTypes,
-                htmlItemTags=htmlItemTags,
-                htmlCloseTag=openItemTag,
-                tagDepth=len(s.openEls.tags),
-                parent=outerStopAt,
-            )
-            bodyNodes, i = parseSubBlocks(
-                s,
-                i,
-                minIndent=baseIndent,
-                minTagDepth=len(s.openEls.tags),
-                stopAt=itemStop,
-                stopAtTagDepth=tagDepthBefore,
-                initialCanStartParagraph=False,
-            )
-            nodes.extend(bodyNodes)
-
-        # Close any inner unclosed tags and auto-close the HTML item itself if its end tag was omitted.
-        if len(s.openEls.tags) > tagDepthBefore and s.openEls.tags[tagDepthBefore].startTag.tag in htmlItemTags:
-            openItemTag = s.openEls.tags[tagDepthBefore].startTag.tag
-            nodes.extend(closeOpenElementsToDepth(s, i, tagDepthBefore + 1, openItemTag, s.line(lineStart)))
-            entry = s.openEls.popEntry()
-            nodes.append(EndTag(tag=entry.startTag.tag))
-    finally:
-        s.openEls.popSynthetic(syntheticEntry)
+    # Close any inner unclosed tags and auto-close the HTML item itself if its end tag was omitted.
+    if len(s.openEls.tags) > tagDepthBefore and s.openEls.tags[tagDepthBefore].startTag.tag in htmlItemTags:
+        openItemTag = s.openEls.tags[tagDepthBefore].startTag.tag
+        nodes.extend(closeOpenElementsToDepth(s, i, tagDepthBefore + 1, openItemTag, s.line(lineStart)))
+        entry = s.openEls.popEntry()
+        nodes.append(EndTag(tag=entry.startTag.tag))
+    s.openEls.popSynthetic(syntheticEntry)
 
     return nodes, i
 
@@ -629,17 +627,15 @@ def parseList(
             afterMarker = curMatch.end()
             itemTagDepth = len(s.openEls.tags)
             s.openEls.pushBlockParent(itemTag)
-            try:
-                itemNodes, i = parseSubBlocks(
-                    s,
-                    afterMarker,
-                    minIndent=itemMinIndent,
-                    minTagDepth=itemTagDepth,
-                    firstLineTrimmed=True,
-                    stopAt=listStop,
-                )
-            finally:
-                s.openEls.popBlockParent()
+            itemNodes, i = parseSubBlocks(
+                s,
+                afterMarker,
+                minIndent=itemMinIndent,
+                minTagDepth=itemTagDepth,
+                firstLineTrimmed=True,
+                stopAt=listStop,
+            )
+            s.openEls.popBlockParent()
             nodes.extend(itemNodes)
             nodes.extend(closeOpenElementsToDepth(s, i, itemTagDepth, itemTag, curLineNum))
             nodes.append(EndTag(tag=itemTag))
