@@ -179,17 +179,23 @@ def stripWsNodes(nodes: list[ParserNode]) -> list[ParserNode]:
         return nodes
     res = list(nodes)
     if firstNeedsStrip:
-        while res and type(res[0]) is RawText:
-            trimmed = res[0].text.lstrip()
-            if not trimmed:
-                res.pop(0)
-            else:
-                if trimmed != res[0].text:
-                    res[0] = RawText(s=res[0].s, start=res[0].start, end=res[0].end, text=trimmed)
-                break
+        lstripNodes(res)
     if lastNeedsStrip:
         rstripNodes(res)
     return res
+
+
+def lstripNodes(nodes: list[ParserNode]) -> None:
+    """Strip leading whitespace in-place from the start of `nodes`."""
+    # pylint: disable=unidiomatic-typecheck  # Exact concrete-node checks avoid isinstance() overhead on the hot path.
+    while nodes and type(nodes[0]) is RawText:
+        trimmed = nodes[0].text.lstrip()
+        if not trimmed:
+            nodes.pop(0)
+        else:
+            if trimmed != nodes[0].text:
+                nodes[0] = RawText(s=nodes[0].s, start=nodes[0].start, end=nodes[0].end, text=trimmed)
+            break
 
 
 def rstripNodes(nodes: list[ParserNode]) -> None:
