@@ -330,8 +330,7 @@ def parseInlineNodes(
                         endNode = EndTag.fromParts(s, i, nextI, tag)
                         if (
                             tags
-                            and tags[-1].startTag.tag == tag
-                            and type(tags[-1]) is TagStackEntry
+                            and tags[-1].matchesEndTag(endNode)
                             # Safe to fast-pop when `tag` cannot trigger auto-closing: either not an
                             # auto-close end tag, or only closes `<p>` when no `<p>` is open.
                             and (tag not in autoCloseEndTags or (tag not in autoCloseEndRules and not openEls._pCount))

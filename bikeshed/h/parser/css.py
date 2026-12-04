@@ -361,11 +361,12 @@ def parseMaybeValue(
             f"Shorthand ''{rawText}'' gives type as '{linkType}', but only “maybe” sub-types are allowed: {config.englishFromList(config.maybeTypes)}.",
             lineNum=s.loc(start),
         )
+        cssStart = StartTag.fromElement(Element.newEmpty("css"), s, start, textStart)
         return Ok(
             [
-                StartTag.fromElement(Element.newEmpty("css"), s, start, textStart),
+                cssStart,
                 SafeText.fromStream(s, textStart, textEnd, valueName),
-                EndTag.fromStream(s, textEnd, nodeEnd, "css"),
+                EndTag.fromStream(s, textEnd, nodeEnd, cssStart),
             ],
             nodeEnd,
         )

@@ -4,6 +4,7 @@ from __future__ import annotations
 import itertools
 import re
 from dataclasses import InitVar, dataclass, field
+from typing import ClassVar
 
 from ... import messages as m
 from ... import t
@@ -854,7 +855,7 @@ class TagStack:
             tagCounts = self._tagCounts
             if tags and tag in _AUTO_CLOSE_END_TAGS and (tag in elements.AUTO_CLOSE_END_RULES or self._pCount):
                 self.autoCloseEnd(tag, node)
-            if tags and tags[-1].startTag.tag == tag and type(tags[-1]) is TagStackEntry:
+            if tags and tags[-1].matchesEndTag(node):
                 entry = tags.pop()
                 if entry.isOpaque:
                     self._opaqueCount -= 1
@@ -886,7 +887,7 @@ class TagStack:
                 for entry in reversed(self.tags):
                     # If the corresponding start tag exists on the stack, just further
                     # away, close everything between you and the start tag.
-                    if entry.startTag.tag == tag and type(entry) is not TagStackSyntheticEntry:
+                    if entry.matchesEndTag(node):
                         m.die(
                             f"Saw an end tag {node}, but there were unclosed elements remaining before the nearest matching start tag (at {entry.startTag.loc}).\nOpen tags: {', '.join(self.printOpenTags())}",
                             lineNum=node.loc,
@@ -1025,23 +1026,15 @@ class TagStack:
                         lineNum=node.loc,
                     )
 
-    def virtualCloseUntil(self, tags: t.Collection[str], node: ParserNode) -> None:
-        """Pop misordered open tags up to and including one in `tags`, stopping at shorthand or paired-tag barriers."""
-        # Shorthand entries and manually-paired start tags act as hard scoping barriers
-        # so a stray end tag inside a shorthand cannot close elements outside it.
+    def virtualCloseUntil(self, tags: t.Collection[str], node: EndTag) -> None:
+        """Pop misordered open tags up to and including one in `tags`, stopping at scoping barriers."""
         while self.tags:
             lastEntry = self.tags[-1]
-            lastStartTag = lastEntry.startTag
-            if lastStartTag.tag in tags:
-                self.popEntry()
-                return
-            if isinstance(lastEntry, TagStackShorthandEntry):
-                # Can't virtual-close past a shorthand opener
-                return
-            if lastStartTag.pairId and isinstance(node, EndTag) and node.pairId != lastStartTag.pairId:
-                # Can't virtual-close past a manually-paired start tag
+            if not lastEntry.canBeClosedBy(node):
                 return
             self.popEntry()
+            if lastEntry.startTag.tag in tags:
+                return
         m.die(
             f"PROGRAMMING ERROR: Tried to auto-close a still-open element, but the specified opening tags {tags} aren't on the stack. Please report this!",
             lineNum=node.loc,
@@ -1122,6 +1115,8 @@ class TagStack:
 class TagStackEntry:
     """An open element frame on `TagStack` with its cached opacity and CSS-production flags."""
 
+    isBarrier: ClassVar[bool] = False
+
     startTag: StartTag
     opaqueTags: InitVar[t.AbstractSet[str]]
     isOpaque: bool = field(init=False)
@@ -1140,10 +1135,23 @@ class TagStackEntry:
         """Return a human-readable `<tag>` label for error messages."""
         return "<" + self.startTag.tag + ">"
 
+    def canBeClosedBy(self, endTag: EndTag) -> bool:
+        """Return True if `endTag` is allowed to close this frame (not a barrier or mismatched `pairId`)."""
+        if self.isBarrier:
+            return False
+        pairId = self.startTag.pairId
+        return not pairId or endTag.pairId == pairId
+
+    def matchesEndTag(self, endTag: EndTag) -> bool:
+        """Return True if `endTag` directly matches and can close this frame."""
+        return self.startTag.tag == endTag.tag and self.canBeClosedBy(endTag)
+
 
 @dataclass(slots=True)
 class TagStackShorthandEntry(TagStackEntry):
     """A `TagStackEntry` representing an inline shorthand (e.g. `[=...=]`) that scopes inner HTML tags."""
+
+    isBarrier: ClassVar[bool] = True
 
     sigils: ShorthandSigils
 
@@ -1160,3 +1168,5 @@ class TagStackSyntheticEntry(TagStackEntry):
     Provides ancestor context (such as `<dl>` for mixed HTML `<dt>`/`<dd>` items) and HTML
     auto-close scoping without being closable by stray HTML end tags.
     """
+
+    isBarrier: ClassVar[bool] = True

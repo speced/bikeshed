@@ -145,6 +145,49 @@ class TestStreamAndTagStack(unittest.TestCase):
         stack.update(aEnd)
         self.assertEqual([e.startTag.tag for e in stack.tags], ["div"])
 
+        # Stray same-tag unpaired </a> cannot pop a paired <a> directly or via virtualCloseUntil().
+        pairedA2 = StartTag(s=s, start=5, end=8, tag="a")
+        pairedA2End = EndTag.fromStream(s, 20, 24, pairedA2)
+        strayAEnd = EndTag.fromParts(s, 14, 18, "a")
+        stack.update(pairedA2)
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            stack.update(strayAEnd)
+        self.assertIn("no open element corresponding", buf.getvalue())
+        self.assertEqual([e.startTag.tag for e in stack.tags], ["div", "a"])
+        stack.update(pairedA2End)
+        self.assertEqual([e.startTag.tag for e in stack.tags], ["div"])
+
+        # Same-tag stray </a> inside a shorthand opener must not pop the shorthand entry.
+        outerA = StartTag(s=s, start=0, end=3, tag="a")
+        shorthandA = StartTag(s=s, start=5, end=8, tag="a")
+        stack.update(outerA)
+        stack.updateShorthandOpen(shorthandA, ("[=", "=]"))
+        stack.update(StartTag(s=s, start=8, end=14, tag="span"))
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            stack.update(strayAEnd)
+            closed = list(stack.updateShorthandClose(s, 20, shorthandA, ("[=", "=]")))
+        self.assertNotIn("PROGRAMMING ERROR", buf.getvalue())
+        self.assertEqual(closed, [])
+        self.assertEqual([e.startTag.tag for e in stack.tags], ["div", "a"])
+        stack.popEntry()
+
+        # Synthetic block containers (e.g. mixed HTML/Markdown <ul>) block both outer and same-tag virtual closes.
+        outerUl = StartTag(s=s, start=0, end=4, tag="ul")
+        synthUl = StartTag(s=s, start=5, end=9, tag="ul")
+        stack.update(outerUl)
+        synthEntry = stack.pushSynthetic(synthUl)
+        stack.update(StartTag(s=s, start=9, end=13, tag="li"))
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            stack.update(EndTag.fromParts(s, 14, 20, "div"))
+            stack.update(EndTag.fromParts(s, 14, 19, "ul"))
+        self.assertIn("unclosed elements remaining", buf.getvalue())
+        self.assertIs(stack.tags[-1], synthEntry)
+        stack.popSynthetic(synthEntry)
+        self.assertEqual([e.startTag.tag for e in stack.tags], ["div", "ul"])
+
 
 class TestMetadataExtractionAndIndents(unittest.TestCase):
     def test_extractMetadata_skips_comments_fences_and_raw_blocks(self) -> None:
