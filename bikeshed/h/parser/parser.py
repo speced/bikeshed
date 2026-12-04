@@ -801,13 +801,10 @@ def nodesFromStream(s: Stream, start: int) -> t.Generator[ParserNode, None, None
     yield from nodes
 
 
-def closeOpenElements(s: Stream, start: int | None, context: str | StartTag | t.ElementT | None) -> list[EndTag]:
+def closeOpenElements(s: Stream, context: str | StartTag | t.ElementT | None = None) -> list[EndTag]:
     """Close any elements still open on `s.openEls` at EOF (silently for a trailing `<p>`, logging an error otherwise)."""
     nodes = []
-    if start is None:
-        i = len(s)
-    else:
-        i = start
+    i = len(s)
     stopper: StartTag | None = None
     if context is None:
         containerLoc = "document"

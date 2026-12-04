@@ -34,7 +34,7 @@ def nodesFromHtml(
     else:
         yield from nodesFromStream(s, 0)
     if closeElements:
-        yield from closeOpenElements(s, start=None, context=context)
+        yield from closeOpenElements(s, context=context)
     if blockMarkdown and config.markdownBlock and data.endswith("\n"):
         # parseBlockStream joins blocks with "\n" without a trailing newline; preserve one if the input ended with one.
         yield RawText(text="\n")
@@ -63,7 +63,7 @@ def initialDocumentParse(
     )
     if config.markdownBlock:
         nodes = parseBlockStream(s, indentChecker=indentChecker)
-        nodes.extend(closeOpenElements(s, start=None, context=None))
+        nodes.extend(closeOpenElements(s))
         # parseBlockStream omits the final "\n"; restore it only if the source ended with one.
         if text.endswith("\n"):
             nodes.append(RawText(text="\n"))
@@ -71,7 +71,7 @@ def initialDocumentParse(
         nodes = list(nodesFromStream(s, 0))
         if indentChecker is not None:
             indentChecker.checkNodes(nodes)
-        nodes.extend(closeOpenElements(s, start=None, context=None))
+        nodes.extend(closeOpenElements(s))
         # Legacy non-block mode always appends a trailing newline when any nodes were emitted.
         if nodes:
             nodes.append(RawText(text="\n"))
