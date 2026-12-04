@@ -120,6 +120,7 @@ _MIN_NON_ASCII_NAME_CHAR = "\xb7"
 # Characters allowed immediately after an opening tag name in `peekHtmlTagAt()` (`[` starts an attr-list macro).
 _TAG_PEEK_FOLLOW_CHARS = frozenset(" \t\n\x0c>/[")
 _UNQUOTED_ATTR_STOP_RE = re.compile(r"[\t\n\x0c >\"'<`&]")
+_COMMENT_END_RE = re.compile(r"--(!?)>")
 _SVG_DOCTYPE_RE = re.compile(r"\s+svg(?![\w-])", re.I)
 _DATABLOCK_PRE_STOP_RE = re.compile(r"</pre>|&")
 _BS_MACRO_SCAN_RE = re.compile(
@@ -770,23 +771,15 @@ def parseComment(s: Stream, start: int) -> ResultT[Comment]:
     i += 2
 
     dataStart = i
-
-    while True:
-        dashIndex = s.chars.find("--", i)
-        if dashIndex == -1:
-            m.die("Hit EOF in the middle of a comment.", lineNum=s.loc(start))
-            return Err(start)
-        i = dashIndex
-        if s.chars.startswith("-->", i):
-            return Ok(
-                Comment.fromStream(s, start, i + 3, s.slice(dataStart, i)),
-                i + 3,
-            )
-        if s.chars.startswith("--!>", i):
-            m.die("Malformed comment - don't use a ! at the end.", lineNum=s.loc(start))
-            return Err(start)
-        # Step by 1 (not 2) so `--->` matches `-->` at `dashIndex + 1`.
-        i += 1
+    match = _COMMENT_END_RE.search(s.chars, i)
+    if match is None:
+        m.die("Hit EOF in the middle of a comment.", lineNum=s.loc(start))
+        return Err(start)
+    if match.group(1):
+        m.die("Malformed comment - don't use a ! at the end.", lineNum=s.loc(start))
+        return Err(start)
+    end = match.end()
+    return Ok(Comment.fromStream(s, start, end, s.slice(dataStart, match.start())), end)
 
 
 def parseDoctype(s: Stream, start: int) -> ResultT[Doctype]:
@@ -854,21 +847,14 @@ def trySkipCommentOrDoctypeAt(
     if cStart + 1 >= length or chars[cStart] != "<" or chars[cStart + 1] != "!":
         return None
     if chars.startswith("<!--", cStart):
-        idx = cStart + 4
-        while True:
-            dashIdx = chars.find("--", idx)
-            if dashIdx == -1:
-                return None
-            if chars.startswith("-->", dashIdx):
-                afterComment = dashIdx + 3
-                afterLineEnd = findLineEnd(s, afterComment)
-                if skipHws(chars, afterComment, afterLineEnd) == afterLineEnd:
-                    return nextLinePos(afterLineEnd, length)
-                return None
-            if chars.startswith("--!>", dashIdx):
-                return None
-            # Step by 1 so `--->` matches `-->` at `dashIdx + 1`.
-            idx = dashIdx + 1
+        match = _COMMENT_END_RE.search(chars, cStart + 4)
+        if match is None or match.group(1):
+            return None
+        afterComment = match.end()
+        afterLineEnd = findLineEnd(s, afterComment)
+        if skipHws(chars, afterComment, afterLineEnd) == afterLineEnd:
+            return nextLinePos(afterLineEnd, length)
+        return None
     if chars[cStart : cStart + 9].lower() == "<!doctype":
         gtIdx = chars.find(">", cStart + 9)
         if gtIdx == -1:
