@@ -3,7 +3,9 @@ from __future__ import annotations
 import io
 import unittest
 
+from bikeshed import config
 from bikeshed import messages as m
+from bikeshed.h.parser.html import _NON_SHORTCUT_ATTRS, ATTR_SHORTCUTS, canonicalizeShortcuts
 from bikeshed.h.parser.indents import IndentChecker, consumeIndentAt, prefixCountAt, scanLineIndent
 from bikeshed.h.parser.main import initialDocumentParse, parseText, parseTitle, strFromNodes
 from bikeshed.h.parser.metadata import extractMetadata
@@ -336,6 +338,35 @@ class TestInlineAndBlockParsing(unittest.TestCase):
         sEmph = Stream("hello *world*", config=ParseConfig(markdownInline=True))
         parseInlineNodes(sEmph, 0, stopAtNewline=True)
         self.assertTrue(sEmph.openEls.hasEmphDelim)
+
+    def test_canonicalizeShortcuts_invariants_and_ordering(self) -> None:
+        # Invariant: `_NON_SHORTCUT_ATTRS` fast path must stay disjoint from all shortcut/contextual attrs.
+        contextualAttrs = frozenset({"for", "lt", "data-lt", "link-type", "data-link-type", "type"})
+        self.assertTrue(_NON_SHORTCUT_ATTRS.isdisjoint(ATTR_SHORTCUTS))
+        self.assertTrue(_NON_SHORTCUT_ATTRS.isdisjoint(config.dfnTypes))
+        self.assertTrue(_NON_SHORTCUT_ATTRS.isdisjoint(config.linkTypes))
+        self.assertTrue(_NON_SHORTCUT_ATTRS.isdisjoint(contextualAttrs))
+
+        # Ordering: `ATTR_SHORTCUTS` renames and `dfnTypes` expansion must precede contextual `for` checks.
+        s = Stream("", config=ParseConfig())
+        cases: list[tuple[str, dict[str, str], dict[str, str]]] = [
+            # `ignore` -> `bs-ignore` prevents `for` from becoming `data-dfn-for` on `<dfn>`.
+            ("dfn", {"ignore": "", "for": "foo"}, {"bs-ignore": "", "for": "foo"}),
+            ("dfn", {"for": "foo"}, {"data-dfn-for": "foo"}),
+            # Boolean dfn type or `dfn-type` shortcut sets `data-dfn-type` so heading `for` becomes `data-dfn-for`.
+            ("h2", {"dfn": "", "for": "foo"}, {"data-dfn-type": "dfn", "data-dfn-for": "foo"}),
+            ("h2", {"dfn-type": "property", "for": "foo"}, {"data-dfn-type": "property", "data-dfn-for": "foo"}),
+            ("h2", {"for": "foo"}, {"for": "foo"}),
+            # `attribute-info` / `dict-member-info` -> `bs-*-info` so `<span>` `for` becomes `bs-for`.
+            ("span", {"attribute-info": "", "for": "Foo/bar"}, {"bs-attribute-info": "", "bs-for": "Foo/bar"}),
+            ("span", {"dict-member-info": "", "for": "Foo/bar"}, {"bs-dict-member-info": "", "bs-for": "Foo/bar"}),
+            ("span", {"for": "Foo/bar"}, {"for": "Foo/bar"}),
+        ]
+        for tag, rawAttrs, expected in cases:
+            with self.subTest(tag=tag, rawAttrs=rawAttrs):
+                attrs = dict(rawAttrs)
+                canonicalizeShortcuts(tag, attrs, s, 0)
+                self.assertEqual(attrs, expected)
 
 
 if __name__ == "__main__":
