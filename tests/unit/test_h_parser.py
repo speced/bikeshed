@@ -365,6 +365,17 @@ class TestInlineAndBlockParsing(unittest.TestCase):
                 canonicalizeShortcuts(tag, attrs, s, 0)
                 self.assertEqual(attrs, expected)
 
+    def test_l_element_merges_classes_with_autolink(self) -> None:
+        src = '<l class="extra another"><<length>></l> <l class="extra">\'color\'</l> <l class="extra" data-x="1">[=bar=]</l>'
+        nodes = initialDocumentParse(src, ParseConfig())
+        _, _, body = buildDocument(nodes)
+        links = list(body.iterElements("a"))
+        self.assertEqual(len(links), 3)
+        self.assertEqual(links[0].classes, {"production", "extra", "another"})
+        self.assertEqual(links[1].classes, {"property", "extra"})
+        self.assertEqual(links[2].classes, {"extra"})
+        self.assertEqual(links[2].get("data-x"), "1")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -479,26 +479,28 @@ class StartTag(ParserNode):
         return unescapeHtml(rawVal) if "&" in rawVal else str(rawVal)
 
     def transferAttrsTo(self, target: StartTag) -> None:
-        """Transfer attributes from this tag onto `target` (preserving any classes already set on `target`)."""
-        # Legacy `<l>` semantics: autolink classes on `target` (e.g. `production`, `css`) take precedence over `<l class=...>`.
+        """Transfer attributes from this tag onto `target`, merging CSS classes."""
         if self._el is not None:
             if target._el is not None:
-                savedClasses = target._el.classes
-                self._el.transferAttributes(target._el, mergeClass=False)
-                if savedClasses is not None:
-                    target._el.classes = savedClasses
+                self._el.transferAttributes(target._el, mergeClass=True)
             else:
                 for k, v in sortAttrs(self, addLineInfo=False):
-                    if k == "class" and target.hasAttr("class"):
-                        continue
-                    target.setAttr(k, unescapeHtml(v) if "&" in v else v)
+                    val = unescapeHtml(v) if "&" in v else v
+                    if k == "class":
+                        for clsName in val.split():
+                            target.addClass(clsName)
+                    else:
+                        target.setAttr(k, val)
         else:
             for k, v in self.attrs.items():
-                if k == "class" and target.hasAttr("class"):
-                    continue
-                target.setAttr(k, unescapeHtml(v) if "&" in v else str(v))
-            if self.classes and not target.hasAttr("class"):
-                target.setAttr("class", " ".join(sorted(self.classes)))
+                val = unescapeHtml(v) if "&" in v else str(v)
+                if k == "class":
+                    for clsName in val.split():
+                        target.addClass(clsName)
+                else:
+                    target.setAttr(k, val)
+            for clsName in self.classes:
+                target.addClass(clsName)
 
     def setTag(self, newTag: str) -> None:
         """Rename this start tag (keeping any pre-built `Element` in sync)."""
