@@ -56,10 +56,10 @@ class ReferenceManager:
         "preferredBiblioNames",
         "replacedSpecs",
         "shortname",
-        "spec",
         "specLevel",
         "specs",
         "testing",
+        "vshortname",
     ]
 
     def __init__(
@@ -126,7 +126,7 @@ class ReferenceManager:
         )
         self.shortname: str | None = None
         self.specLevel: str | None = None
-        self.spec: str | None = None
+        self.vshortname: str | None = None
 
     def close(self) -> None:
         """Close any open mmap-backed anchor stores."""
@@ -273,7 +273,7 @@ class ReferenceManager:
                 self.defaultStatus = constants.refStatus.current
         self.shortname = doc.md.shortname
         self.specLevel = doc.md.level
-        self.spec = doc.md.vshortname
+        self.vshortname = doc.md.vshortname
 
         for term, defaults in doc.md.linkDefaults.items():
             for default in defaults:
@@ -360,7 +360,7 @@ class ReferenceManager:
                     displayText=displayKey,
                     type=linkType,
                     status="local",
-                    spec=self.spec,
+                    spec=self.vshortname,
                     shortname=self.shortname,
                     level=self.specLevel,
                     url="#" + elId,
@@ -388,7 +388,7 @@ class ReferenceManager:
         localRefs = self.localRefs
         refsDict = localRefs.refs
         forsDict = localRefs.fors
-        spec = self.spec
+        spec = self.vshortname
         shortname = self.shortname
         level = self.specLevel
         for el, linkType, linkingTexts, rawFors in idlDfns:
@@ -518,7 +518,7 @@ class ReferenceManager:
                 displayText=displayKey,
                 type=linkType,
                 status="local",
-                spec=self.spec,
+                spec=self.vshortname,
                 shortname=self.shortname,
                 level=self.specLevel,
                 url=url,
@@ -541,7 +541,7 @@ class ReferenceManager:
             replacedSpecs=self.replacedSpecs,
             ignoredSpecs=self.ignoredSpecs,
             localShortname=self.shortname,
-            localSpec=self.spec,
+            localSpec=self.vshortname,
         )
 
     def queryAllRefs(self, **kwargs: t.Any) -> list[Ref]:
