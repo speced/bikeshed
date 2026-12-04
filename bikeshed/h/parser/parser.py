@@ -513,7 +513,6 @@ def parseInlineNodes(
                     varTxt = _stripIndentAfterNewlines(varTxt, indent, minIndent)
                 varNode = RawText.fromParts(s, i + 1, nextI - 1, varTxt)
                 endNode = EndTag.fromParts(s, nextI - 1, nextI, "var", st)
-                st.endTag = endNode
                 if heldLast:
                     assert lastNode is not None
                     nodes.append(lastNode)

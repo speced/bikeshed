@@ -1,6 +1,7 @@
 # pylint: disable=protected-access
 from __future__ import annotations
 
+import itertools
 import re
 from dataclasses import InitVar, dataclass, field
 
@@ -370,13 +371,16 @@ class Doctype(ParserNode):
         )
 
 
+_pairIdCounter = itertools.count(1)
+
+
 @dataclass(slots=True)
 class StartTag(ParserNode):
-    """An HTML opening tag node wrapping a pre-built `Element` and optional paired `EndTag`."""
+    """An HTML opening tag node wrapping a pre-built `Element` and optional pairing ID."""
 
     tag: str
-    # Forms a `StartTag.endTag <-> EndTag.startTag` cycle broken by `Spec._disposeNodes()` after `buildDocument()`.
-    endTag: EndTag | None = None
+    # Non-zero ID matching a manually-paired `EndTag.pairId` (0 = unpaired).
+    pairId: int = 0
     _el: Element = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -396,7 +400,7 @@ class StartTag(ParserNode):
         node.start = start
         node.end = end
         node.tag = el._tag
-        node.endTag = None
+        node.pairId = 0
         node._el = el
         return node
 
@@ -494,11 +498,11 @@ class SelfClosedTag(ParserNode):
 
 @dataclass(slots=True)
 class EndTag(ParserNode):
-    """An HTML closing tag node, optionally linked back to its opening `StartTag`."""
+    """An HTML closing tag node, optionally linked via `pairId` to its opening `StartTag`."""
 
     tag: str
-    # Forms a `StartTag.endTag <-> EndTag.startTag` cycle broken by `Spec._disposeNodes()` after `buildDocument()`.
-    startTag: StartTag | None = None
+    # Non-zero ID matching a manually-paired `StartTag.pairId` (0 = unpaired).
+    pairId: int = 0
 
     @classmethod
     def fromParts(
@@ -507,7 +511,7 @@ class EndTag(ParserNode):
         start: int,
         end: int,
         tag: str,
-        startTag: StartTag | None = None,
+        pairWith: StartTag | None = None,
     ) -> EndTag:
         """Fast-path constructor bypassing dataclass `__init__` on hot parser paths."""
         node = object.__new__(cls)
@@ -515,23 +519,29 @@ class EndTag(ParserNode):
         node.start = start
         node.end = end
         node.tag = tag
-        node.startTag = startTag
+        if pairWith is not None:
+            pairId = pairWith.pairId or next(_pairIdCounter)
+            pairWith.pairId = pairId
+            node.pairId = pairId
+        else:
+            node.pairId = 0
         return node
 
     @classmethod
     def fromStream(cls, s: Stream, start: int, end: int, tag: str | StartTag) -> t.Self:
-        """Construct an `EndTag` tied to `s[start:end]`, linking `tag.endTag` when given a `StartTag`."""
+        """Construct an `EndTag` tied to `s[start:end]`, assigning a shared `pairId` when given a `StartTag`."""
         endTag = object.__new__(cls)
         endTag.s = s
         endTag.start = start
         endTag.end = end
         if isinstance(tag, StartTag):
             endTag.tag = tag.tag
-            endTag.startTag = tag
-            tag.endTag = endTag
+            pairId = tag.pairId or next(_pairIdCounter)
+            tag.pairId = pairId
+            endTag.pairId = pairId
         else:
             endTag.tag = tag
-            endTag.startTag = None
+            endTag.pairId = 0
         return endTag
 
     def __str__(self) -> str:
@@ -616,10 +626,10 @@ def isTag(node: ParserNode) -> t.TypeIs[TagNodeT]:
 
 
 def isBlockMathTag(node: TagNodeT) -> bool:
-    """Return True if `node` is a `<math display=block>` tag (or its matching `</math>`)."""
+    """Return True if `node` is a `<math display=block>` tag."""
     if isinstance(node, (StartTag, SelfClosedTag)):
         tagNode: StartTag | SelfClosedTag = node
-    elif node.startTag is not None:
+    elif isinstance(node, (RawElement, SafeElement)):
         tagNode = node.startTag
     else:
         return False
@@ -1028,7 +1038,7 @@ class TagStack:
             if isinstance(lastEntry, TagStackShorthandEntry):
                 # Can't virtual-close past a shorthand opener
                 return
-            if lastStartTag.endTag and isinstance(node, EndTag) and node is not lastStartTag.endTag:
+            if lastStartTag.pairId and isinstance(node, EndTag) and node.pairId != lastStartTag.pairId:
                 # Can't virtual-close past a manually-paired start tag
                 return
             self.popEntry()

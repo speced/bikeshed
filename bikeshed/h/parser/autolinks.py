@@ -220,16 +220,13 @@ def _finishAutolink(
             else SafeText(s=s, start=innerStart, end=innerEnd, text=visibleText)
         )
         endTag = EndTag.fromParts(s, innerEnd, nodeEnd, startTag.tag, startTag)
-        startTag.endTag = endTag
         if wrapCode is not None:
             codeEndTag = EndTag.fromParts(s, nodeEnd, nodeEnd, wrapCode.tag, wrapCode)
-            wrapCode.endTag = codeEndTag
             nodes = [wrapCode, startTag, middleText, endTag, codeEndTag]
         else:
             nodes = [startTag, middleText, endTag]
     elif wrapCode is not None:
         codeEndTag = EndTag.fromParts(s, nodeEnd, nodeEnd, wrapCode.tag, wrapCode)
-        wrapCode.endTag = codeEndTag
         nodes = [wrapCode, *nodes, codeEndTag]
     if wrapTicks:
         nodes = [
@@ -525,7 +522,6 @@ def parseShorthandVariable(s: Stream, start: int) -> ResultT[list[ParserNode]]:
     startTag = StartTag.fromElement(varEl, s, start, start + 1)
     contents = RawText.fromParts(s, start + 1, nodeEnd - 1, chars[start + 1 : nodeEnd - 1])
     endTag = EndTag.fromParts(s, nodeEnd - 1, nodeEnd, "var", startTag)
-    startTag.endTag = endTag
     return Ok([startTag, contents, endTag], nodeEnd)
 
 

@@ -115,6 +115,36 @@ class TestStreamAndTagStack(unittest.TestCase):
         self.assertIn("direct child of a <ul>", buf.getvalue())
         self.assertNotIn("<li>", buf.getvalue())
 
+    def test_tagStack_pairId_scoping_barrier(self) -> None:
+        s = Stream("<div><a><span></div></a>", config=ParseConfig())
+        stack = TagStack()
+
+        divStart = StartTag(s=s, start=0, end=5, tag="div")
+        aStart = StartTag(s=s, start=5, end=8, tag="a")
+        spanStart = StartTag(s=s, start=8, end=14, tag="span")
+        aEnd = EndTag.fromStream(s, 20, 24, aStart)
+        strayDivEnd = EndTag.fromParts(s, 14, 20, "div")
+
+        self.assertEqual(divStart.pairId, 0)
+        self.assertEqual(strayDivEnd.pairId, 0)
+        self.assertGreater(aStart.pairId, 0)
+        self.assertEqual(aStart.pairId, aEnd.pairId)
+
+        stack.update(divStart)
+        stack.update(aStart)
+        stack.update(spanStart)
+
+        # Stray </div> inside paired <a> closes the unpaired inner <span>, then stops at paired <a>.
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            stack.update(strayDivEnd)
+        self.assertIn("unclosed elements remaining", buf.getvalue())
+        self.assertEqual([e.startTag.tag for e in stack.tags], ["div", "a"])
+
+        # The matching paired </a> closes <a> cleanly, leaving outer <div> open.
+        stack.update(aEnd)
+        self.assertEqual([e.startTag.tag for e in stack.tags], ["div"])
+
 
 class TestMetadataExtractionAndIndents(unittest.TestCase):
     def test_extractMetadata_skips_comments_fences_and_raw_blocks(self) -> None:
