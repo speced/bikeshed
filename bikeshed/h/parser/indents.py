@@ -90,11 +90,6 @@ def scanLineIndent(chars: str, lineStart: int, lineEnd: int, indent: int) -> tup
     return cStart, _mixedPrefixCount(chars, lineStart, cStart, indent)
 
 
-def prefixCountAt(s: Stream, lineStart: int, indent: int) -> int:
-    """Count whole indentation levels (each a tab or `indent` spaces) starting at `lineStart`."""
-    return scanLineIndent(s.chars, lineStart, s.length, indent)[1]
-
-
 def consumeIndentAt(s: Stream, lineStart: int, indent: int, numIndents: int) -> int | None:
     """Advance `lineStart` past `numIndents` indentation levels, or return `None` if fewer are present."""
     if numIndents == 0:

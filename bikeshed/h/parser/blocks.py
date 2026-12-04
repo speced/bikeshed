@@ -17,7 +17,6 @@ from .indents import (
     findLineEnd,
     lineLoc,
     nextLinePos,
-    prefixCountAt,
     scanLineIndent,
     skipHws,
 )
@@ -323,7 +322,7 @@ def peekSetextUnderline(
     j = start
     while j < length:
         jEnd = findLineEnd(s, j)
-        cStart = skipHws(chars, j, jEnd)
+        cStart, absIndent = scanLineIndent(chars, j, jEnd, s.config.indent)
         if cStart == jEnd:
             return None
         ch = chars[cStart]
@@ -334,7 +333,6 @@ def peekSetextUnderline(
             return None
         if ch not in ("=", "-"):
             return None
-        absIndent = 0 if cStart == j else prefixCountAt(s, j, s.config.indent)
         if shouldStopForList(s, j, jEnd, absIndent, stopAt):
             return None
         if absIndent < minIndent:

@@ -6,7 +6,7 @@ import unittest
 from bikeshed import config
 from bikeshed import messages as m
 from bikeshed.h.parser.html import _NON_SHORTCUT_ATTRS, ATTR_SHORTCUTS, canonicalizeShortcuts
-from bikeshed.h.parser.indents import IndentChecker, consumeIndentAt, prefixCountAt, scanLineIndent
+from bikeshed.h.parser.indents import IndentChecker, consumeIndentAt, scanLineIndent
 from bikeshed.h.parser.main import initialDocumentParse, parseText, parseTitle, strFromNodes
 from bikeshed.h.parser.metadata import extractMetadata
 from bikeshed.h.parser.nodes import EndTag, RawText, SafeText, StartTag, TagStack, TagStackEntry, escapeAttr, sortAttrs
@@ -142,7 +142,7 @@ Shortname: real-spec
 
     def test_indent_helpers_and_checker(self) -> None:
         s = Stream("    \tfoo\n\t  bar\n", config=ParseConfig())
-        self.assertEqual(prefixCountAt(s, 0, indent=4), 2)
+        self.assertEqual(scanLineIndent(s.chars, 0, len(s.chars), indent=4), (5, 2))
         self.assertEqual(consumeIndentAt(s, 0, indent=4, numIndents=2), 5)
         self.assertIsNone(consumeIndentAt(s, 0, indent=4, numIndents=3))
 
@@ -289,23 +289,20 @@ class TestInlineAndBlockParsing(unittest.TestCase):
             nodes, _ = parseInlineNodes(s, 0, stopAtNewline=True)
             self.assertEqual("".join(str(n) for n in nodes), expected, src)
 
-        # Verify scanLineIndent matches prefixCountAt across pure-space, pure-tab, and mixed lines.
+        # Verify scanLineIndent across pure-space, pure-tab, and mixed lines.
         samples = [
-            "plain",
-            "    one",
-            "      one-plus-two",
-            "\t\ttwo-tabs",
-            "\t    tab-then-four",
-            "  \tshort-space-then-tab",
-            "    \t\tfour-then-two-tabs",
-            "\t  \ttab-space-tab",
-            "   ",
+            ("plain", 0, 0),
+            ("    one", 4, 1),
+            ("      one-plus-two", 6, 1),
+            ("\t\ttwo-tabs", 2, 2),
+            ("\t    tab-then-four", 5, 2),
+            ("  \tshort-space-then-tab", 3, 0),
+            ("    \t\tfour-then-two-tabs", 6, 3),
+            ("\t  \ttab-space-tab", 4, 1),
+            ("   ", 3, 0),
         ]
-        for line in samples:
-            s = Stream(line, config=cfg)
-            cStart, count = scanLineIndent(line, 0, len(line), 4)
-            self.assertEqual(count, prefixCountAt(s, 0, 4), line)
-            self.assertEqual(cStart, len(line) - len(line.lstrip(" \t")), line)
+        for line, expectedCStart, expectedCount in samples:
+            self.assertEqual(scanLineIndent(line, 0, len(line), 4), (expectedCStart, expectedCount), line)
 
         # Verify IndentChecker.checkLine flags wrong indent char and tab-after-space without false positives.
         checker = IndentChecker(indentChar=" ", opaqueTags=frozenset({"pre"}))

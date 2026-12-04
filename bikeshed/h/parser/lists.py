@@ -14,7 +14,6 @@ from .indents import (
     findLineEnd,
     lineLoc,
     nextLinePos,
-    prefixCountAt,
     scanLineIndent,
     skipHws,
 )
@@ -341,7 +340,7 @@ def matchHtmlListParent(
     # Don't merge across stream boundaries (e.g. an outer `<li>` cannot have its indent compared against a substream).
     if itemStart.s is not s:
         return _HtmlListParentMatch(False, (), [])
-    itemIndent = prefixCountAt(s, s.currentLineStart(itemStart.start), s.config.indent)
+    _, itemIndent = scanLineIndent(s.chars, s.currentLineStart(itemStart.start), itemStart.start, s.config.indent)
     if baseIndent > itemIndent:
         return _HtmlListParentMatch(False, (), [])
 
