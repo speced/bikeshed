@@ -16,9 +16,6 @@ from typing import (
     overload,
 )
 
-# Representing a string that has been escaped so it's safe to be emitted raw in an attr value.
-SafeAttrStr = NewType("SafeAttrStr", str)
-
 if TYPE_CHECKING:
     from types import ModuleType
     from typing import (
@@ -62,9 +59,6 @@ if TYPE_CHECKING:
     type ElementT = Element
     type NodeT = str | ElementT
     type NodeListT = Sequence[NodeT]
-
-    type SafeAttrDict = dict[str, SafeAttrStr | Literal[""]]
-    type EmptyLiteralStr = Literal[""]
 
     type JSONObject = dict[str, JSONContainer | JSONPrimitive]
     type JSONArray = list[JSONContainer | JSONPrimitive]

@@ -18,7 +18,6 @@ from .nodes import (
     SafeText,
     SelfClosedTag,
     StartTag,
-    buildElementFromRawAttrs,
     unescapeHtml,
 )
 
@@ -59,18 +58,12 @@ def buildFragment(nodes: t.Iterable[ParserNode]) -> Element:
 
 def _elementFromNode(node: StartTag | SelfClosedTag) -> Element:
     """
-    Return the `Element` for a parsed tag node, adopting its pre-built `_el` when available
-    (cloning only if already attached) or partitioning legacy `node.attrs`/`node.classes`.
+    Return the `Element` for a parsed tag node, adopting its pre-built `_el`
+    (cloning only if already attached) and stamping source line/context info.
     """
     el = node._el
-    if el is not None:
-        if el.parent is not None or el.index is not None or el.children:
-            el = el.clone(deep=False)
-    else:
-        rawAttrs = node.attrs
-        el = buildElementFromRawAttrs(node.tag, rawAttrs) if rawAttrs else Element.newEmpty(node.tag)
-        if node.classes:
-            el.classes = node.classes.copy()
+    if el.parent is not None or el.index is not None or el.children:
+        el = el.clone(deep=False)
 
     s = node.s
     if s is not None and not s.config.rawHtml:
@@ -142,7 +135,7 @@ def consumeNodes(nodes: t.Iterable[ParserNode], builder: TreeBuilder) -> None:
                     pIdx = builder._pIdx
         elif nodeType is StartTag:
             el = node._el  # type: ignore[attr-defined]
-            if el is not None and el.parent is None and el.index is None and not el.children:
+            if el.parent is None and el.index is None and not el.children:
                 s = node.s
                 if s is not None:
                     if s is not lastS:

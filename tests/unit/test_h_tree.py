@@ -7,7 +7,7 @@ import unittest
 
 from bikeshed import h
 from bikeshed.h.dom import _allAttrItems
-from bikeshed.h.parser.nodes import StartTag, escapeAttr
+from bikeshed.h.parser.nodes import StartTag, buildElementFromRawAttrs
 from bikeshed.h.parser.treebuilder import _elementFromNode
 from bikeshed.h.tree import (
     INDEXED_ATTRS,
@@ -239,8 +239,8 @@ class TestPromotedBsAttrsConsistency(unittest.TestCase):
                 self.assertIsNone(el2.get(attr))
                 self.assertEqual(_allAttrItems(el2, includeBs=True), [])
 
-                # 6. treebuilder._elementFromNode
-                node = StartTag(tag="span", attrs={attr: escapeAttr(rawVal)})
+                # 6. buildElementFromRawAttrs + treebuilder._elementFromNode
+                node = StartTag.fromElement(buildElementFromRawAttrs("span", {attr: rawVal}))
                 built = _elementFromNode(node)
                 self.assertIsNone(built.attrs)
                 self.assertIsNone(built.rareBs)

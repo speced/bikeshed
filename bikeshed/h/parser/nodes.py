@@ -45,10 +45,6 @@ _NAMED_ESCAPES: dict[str, str] = {
 }
 _ESCAPE_RE = re.compile(r"&(?:#x([^;]*);|#([^;]*);|(lt|amp|apos|quot);)")
 
-# Shared sentinels placed on pre-built-Element StartTag/SelfClosedTag nodes
-# to avoid allocating an empty dict and set on every parsed tag. Never mutate in place!
-_EMPTY_SAFE_ATTRS: t.SafeAttrDict = {}
-_EMPTY_CLASSES: set[str] = set()
 _EMPTY_FROZEN_CLASSES: frozenset[str] = frozenset()
 
 
@@ -150,83 +146,52 @@ def buildElementFromRawAttrs(
 
 
 def sortAttrs(node: StartTag | SelfClosedTag, *, addLineInfo: bool = True) -> t.Iterator[tuple[str, str]]:
-    """Yield `(name, value)` pairs lazily with `bs-line-number` first, `class` last, and others alphabetical."""
+    """Yield unescaped `(name, value)` pairs lazily with `bs-line-number` first, `class` last, and others alphabetical."""
     if addLineInfo and node.s is not None and node.s.config.rawHtml:
         addLineInfo = False
     el = node._el
-    if el is not None:
-        # Keep promoted `bs-*` slot emission in sync with `PROMOTED_BS_ATTRS` in `bikeshed/h/tree.py`.
-        if el.lineNumber is not None:
-            yield "bs-line-number", escapeAttr(el.lineNumber)
-        elif addLineInfo and node.loc:
-            yield "bs-line-number", escapeAttr(node.loc)
-
-        other: dict[str, str] = {}
-        if el.attrs:
-            for k, v in el.attrs.items():
-                other[k] = escapeAttr(v)
-        if el.rareBs:
-            for k, v in el.rareBs.items():
-                other[k] = escapeAttr(v)
-        if el.bsAutolinkSyntax is not None:
-            other["bs-autolink-syntax"] = escapeAttr(el.bsAutolinkSyntax)
-        if el.bsDeco:
-            other["bs-deco"] = ""
-        if el.bsIgnore:
-            other["bs-ignore"] = ""
-        if el.bsLinkFor is not None:
-            other["bs-link-for"] = escapeAttr(el.bsLinkFor)
-        if el.bsLt is not None:
-            other["bs-lt"] = escapeAttr(el.bsLt)
-        if el.bsNohighlight:
-            other["bs-nohighlight"] = ""
-        if el.parseContext is not None:
-            other["bs-parse-context"] = escapeAttr(el.parseContext)
-        elif addLineInfo and node.context:
-            other["bs-parse-context"] = escapeAttr(node.context)
-        if el.bsSilentlyDedup:
-            other["bs-silently-dedup"] = ""
-
-        for k in sorted(other):
-            yield k, other[k]
-
-        if el.classes is not None:
-            yield "class", escapeAttr(" ".join(sorted(el.classes))) if el.classes else ""
-        return
-
-    attrs = node.attrs
-    hasLineNum = "bs-line-number" in attrs
-    hasClass = "class" in attrs
-
-    if hasLineNum:
-        yield "bs-line-number", attrs["bs-line-number"]
+    # Keep promoted `bs-*` slot emission in sync with `PROMOTED_BS_ATTRS` in `bikeshed/h/tree.py`.
+    if el.lineNumber is not None:
+        yield "bs-line-number", el.lineNumber
     elif addLineInfo and node.loc:
-        yield "bs-line-number", escapeAttr(node.loc)
+        yield "bs-line-number", node.loc
 
-    context = node.context if addLineInfo and "bs-parse-context" not in attrs else None
-    otherCount = len(attrs) - (1 if hasLineNum else 0) - (1 if hasClass else 0)
+    other: dict[str, str] = {}
+    if el.attrs:
+        other.update(el.attrs)
+    if el.rareBs:
+        other.update(el.rareBs)
+    if el.bsAutolinkSyntax is not None:
+        other["bs-autolink-syntax"] = el.bsAutolinkSyntax
+    if el.bsDeco:
+        other["bs-deco"] = ""
+    if el.bsIgnore:
+        other["bs-ignore"] = ""
+    if el.bsLinkFor is not None:
+        other["bs-link-for"] = el.bsLinkFor
+    if el.bsLt is not None:
+        other["bs-lt"] = el.bsLt
+    if el.bsNohighlight:
+        other["bs-nohighlight"] = ""
+    if el.parseContext is not None:
+        other["bs-parse-context"] = el.parseContext
+    elif addLineInfo and node.context:
+        other["bs-parse-context"] = node.context
+    if el.bsSilentlyDedup:
+        other["bs-silently-dedup"] = ""
 
-    if otherCount == 0:
-        if context:
-            yield "bs-parse-context", escapeAttr(context)
-    else:
-        if context:
-            attrs = {"bs-parse-context": escapeAttr(context), **attrs}
-        for k, v in sorted(attrs.items()):
-            if k not in ("bs-line-number", "class"):
-                yield k, v
+    for k in sorted(other):
+        yield k, other[k]
 
-    if node.classes:
-        yield "class", escapeAttr(" ".join(sorted(node.classes)))
-    elif hasClass:
-        yield "class", attrs["class"]
+    if el.classes is not None:
+        yield "class", " ".join(sorted(el.classes)) if el.classes else ""
 
 
 def startTagStrFromNode(node: StartTag | SelfClosedTag) -> str:
-    """Serialize a tag node's opening tag with canonically sorted attributes."""
+    """Serialize a tag node's opening tag with canonically sorted, escaped attributes."""
     s = f"<{node.tag}"
     for k, v in sortAttrs(node):
-        s += f' {k}="{v}"'
+        s += f' {k}="{escapeAttr(v)}"'
     s += ">"
     return s
 
@@ -407,14 +372,15 @@ class Doctype(ParserNode):
 
 @dataclass(slots=True)
 class StartTag(ParserNode):
-    """An HTML opening tag node with attributes, parsed class set, optional pre-built `Element`, and paired `EndTag`."""
+    """An HTML opening tag node wrapping a pre-built `Element` and optional paired `EndTag`."""
 
     tag: str
-    attrs: t.SafeAttrDict = field(default_factory=dict)
-    classes: set[str] = field(default_factory=set)
     # Forms a `StartTag.endTag <-> EndTag.startTag` cycle broken by `Spec._disposeNodes()` after `buildDocument()`.
     endTag: EndTag | None = None
-    _el: Element | None = field(default=None, repr=False)
+    _el: Element = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._el = Element.newEmpty(self.tag)
 
     @classmethod
     def fromElement(
@@ -424,14 +390,12 @@ class StartTag(ParserNode):
         start: int = 0,
         end: int = 0,
     ) -> t.Self:
-        """Fast-path constructor wrapping a pre-built `Element` without allocating empty `attrs`/`classes`."""
+        """Fast-path constructor wrapping a pre-built `Element`."""
         node = object.__new__(cls)
         node.s = s
         node.start = start
         node.end = end
         node.tag = el._tag
-        node.attrs = _EMPTY_SAFE_ATTRS
-        node.classes = _EMPTY_CLASSES
         node.endTag = None
         node._el = el
         return node
@@ -442,93 +406,39 @@ class StartTag(ParserNode):
 
     def getAttr(self, name: str) -> str | None:
         """Return the unescaped value of attribute `name`, or `None` if absent."""
-        if self._el is not None:
-            return self._el.get(name)
-        val = self.attrs.get(name)
-        if val is not None:
-            return unescapeHtml(val) if "&" in val else str(val)
-        if name == "class" and self.classes:
-            return " ".join(sorted(self.classes))
-        return None
+        return self._el.get(name)
 
     def hasAttr(self, name: str) -> bool:
         """Return True if attribute `name` is present on this start tag."""
-        if self._el is not None:
-            return self._el.hasAttr(name)
-        if name in self.attrs:
-            return True
-        return name == "class" and bool(self.classes)
+        return self._el.hasAttr(name)
 
     def setAttr(self, name: str, value: str) -> None:
         """Set attribute `name` to unescaped `value`."""
-        if self._el is not None:
-            self._el.set(name, value)
-        else:
-            self.attrs[name] = escapeAttr(value)
+        self._el.set(name, value)
 
     def popAttr(self, name: str) -> str | None:
         """Remove and return the unescaped value of attribute `name`, or `None` if absent."""
-        if self._el is not None:
-            val = self._el.get(name)
-            if val is not None:
-                self._el.removeAttr(name)
-            return val
-        rawVal = self.attrs.pop(name, None)
-        if rawVal is None:
-            return None
-        return unescapeHtml(rawVal) if "&" in rawVal else str(rawVal)
+        val = self._el.get(name)
+        if val is not None:
+            self._el.removeAttr(name)
+        return val
 
     def transferAttrsTo(self, target: StartTag) -> None:
         """Transfer attributes from this tag onto `target`, merging CSS classes."""
-        if self._el is not None:
-            if target._el is not None:
-                self._el.transferAttributes(target._el, mergeClass=True)
-            else:
-                for k, v in sortAttrs(self, addLineInfo=False):
-                    val = unescapeHtml(v) if "&" in v else v
-                    if k == "class":
-                        for clsName in val.split():
-                            target.addClass(clsName)
-                    else:
-                        target.setAttr(k, val)
-        else:
-            for k, v in self.attrs.items():
-                val = unescapeHtml(v) if "&" in v else str(v)
-                if k == "class":
-                    for clsName in val.split():
-                        target.addClass(clsName)
-                else:
-                    target.setAttr(k, val)
-            for clsName in self.classes:
-                target.addClass(clsName)
+        self._el.transferAttributes(target._el, mergeClass=True)
 
     def setTag(self, newTag: str) -> None:
-        """Rename this start tag (keeping any pre-built `Element` in sync)."""
+        """Rename this start tag (keeping its backing `Element` in sync)."""
         self.tag = newTag
-        if self._el is not None:
-            self._el._tag = newTag
+        self._el._tag = newTag
 
     def getClasses(self) -> t.AbstractSet[str]:
-        """Return a read-only view of CSS classes on this start tag (finalizing legacy `attrs['class']` if needed)."""
-        if self._el is not None:
-            return self._el.classes if self._el.classes is not None else _EMPTY_FROZEN_CLASSES
-        self.finalize()
-        return self.classes
+        """Return a read-only view of CSS classes on this start tag."""
+        return self._el.classes if self._el.classes is not None else _EMPTY_FROZEN_CLASSES
 
     def addClass(self, clsName: str) -> None:
         """Add `clsName` to this start tag's class set."""
-        if self._el is not None:
-            self._el.addClass(clsName)
-        else:
-            self.finalize()
-            self.classes.add(clsName)
-
-    def finalize(self) -> StartTag:
-        """Move any `class` attribute into `self.classes` for easier manipulation."""
-        if self._el is None and "class" in self.attrs:
-            self.classes = set(unescapeAttr(self.attrs["class"]).split())
-            del self.attrs["class"]
-        return self
+        self._el.addClass(clsName)
 
 
 def makeStartTag(tagName: str, lineNumber: int, attrs: dict[str, str] | None = None) -> StartTag:
@@ -545,12 +455,13 @@ def makeStartTag(tagName: str, lineNumber: int, attrs: dict[str, str] | None = N
 
 @dataclass(slots=True)
 class SelfClosedTag(ParserNode):
-    """An HTML void element or self-closed SVG/MathML tag node."""
+    """An HTML void element or self-closed SVG/MathML tag node wrapping a pre-built `Element`."""
 
     tag: str
-    attrs: t.SafeAttrDict = field(default_factory=dict)
-    classes: set[str] = field(default_factory=set)
-    _el: Element | None = field(default=None, repr=False)
+    _el: Element = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._el = Element.newEmpty(self.tag)
 
     @classmethod
     def fromElement(
@@ -560,14 +471,12 @@ class SelfClosedTag(ParserNode):
         start: int = 0,
         end: int = 0,
     ) -> t.Self:
-        """Fast-path constructor wrapping a pre-built `Element` without allocating empty `attrs`/`classes`."""
+        """Fast-path constructor wrapping a pre-built `Element`."""
         node = object.__new__(cls)
         node.s = s
         node.start = start
         node.end = end
         node.tag = el._tag
-        node.attrs = _EMPTY_SAFE_ATTRS
-        node.classes = _EMPTY_CLASSES
         node._el = el
         return node
 
@@ -580,14 +489,7 @@ class SelfClosedTag(ParserNode):
 
     def getAttr(self, name: str) -> str | None:
         """Return the unescaped value of attribute `name`, or `None` if absent."""
-        if self._el is not None:
-            return self._el.get(name)
-        val = self.attrs.get(name)
-        if val is not None:
-            return unescapeHtml(val) if "&" in val else str(val)
-        if name == "class" and self.classes:
-            return " ".join(sorted(self.classes))
-        return None
+        return self._el.get(name)
 
 
 @dataclass(slots=True)
@@ -744,14 +646,9 @@ def escapeHTML(text: str) -> str:
     return text.replace("&", "&#38;").replace("<", "&#60;")
 
 
-def escapeAttr(text: str) -> t.SafeAttrStr:
+def escapeAttr(text: str) -> str:
     """Escape `&` and `"` as numeric character references for double-quoted HTML attributes."""
-    return t.SafeAttrStr(text.replace("&", "&#38;").replace('"', "&#34;"))
-
-
-def unescapeAttr(text: t.SafeAttrStr | t.EmptyLiteralStr) -> str:
-    """Reverse `escapeAttr` by decoding `&#34;` and `&#38;`."""
-    return str(text.replace("&#34;", '"').replace("&#38;", "&"))
+    return text.replace("&", "&#38;").replace('"', "&#34;")
 
 
 _TAG_CONTEXT_REQS: dict[str, tuple[str, ...]] = {
@@ -924,15 +821,8 @@ class TagStack:
             entry = object.__new__(TagStackEntry)
             entry.startTag = node
             el = node._el
-            if el is not None:
-                isOp = tag in self.opaqueTags or (el.rareBs is not None and "bs-opaque" in el.rareBs)
-                isPr = tag == "pre" and el.classes is not None and "prod" in el.classes
-            else:
-                isOp = tag in self.opaqueTags or "bs-opaque" in node.attrs
-                isPr = tag == "pre" and (
-                    "prod" in node.classes
-                    or ("class" in node.attrs and "prod" in unescapeAttr(node.attrs["class"]).split())
-                )
+            isOp = tag in self.opaqueTags or (el.rareBs is not None and "bs-opaque" in el.rareBs)
+            isPr = tag == "pre" and el.classes is not None and "prod" in el.classes
             entry.isOpaque = isOp
             entry.isProd = isPr
             tags.append(entry)
@@ -1232,14 +1122,8 @@ class TagStackEntry:
         st = self.startTag
         tag = st.tag
         el = st._el
-        if el is not None:
-            self.isOpaque = tag in opaqueTags or (el.rareBs is not None and "bs-opaque" in el.rareBs)
-            self.isProd = tag == "pre" and el.classes is not None and "prod" in el.classes
-        else:
-            self.isOpaque = tag in opaqueTags or "bs-opaque" in st.attrs
-            self.isProd = tag == "pre" and (
-                "prod" in st.classes or ("class" in st.attrs and "prod" in unescapeAttr(st.attrs["class"]).split())
-            )
+        self.isOpaque = tag in opaqueTags or (el.rareBs is not None and "bs-opaque" in el.rareBs)
+        self.isProd = tag == "pre" and el.classes is not None and "prod" in el.classes
 
     @property
     def name(self) -> str:

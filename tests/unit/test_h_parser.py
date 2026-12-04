@@ -9,7 +9,16 @@ from bikeshed.h.parser.html import _NON_SHORTCUT_ATTRS, ATTR_SHORTCUTS, canonica
 from bikeshed.h.parser.indents import IndentChecker, consumeIndentAt, scanLineIndent
 from bikeshed.h.parser.main import initialDocumentParse, parseText, parseTitle, strFromNodes
 from bikeshed.h.parser.metadata import extractMetadata
-from bikeshed.h.parser.nodes import EndTag, RawText, SafeText, StartTag, TagStack, TagStackEntry, escapeAttr, sortAttrs
+from bikeshed.h.parser.nodes import (
+    EndTag,
+    RawText,
+    SafeText,
+    StartTag,
+    TagStack,
+    TagStackEntry,
+    buildElementFromRawAttrs,
+    sortAttrs,
+)
 from bikeshed.h.parser.parser import _INLINE_MODE_TABLE, _getInlineMode, parseInlineNodes
 from bikeshed.h.parser.stream import ParseConfig, Stream
 from bikeshed.h.parser.treebuilder import buildDocument
@@ -66,15 +75,16 @@ class TestStreamAndTagStack(unittest.TestCase):
         self.assertEqual(str(SafeText(text="a < b & c")), "a &#60; b &#38; c")
 
         # sortAttrs orders bs-line-number first, class last, others alphabetical
-        tag = StartTag(
-            tag="div",
-            attrs={
-                "z": escapeAttr("1"),
-                "a": escapeAttr("2"),
-                "bs-line-number": escapeAttr("7"),
-                "class": escapeAttr("b a"),
-            },
-            classes={"b", "a"},
+        tag = StartTag.fromElement(
+            buildElementFromRawAttrs(
+                "div",
+                {
+                    "z": "1",
+                    "a": "2",
+                    "bs-line-number": "7",
+                    "class": "b a",
+                },
+            ),
         )
         self.assertEqual(
             list(sortAttrs(tag)),
@@ -86,7 +96,9 @@ class TestStreamAndTagStack(unittest.TestCase):
         self.assertFalse(stack.inOpaqueElement())
         self.assertFalse(stack.inProdElement())
 
-        stack.pushEntry(TagStackEntry(StartTag(tag="pre", classes={"prod"}), stack.opaqueTags))
+        preTag = StartTag(tag="pre")
+        preTag.addClass("prod")
+        stack.pushEntry(TagStackEntry(preTag, stack.opaqueTags))
         self.assertTrue(stack.inOpaqueElement())
         self.assertTrue(stack.inProdElement())
         stack.popEntry()

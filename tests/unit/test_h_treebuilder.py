@@ -4,7 +4,7 @@ from __future__ import annotations
 import io
 import unittest
 
-from bikeshed import h, t
+from bikeshed import h
 from bikeshed import messages as m
 from bikeshed.h.parser.main import nodesFromHtml
 from bikeshed.h.parser.nodes import (
@@ -17,6 +17,7 @@ from bikeshed.h.parser.nodes import (
     SafeText,
     SelfClosedTag,
     StartTag,
+    buildElementFromRawAttrs,
 )
 from bikeshed.h.parser.stream import ParseConfig, Stream
 from bikeshed.h.parser.treebuilder import (
@@ -54,17 +55,19 @@ class TestUnescapeAndElementFromNode(unittest.TestCase):
     def test_elementFromNode_namespace_stripping_entities_and_line_info(self) -> None:
         cfg = ParseConfig(rawHtml=False, context="sample.bs")
         s = Stream("<div>", config=cfg, startLine=10)
-        node = StartTag(
+        node = StartTag.fromElement(
+            buildElementFromRawAttrs(
+                "a",
+                {
+                    "xlink:href": "https://example.com?a=1&amp;b=2",
+                    "class": "foo bar",
+                    "bs-lt": "my &lt;term&apos;",
+                    "bs-custom": "v&quot;1",
+                },
+            ),
             s=s,
             start=0,
             end=5,
-            tag="a",
-            attrs={
-                "xlink:href": t.SafeAttrStr("https://example.com?a=1&amp;b=2"),
-                "class": t.SafeAttrStr("foo bar"),
-                "bs-lt": t.SafeAttrStr("my &lt;term&apos;"),
-                "bs-custom": t.SafeAttrStr("v&quot;1"),
-            },
         )
         el = _elementFromNode(node)
         self.assertEqual(el.get("href"), "https://example.com?a=1&b=2")
@@ -96,10 +99,14 @@ class TestUnescapeAndElementFromNode(unittest.TestCase):
             [
                 ("bs-line-number", "1:1 of reuse.bs"),
                 ("bs-parse-context", "reuse.bs"),
-                ("data-z", "1&#38;2"),
+                ("data-z", "1&2"),
                 ("id", "x"),
                 ("class", "a b"),
             ],
+        )
+        self.assertEqual(
+            str(divNode),
+            '<div bs-line-number="1:1 of reuse.bs" bs-parse-context="reuse.bs" data-z="1&#38;2" id="x" class="a b">',
         )
 
         # Building two independent documents from the same parsed node list must clone attached pre-built Elements.
@@ -147,7 +154,7 @@ class TestTreeBuilderDocumentAndFragment(unittest.TestCase):
         # Pure whitespace text stays in <head>; non-whitespace transitions to <body>.
         _, head, body = buildDocument(
             [
-                SelfClosedTag(tag="meta", attrs={"charset": t.SafeAttrStr("utf-8")}),
+                SelfClosedTag.fromElement(h.Element("meta", {"charset": "utf-8"})),
                 RawText(text="   \n  "),
                 RawText(text="Hello world"),
             ],
