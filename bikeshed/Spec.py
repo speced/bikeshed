@@ -350,9 +350,13 @@ class Spec:
             boilerplate.addStatusSection(self)
             boilerplate.addCGHeader(self)
             if boilerplate.isCGRedesign(self):
+                # Each block brings fill containers of its own -- the header box
+                # its status blocks, the foot its join links -- so the index has
+                # to be rebuilt before whatever fills them next.
                 self.fillContainers = boilerplate.locateFillContainers(self)
                 boilerplate.addCGStatusBlocks(self)
                 boilerplate.addCGFoot(self)
+                self.fillContainers = boilerplate.locateFillContainers(self)
             boilerplate.addLogo(self)
             boilerplate.addCopyright(self)
             boilerplate.addSpecMetadataSection(self)

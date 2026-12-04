@@ -166,7 +166,8 @@ def addStatusSection(doc: t.SpecT) -> None:
 # The CG assets style sheets and scripts
 CG_ASSETS_BASE = "https://incubation.w3.org/assets/specs-2026/"
 CG_ASSETS_STYLES = ("css/base.css", "css/cg-spec.css", "css/dark.css")
-CG_ASSETS_SCRIPTS = ("js/cg-fixup.js", "js/dark.js", "js/cg-metadata.js")
+# Only cg-metadata.js is deferred as it relies on specific elements being loaded
+CG_ASSETS_SCRIPTS = (("js/cg-fixup.js", False), ("js/dark.js", False), ("js/cg-metadata.js", True))
 
 
 def isCGRedesign(doc: t.SpecT) -> bool:
@@ -182,8 +183,11 @@ def addCGAssets(doc: t.SpecT) -> None:
             attrs["class"] = "dark-mode"
             attrs["media"] = "(prefers-color-scheme: dark)"
         doc.head.appendChild(h.E.link(attrs))
-    for path in CG_ASSETS_SCRIPTS:
-        doc.head.appendChild(h.E.script({"src": CG_ASSETS_BASE + path, "defer": ""}))
+    for path, defer in CG_ASSETS_SCRIPTS:
+        attrs = {"src": CG_ASSETS_BASE + path}
+        if defer:
+            attrs["defer"] = ""
+        doc.body.appendChild(h.E.script(attrs))
 
 
 def addCGStatusBlocks(doc: t.SpecT) -> None:
@@ -1173,7 +1177,12 @@ def htmlFromMd(md: MetadataT, otherMd: MetadataT, doc: t.SpecT) -> t.ElementT:
     # Turns canonical and "other" metadata
     # into a <dl>, per Metadata Order.
 
-    dl = h.E.dl({"bs-line-number": "[auto-generated spec-metadata block]"})
+    attrs = {"bs-line-number": "[auto-generated spec-metadata block]"}
+    if isCGRedesign(doc):
+        # The redesign lays the people out in a grid, as the header box's other
+        # description list is.
+        attrs["class"] = "grid"
+    dl = h.E.dl(attrs)
     for key in doc.md.metadataOrder:
         if key == "*":
             # Do all the non-explicit non-custom keys
