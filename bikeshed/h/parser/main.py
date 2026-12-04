@@ -72,9 +72,6 @@ def initialDocumentParse(
         if indentChecker is not None:
             indentChecker.checkNodes(nodes)
         nodes.extend(closeOpenElements(s))
-        # Legacy non-block mode always appends a trailing newline when any nodes were emitted.
-        if nodes:
-            nodes.append(RawText(text="\n"))
     return nodes
 
 
