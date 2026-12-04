@@ -1248,6 +1248,7 @@ def _parseIterable(
         # Intentional: async_iterable arguments take the enclosing interface as `parent`
         # (not the IterableMember) so Bikeshed's `data-dfn-for` matches widlparser's
         # `Interface` scoping (e.g. Streams spec `async_iterable<...>(optional ...)`).
+        # This might be a bug inherited from widlparser, though...
         args = _parseArgumentList(stream, parent, allowEmpty=True)
         if args is None or kinds[stream.pos] != TOK_PUNCT or texts[stream.pos] != ")":
             return None
