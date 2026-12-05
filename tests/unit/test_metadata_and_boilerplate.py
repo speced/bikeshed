@@ -962,5 +962,129 @@ class TestCGRedesign(unittest.TestCase):
         self.assertIn("Join WICG", joinBox.textContent())
 
 
+class TestDataReplaceWith(unittest.TestCase):
+    """Covers `data-replace-with` boilerplate containers that unwrap after filling."""
+
+    def test_custom_boilerplate_inside_dl_unwraps_cleanly(self) -> None:
+        bs = """<pre class='metadata'>
+Title: Replace With Test
+Shortname: replace-test
+Level: 1
+Status: DREAM
+Abstract: Test
+Editor: Example Editor
+</pre>
+<dl boilerplate="cg-join">
+  <dd><a href="https://example.com/about">Learn</a></dd>
+  <dd><a href="https://example.com/join">Join</a></dd>
+</dl>
+<section id="get-involved">
+<dl id="involved-list">
+  <dt>Feedback</dt>
+  <dd><a href="https://example.com/issues">GitHub</a></dd>
+  <dt>Join the group</dt>
+  <div data-replace-with="cg-join"></div>
+</dl>
+</section>
+<div id="empty-wrap"><div data-replace-with="never-filled"></div></div>
+<div id="fallback-wrap"><div data-replace-with="kept-fallback"><p>Default text</p></div></div>
+"""
+        doc, console = _preprocessSpec(bs)
+        with doc:
+            self.assertEqual(console, "")
+            dl = h.find("#involved-list", doc)
+            assert dl is not None
+            childTags = [el.tag for el in dl.childElements()]
+            self.assertEqual(childTags, ["dt", "dd", "dt", "dd", "dd"])
+            self.assertIsNone(h.find("[data-replace-with]", doc))
+
+            # Empty unfilled `data-replace-with` wrapper is removed entirely.
+            emptyWrap = h.find("#empty-wrap", doc)
+            assert emptyWrap is not None
+            self.assertEqual(list(emptyWrap.childElements()), [])
+
+            # Unfilled wrapper with fallback content unwraps to leave only the fallback children.
+            fallbackWrap = h.find("#fallback-wrap", doc)
+            assert fallbackWrap is not None
+            self.assertEqual([el.tag for el in fallbackWrap.childElements()], ["p"])
+            self.assertEqual(fallbackWrap.textContent().strip(), "Default text")
+
+    def test_suppressed_boilerplate_and_slim_build_artifact(self) -> None:
+        bs = """<pre class='metadata'>
+Title: Replace With Options
+Shortname: replace-opts
+Level: 1
+Status: DREAM
+Abstract: Test
+Editor: Example Editor
+Boilerplate: suppressed-box off
+Slim Build Artifact: yes
+</pre>
+<div boilerplate="suppressed-box"><p>Should be removed</p></div>
+<div boilerplate="kept-box"><p>Should remain</p></div>
+<div id="host">
+  <div data-replace-with="suppressed-box"><p>Fallback</p></div>
+  <div data-replace-with="kept-box"></div>
+</div>
+"""
+        doc, console = _preprocessSpec(bs)
+        with doc:
+            self.assertEqual(console, "")
+            host = h.find("#host", doc)
+            assert host is not None
+            # Suppressed container and its content are gone; kept container unwrapped even with slim build artifact.
+            self.assertEqual([el.tag for el in host.childElements()], ["p"])
+            self.assertEqual(host.textContent().strip(), "Should remain")
+
+    def test_nested_replace_with_document_order_and_conflict_warning(self) -> None:
+        bs = """<pre class='metadata'>
+Title: Replace With Edge Cases
+Shortname: replace-edge
+Level: 1
+Status: DREAM
+Abstract: Test
+Editor: Example Editor
+</pre>
+<div boilerplate="nested-outer"><div data-replace-with="nested-inner"></div></div>
+<div boilerplate="nested-inner"><p>Inner content</p></div>
+<div id="nested-host"><div data-replace-with="nested-outer"></div></div>
+<div boilerplate="ordered-slot"><p>First wins</p></div>
+<div id="order-host">
+  <div data-replace-with="ordered-slot"></div>
+  <div data-fill-with="ordered-slot"></div>
+</div>
+<div id="conflict-host">
+  <div data-fill-with="both-slot" data-replace-with="other-slot"></div>
+</div>
+<div boilerplate="both-slot"><p>Kept wrapper</p></div>
+"""
+        doc, console = _preprocessSpec(bs)
+        with doc:
+            # Conflict warns and ignores data-replace-with (keeping the data-fill-with wrapper).
+            self.assertIn("both data-fill-with and data-replace-with", console)
+            conflictHost = h.find("#conflict-host", doc)
+            assert conflictHost is not None
+            fillEl = h.find('[data-fill-with="both-slot"]', conflictHost)
+            assert fillEl is not None
+            self.assertIsNone(fillEl.get("data-replace-with"))
+            self.assertEqual(fillEl.textContent().strip(), "Kept wrapper")
+
+            # Nested `data-replace-with` containers both unwrap cleanly.
+            nestedHost = h.find("#nested-host", doc)
+            assert nestedHost is not None
+            self.assertEqual([el.tag for el in nestedHost.childElements()], ["p"])
+            self.assertEqual(nestedHost.textContent().strip(), "Inner content")
+
+            # Document order is preserved across `data-replace-with` and `data-fill-with`:
+            # `ordered-slot` fills the earlier `data-replace-with` container, which then unwraps.
+            orderHost = h.find("#order-host", doc)
+            assert orderHost is not None
+            orderChildren = list(orderHost.childElements())
+            self.assertEqual([el.tag for el in orderChildren], ["p", "div"])
+            self.assertEqual(orderChildren[0].textContent().strip(), "First wins")
+            self.assertEqual(orderChildren[1].get("data-fill-with"), "ordered-slot")
+            self.assertEqual(orderChildren[1].textContent().strip(), "")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -428,6 +428,7 @@ class Spec:
             highlight.addSyntaxHighlighting(self)
         with self.timer.phase("processDocument: boilerplate & references"):
             boilerplate.addBikeshedBoilerplate(self)
+            boilerplate.unwrapReplaceContainers(self)
             boilerplate.addDarkmodeIndicators(self)
             fingerprinting.addTrackingVector(self)
             links.fixIntraDocumentReferences(self)
