@@ -166,8 +166,7 @@ def addStatusSection(doc: t.SpecT) -> None:
 # The CG assets style sheets and scripts
 CG_ASSETS_BASE = "https://incubation.w3.org/assets/specs-2026/"
 CG_ASSETS_STYLES = ("css/base.css", "css/cg-spec.css", "css/dark.css")
-# Only cg-metadata.js is deferred as it relies on specific elements being loaded
-CG_ASSETS_SCRIPTS = (("js/cg-fixup.js", False), ("js/dark.js", False), ("js/cg-metadata.js", True))
+CG_ASSETS_SCRIPTS = ("js/cg-fixup.js", "js/dark.js", "js/cg-metadata.js")
 
 
 def isCGRedesign(doc: t.SpecT) -> bool:
@@ -183,11 +182,8 @@ def addCGAssets(doc: t.SpecT) -> None:
             attrs["class"] = "dark-mode"
             attrs["media"] = "(prefers-color-scheme: dark)"
         doc.head.appendChild(h.E.link(attrs))
-    for path, defer in CG_ASSETS_SCRIPTS:
-        attrs = {"src": CG_ASSETS_BASE + path}
-        if defer:
-            attrs["defer"] = ""
-        doc.body.appendChild(h.E.script(attrs))
+    for path in CG_ASSETS_SCRIPTS:
+        doc.head.appendChild(h.E.script({"src": CG_ASSETS_BASE + path, "defer": ""}))
 
 
 def addCGStatusBlocks(doc: t.SpecT) -> None:

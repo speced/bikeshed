@@ -348,15 +348,14 @@ class Spec:
             boilerplate.addFavicon(self)
             boilerplate.addSpecVersion(self)
             boilerplate.addStatusSection(self)
-            boilerplate.addCGHeader(self)
             if boilerplate.isCGRedesign(self):
-                # Each block brings fill containers of its own -- the header box
-                # its status blocks, the foot its join links -- so the index has
-                # to be rebuilt before whatever fills them next.
-                self.fillContainers = boilerplate.locateFillContainers(self)
-                boilerplate.addCGStatusBlocks(self)
+                # The header box and foot bring fill containers of their own
+                # (status blocks, spec-metadata, join links), so rebuild the
+                # index once before filling them.
+                boilerplate.addCGHeader(self)
                 boilerplate.addCGFoot(self)
                 self.fillContainers = boilerplate.locateFillContainers(self)
+                boilerplate.addCGStatusBlocks(self)
             boilerplate.addLogo(self)
             boilerplate.addCopyright(self)
             boilerplate.addSpecMetadataSection(self)
