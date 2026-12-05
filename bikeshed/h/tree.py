@@ -17,6 +17,7 @@ INDEXED_ATTRS: frozenset[str] = frozenset(
         "data-lt",
         "data-md",
         "data-noexport",
+        "data-replace-with",
         "rel",
         "scoped",
     },

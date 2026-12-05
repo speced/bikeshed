@@ -3,9 +3,10 @@ from __future__ import annotations
 import datetime
 import io
 import unittest
+from collections import defaultdict
 from unittest import mock
 
-from bikeshed import InputSource, Spec, boilerplate, fingerprinting, h, metadata, retrieve, t
+from bikeshed import InputSource, Spec, boilerplate, doctypes, fingerprinting, h, metadata, repository, retrieve, t
 from bikeshed import messages as m
 from bikeshed.h.dom import E
 from bikeshed.h.tree import DocumentIndex, Element
@@ -773,6 +774,316 @@ class TestTrackingVector(unittest.TestCase):
         assert titleEl is not None
         self.assertEqual(titleEl.textContent(), 'Custom <script>alert("xss")</script>.')
         self.assertIn("&lt;script&gt;", h.innerHTML(titleEl))
+
+
+class TestCGRedesign(unittest.TestCase):
+    """Covers W3C Community Group spec redesign (CG-LIVING / CG-SNAPSHOT) behavior."""
+
+    def _makeDoc(self, statusName: str = "CG-LIVING", groupName: str = "WICG") -> tuple[object, Element, Element]:
+        org = doctypes.Org("W3C")
+        group = doctypes.Group(groupName, privSec=False, org=org, type="cg")
+        status = doctypes.Status(statusName, statusName, org=org)
+        dt = doctypes.Doctype(org=org, group=group, status=status)
+
+        root = Element("html")
+        DocumentIndex(root, building=False)
+        head = Element("head")
+        body = Element("body")
+        root.appendChild(head, body)
+
+        md = metadata.MetadataManager()
+        md.hasMetadata = True
+        md.addData("Title", "Test CG Spec")
+        md.addData("Shortname", "test-cg")
+        md.addData("Status", statusName)
+        md.addData("Editor", "Current Editor")
+        md.addData("Abstract", "Test abstract.")
+        md.addData("Date", "2026-12-04")
+
+        class _Doc:
+            def __init__(self) -> None:
+                self.document = root
+                self.head = head
+                self.body = body
+                self.doctype = dt
+                self.md = md
+                self.macros: t.DefaultDict[str, str] = defaultdict(str)
+                self.fillContainers: t.FillContainersT = defaultdict(list)
+                self.indentInfo = None
+                self.inputSource = InputSource.StringInputSource("", sourceName="<unit-test>")
+
+        return _Doc(), head, body
+
+    def test_add_cg_assets(self) -> None:
+        for statusName in ("CG-LIVING", "CG-SNAPSHOT"):
+            doc, head, body = self._makeDoc(statusName)
+            boilerplate.addCGAssets(doc)  # type: ignore[arg-type]
+
+            links = list(head.iterElements("link"))
+            self.assertEqual(
+                [el.get("href") for el in links],
+                [
+                    "https://incubation.w3.org/assets/specs-2026/css/base.css",
+                    "https://incubation.w3.org/assets/specs-2026/css/cg-spec.css",
+                    "https://incubation.w3.org/assets/specs-2026/css/dark.css",
+                ],
+            )
+            self.assertEqual(links[2].get("class"), "dark-mode")
+            self.assertEqual(links[2].get("media"), "(prefers-color-scheme: dark)")
+
+            scripts = list(head.iterElements("script"))
+            self.assertEqual(
+                [(el.get("src"), el.get("defer")) for el in scripts],
+                [
+                    ("https://incubation.w3.org/assets/specs-2026/js/cg-fixup.js", ""),
+                    ("https://incubation.w3.org/assets/specs-2026/js/dark.js", ""),
+                    ("https://incubation.w3.org/assets/specs-2026/js/cg-metadata.js", ""),
+                ],
+            )
+            self.assertEqual(list(body.iterElements("script")), [])
+
+        nonCgDoc, head, body = self._makeDoc("CG-DRAFT")
+        boilerplate.addCGAssets(nonCgDoc)  # type: ignore[arg-type]
+        self.assertEqual(list(head.iterElements("link")), [])
+        self.assertEqual(list(head.iterElements("script")), [])
+        self.assertEqual(list(body.iterElements("script")), [])
+
+    def test_metadata_order_default_and_explicit_override(self) -> None:
+        # Default for CG-LIVING and CG-SNAPSHOT restricts to Editor / Former Editor.
+        for statusName in ("CG-LIVING", "CG-SNAPSHOT"):
+            doc, _, _ = self._makeDoc(statusName)
+            doc.md.computeImplicitMetadata(doc)  # type: ignore[attr-defined]
+            self.assertEqual(doc.md.metadataOrder, ["Editor", "Former Editor"])  # type: ignore[attr-defined]
+
+        # Explicit `Metadata Order: *, !*` must not be clobbered by the default.
+        docExplicit, _, _ = self._makeDoc("CG-LIVING")
+        docExplicit.md.addData("Metadata Order", "*, !*")  # type: ignore[attr-defined]
+        docExplicit.md.computeImplicitMetadata(docExplicit)  # type: ignore[attr-defined]
+        self.assertEqual(docExplicit.md.metadataOrder, ["*", "!*"])  # type: ignore[attr-defined]
+
+        # Non-CG status keeps the standard default.
+        docEd, _, _ = self._makeDoc("ED")
+        docEd.md.computeImplicitMetadata(docEd)  # type: ignore[attr-defined]
+        self.assertEqual(docEd.md.metadataOrder, ["*", "!*"])  # type: ignore[attr-defined]
+
+    def test_html_from_md_grid_class_and_former_editors(self) -> None:
+        doc, _, _ = self._makeDoc("CG-LIVING")
+        doc.md.computeImplicitMetadata(doc)  # type: ignore[attr-defined]
+        mdEntries: dict[str, list[t.NodeT | None]] = {
+            "This version": [E.a({"href": "https://example.com"}, "https://example.com")],
+            "Editor": [E.dd({}, "Current Editor")],
+            "Former Editor": [E.dd({}, "Past Editor")],
+        }
+        dl = boilerplate.htmlFromMd(mdEntries, {}, doc)  # type: ignore[arg-type]
+        self.assertTrue(dl.hasClass("grid"))
+        self.assertEqual([dt.textContent() for dt in dl.iterElements("dt")], ["Editor:", "Former Editor:"])
+
+        docEd, _, _ = self._makeDoc("ED")
+        docEd.md.computeImplicitMetadata(docEd)  # type: ignore[attr-defined]
+        dlEd = boilerplate.htmlFromMd(mdEntries, {}, docEd)  # type: ignore[arg-type]
+        self.assertFalse(dlEd.hasClass("grid"))
+
+    def test_cg_macros_and_issues_url_validation(self) -> None:
+        # 1. Explicit Issue Tracking wins over Repository.
+        doc1, _, _ = self._makeDoc("CG-LIVING")
+        doc1.md.addData("Repository", "w3c/test-cg")  # type: ignore[attr-defined]
+        doc1.md.addData("Issue Tracking", "Tracker https://bugs.example.com/test-cg")  # type: ignore[attr-defined]
+        doc1.md.computeImplicitMetadata(doc1)  # type: ignore[attr-defined]
+        doc1.md.fillTextMacros(doc1.macros, doc1)  # type: ignore[attr-defined]
+        self.assertEqual(doc1.macros["cg-snapshots-index"], "https://incubation.w3.org/specs/test-cg/snapshots/")  # type: ignore[attr-defined]
+        self.assertEqual(doc1.macros["cg-snapshot-address"], "https://incubation.w3.org/specs/test-cg-20261204/")  # type: ignore[attr-defined]
+        self.assertEqual(doc1.macros["cg-issues-url"], "https://bugs.example.com/test-cg")  # type: ignore[attr-defined]
+
+        # 2. GitHub Repository auto-populates Issue Tracking URL.
+        doc2, _, _ = self._makeDoc("CG-LIVING")
+        doc2.md.addData("Repository", "w3c/test-cg")  # type: ignore[attr-defined]
+        doc2.md.computeImplicitMetadata(doc2)  # type: ignore[attr-defined]
+        doc2.md.fillTextMacros(doc2.macros, doc2)  # type: ignore[attr-defined]
+        self.assertEqual(doc2.macros["cg-issues-url"], "https://github.com/w3c/test-cg/issues/")  # type: ignore[attr-defined]
+
+        # 3. Non-GitHub Repository (or disabled repository-issue-tracking) falls back to repository.url.
+        doc3, _, _ = self._makeDoc("CG-SNAPSHOT")
+        doc3.md.repository = repository.Repository(url="https://code.example.com/test-cg")  # type: ignore[attr-defined]
+        doc3.md.computeImplicitMetadata(doc3)  # type: ignore[attr-defined]
+        doc3.md.fillTextMacros(doc3.macros, doc3)  # type: ignore[attr-defined]
+        self.assertEqual(doc3.macros["cg-issues-url"], "https://code.example.com/test-cg")  # type: ignore[attr-defined]
+
+        # 4. Missing both Issue Tracking and Repository leaves macro unset and warns on draft/snapshot.
+        doc4, _, _ = self._makeDoc("CG-LIVING")
+        doc4.md.computeImplicitMetadata(doc4)  # type: ignore[attr-defined]
+        doc4.md.fillTextMacros(doc4.macros, doc4)  # type: ignore[attr-defined]
+        self.assertNotIn("cg-issues-url", doc4.macros)  # type: ignore[attr-defined]
+        buf4 = io.StringIO()
+        with m.newMessageState(fh=buf4, printMode="plain", dieOn="nothing", printOn="everything"):
+            doc4.md.validate(doc4)  # type: ignore[attr-defined]
+        self.assertIn("CG-ISSUES-URL", buf4.getvalue())
+
+        # 5. Unmaintained CG-LIVING and `Boilerplate: cg-foot off` do not warn when cg-issues-url is absent.
+        for extraKey, extraVal in (("CG Maturity", "unmaintained"), ("Boilerplate", "cg-foot off")):
+            docOk, _, _ = self._makeDoc("CG-LIVING")
+            docOk.md.addData(extraKey, extraVal)  # type: ignore[attr-defined]
+            docOk.md.computeImplicitMetadata(docOk)  # type: ignore[attr-defined]
+            docOk.md.fillTextMacros(docOk.macros, docOk)  # type: ignore[attr-defined]
+            bufOk = io.StringIO()
+            with m.newMessageState(fh=bufOk, printMode="plain", dieOn="nothing", printOn="everything"):
+                docOk.md.validate(docOk)  # type: ignore[attr-defined]
+            self.assertEqual(bufOk.getvalue(), "")
+
+    def test_cg_fill_containers_single_rebuild_fills_status_and_join(self) -> None:
+        doc, _, body = self._makeDoc("CG-LIVING")
+        body.appendChild(
+            E.div({"data-fill-with": "cg-header"}),
+            E.dl({"bs-boilerplate": "cg-join"}, E.dd({}, "Join WICG")),
+            E.div({"data-fill-with": "cg-foot"}),
+        )
+        doc.fillContainers = boilerplate.locateFillContainers(doc)  # type: ignore[attr-defined,arg-type]
+
+        fakeIncludes = {
+            "cg-header-CG-LIVING": '<div data-fill-with="cg-status-blocks"></div>',
+            "cg-foot-draft": '<div data-fill-with="cg-join"></div>',
+            "cg-status-blocks-draft": "<p>Living spec notice</p>",
+        }
+        with mock.patch.object(
+            retrieve,
+            "retrieveBoilerplateFile",
+            side_effect=lambda _doc, name: fakeIncludes[name],
+        ):
+            boilerplate.addCGHeader(doc)  # type: ignore[arg-type]
+            boilerplate.addCGFoot(doc)  # type: ignore[arg-type]
+            doc.fillContainers = boilerplate.locateFillContainers(doc)  # type: ignore[attr-defined,arg-type]
+            boilerplate.addCGStatusBlocks(doc)  # type: ignore[arg-type]
+        boilerplate.addCustomBoilerplate(doc)  # type: ignore[arg-type]
+
+        statusBox = h.find('[data-fill-with="cg-status-blocks"]', body)
+        joinBox = h.find('[data-fill-with="cg-join"]', body)
+        assert statusBox is not None
+        assert joinBox is not None
+        self.assertIn("Living spec notice", statusBox.textContent())
+        self.assertIn("Join WICG", joinBox.textContent())
+
+
+class TestDataReplaceWith(unittest.TestCase):
+    """Covers `data-replace-with` boilerplate containers that unwrap after filling."""
+
+    def test_custom_boilerplate_inside_dl_unwraps_cleanly(self) -> None:
+        bs = """<pre class='metadata'>
+Title: Replace With Test
+Shortname: replace-test
+Level: 1
+Status: DREAM
+Abstract: Test
+Editor: Example Editor
+</pre>
+<dl boilerplate="cg-join">
+  <dd><a href="https://example.com/about">Learn</a></dd>
+  <dd><a href="https://example.com/join">Join</a></dd>
+</dl>
+<section id="get-involved">
+<dl id="involved-list">
+  <dt>Feedback</dt>
+  <dd><a href="https://example.com/issues">GitHub</a></dd>
+  <dt>Join the group</dt>
+  <div data-replace-with="cg-join"></div>
+</dl>
+</section>
+<div id="empty-wrap"><div data-replace-with="never-filled"></div></div>
+<div id="fallback-wrap"><div data-replace-with="kept-fallback"><p>Default text</p></div></div>
+"""
+        doc, console = _preprocessSpec(bs)
+        with doc:
+            self.assertEqual(console, "")
+            dl = h.find("#involved-list", doc)
+            assert dl is not None
+            childTags = [el.tag for el in dl.childElements()]
+            self.assertEqual(childTags, ["dt", "dd", "dt", "dd", "dd"])
+            self.assertIsNone(h.find("[data-replace-with]", doc))
+
+            # Empty unfilled `data-replace-with` wrapper is removed entirely.
+            emptyWrap = h.find("#empty-wrap", doc)
+            assert emptyWrap is not None
+            self.assertEqual(list(emptyWrap.childElements()), [])
+
+            # Unfilled wrapper with fallback content unwraps to leave only the fallback children.
+            fallbackWrap = h.find("#fallback-wrap", doc)
+            assert fallbackWrap is not None
+            self.assertEqual([el.tag for el in fallbackWrap.childElements()], ["p"])
+            self.assertEqual(fallbackWrap.textContent().strip(), "Default text")
+
+    def test_suppressed_boilerplate_and_slim_build_artifact(self) -> None:
+        bs = """<pre class='metadata'>
+Title: Replace With Options
+Shortname: replace-opts
+Level: 1
+Status: DREAM
+Abstract: Test
+Editor: Example Editor
+Boilerplate: suppressed-box off
+Slim Build Artifact: yes
+</pre>
+<div boilerplate="suppressed-box"><p>Should be removed</p></div>
+<div boilerplate="kept-box"><p>Should remain</p></div>
+<div id="host">
+  <div data-replace-with="suppressed-box"><p>Fallback</p></div>
+  <div data-replace-with="kept-box"></div>
+</div>
+"""
+        doc, console = _preprocessSpec(bs)
+        with doc:
+            self.assertEqual(console, "")
+            host = h.find("#host", doc)
+            assert host is not None
+            # Suppressed container and its content are gone; kept container unwrapped even with slim build artifact.
+            self.assertEqual([el.tag for el in host.childElements()], ["p"])
+            self.assertEqual(host.textContent().strip(), "Should remain")
+
+    def test_nested_replace_with_document_order_and_conflict_warning(self) -> None:
+        bs = """<pre class='metadata'>
+Title: Replace With Edge Cases
+Shortname: replace-edge
+Level: 1
+Status: DREAM
+Abstract: Test
+Editor: Example Editor
+</pre>
+<div boilerplate="nested-outer"><div data-replace-with="nested-inner"></div></div>
+<div boilerplate="nested-inner"><p>Inner content</p></div>
+<div id="nested-host"><div data-replace-with="nested-outer"></div></div>
+<div boilerplate="ordered-slot"><p>First wins</p></div>
+<div id="order-host">
+  <div data-replace-with="ordered-slot"></div>
+  <div data-fill-with="ordered-slot"></div>
+</div>
+<div id="conflict-host">
+  <div data-fill-with="both-slot" data-replace-with="other-slot"></div>
+</div>
+<div boilerplate="both-slot"><p>Kept wrapper</p></div>
+"""
+        doc, console = _preprocessSpec(bs)
+        with doc:
+            # Conflict warns and ignores data-replace-with (keeping the data-fill-with wrapper).
+            self.assertIn("both data-fill-with and data-replace-with", console)
+            conflictHost = h.find("#conflict-host", doc)
+            assert conflictHost is not None
+            fillEl = h.find('[data-fill-with="both-slot"]', conflictHost)
+            assert fillEl is not None
+            self.assertIsNone(fillEl.get("data-replace-with"))
+            self.assertEqual(fillEl.textContent().strip(), "Kept wrapper")
+
+            # Nested `data-replace-with` containers both unwrap cleanly.
+            nestedHost = h.find("#nested-host", doc)
+            assert nestedHost is not None
+            self.assertEqual([el.tag for el in nestedHost.childElements()], ["p"])
+            self.assertEqual(nestedHost.textContent().strip(), "Inner content")
+
+            # Document order is preserved across `data-replace-with` and `data-fill-with`:
+            # `ordered-slot` fills the earlier `data-replace-with` container, which then unwraps.
+            orderHost = h.find("#order-host", doc)
+            assert orderHost is not None
+            orderChildren = list(orderHost.childElements())
+            self.assertEqual([el.tag for el in orderChildren], ["p", "div"])
+            self.assertEqual(orderChildren[0].textContent().strip(), "First wins")
+            self.assertEqual(orderChildren[1].get("data-fill-with"), "ordered-slot")
+            self.assertEqual(orderChildren[1].textContent().strip(), "")
 
 
 if __name__ == "__main__":

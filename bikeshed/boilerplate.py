@@ -122,7 +122,7 @@ def getFillContainer(tag: str, doc: t.SpecT, default: bool = False) -> t.Element
     indicates that this is a "default on" section,
     and will be appended to <body> unless explicitly suppressed.
     Otherwise,
-    it'll only be appended if explicitly requested with a data-fill-with attribute.
+    it'll only be appended if explicitly requested with a data-fill-with or data-replace-with attribute.
     """
 
     # If you've explicitly suppressed that section, don't do anything
@@ -1173,7 +1173,12 @@ def htmlFromMd(md: MetadataT, otherMd: MetadataT, doc: t.SpecT) -> t.ElementT:
     # Turns canonical and "other" metadata
     # into a <dl>, per Metadata Order.
 
-    dl = h.E.dl({"bs-line-number": "[auto-generated spec-metadata block]"})
+    attrs = {"bs-line-number": "[auto-generated spec-metadata block]"}
+    if isCGRedesign(doc):
+        # The redesign lays the people out in a grid, as the header box's other
+        # description list is.
+        attrs["class"] = "grid"
+    dl = h.E.dl(attrs)
     for key in doc.md.metadataOrder:
         if key == "*":
             # Do all the non-explicit non-custom keys
@@ -1342,6 +1347,31 @@ def correctFrontMatter(doc: t.SpecT) -> None:
 
 def locateFillContainers(doc: t.SpecT) -> t.FillContainersT:
     fillContainers = defaultdict(list)
-    for el in h.findByAttr(doc, "data-fill-with"):
-        fillContainers[t.cast(str, el.get("data-fill-with"))].append(el)
+    replaceEls = h.findByAttr(doc, "data-replace-with", ordered=False)
+    if not replaceEls:
+        for el in h.findByAttr(doc, "data-fill-with"):
+            fillContainers[t.cast(str, el.get("data-fill-with"))].append(el)
+        return fillContainers
+    combined: dict[t.ElementT, str] = {}
+    for el in h.findByAttr(doc, "data-fill-with", ordered=False):
+        combined[el] = t.cast(str, el.get("data-fill-with"))
+    for el in replaceEls:
+        if el in combined:
+            m.warn(
+                "Element has both data-fill-with and data-replace-with attributes; ignoring data-replace-with.",
+                el=el,
+            )
+            el.removeAttr("data-replace-with")
+            continue
+        combined[el] = t.cast(str, el.get("data-replace-with"))
+    idx = doc.document.index
+    orderedEls = idx.sortInDocumentOrder(combined) if idx is not None else list(combined)
+    for el in orderedEls:
+        fillContainers[combined[el]].append(el)
     return fillContainers
+
+
+def unwrapReplaceContainers(doc: t.SpecT) -> None:
+    for el in h.findByAttr(doc, "data-replace-with", ordered=False):
+        if el.parent is not None and el is not doc.head and el is not doc.body:
+            el.replaceWithContents()

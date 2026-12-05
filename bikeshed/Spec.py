@@ -348,11 +348,14 @@ class Spec:
             boilerplate.addFavicon(self)
             boilerplate.addSpecVersion(self)
             boilerplate.addStatusSection(self)
-            boilerplate.addCGHeader(self)
             if boilerplate.isCGRedesign(self):
+                # The header box and foot bring fill containers of their own
+                # (status blocks, spec-metadata, join links), so rebuild the
+                # index once before filling them.
+                boilerplate.addCGHeader(self)
+                boilerplate.addCGFoot(self)
                 self.fillContainers = boilerplate.locateFillContainers(self)
                 boilerplate.addCGStatusBlocks(self)
-                boilerplate.addCGFoot(self)
             boilerplate.addLogo(self)
             boilerplate.addCopyright(self)
             boilerplate.addSpecMetadataSection(self)
@@ -425,6 +428,7 @@ class Spec:
             highlight.addSyntaxHighlighting(self)
         with self.timer.phase("processDocument: boilerplate & references"):
             boilerplate.addBikeshedBoilerplate(self)
+            boilerplate.unwrapReplaceContainers(self)
             boilerplate.addDarkmodeIndicators(self)
             fingerprinting.addTrackingVector(self)
             links.fixIntraDocumentReferences(self)

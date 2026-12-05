@@ -202,6 +202,12 @@ class MetadataManager:
         ):
             self.issues.append(("GitHub", self.repository.formatIssueUrl()))
 
+        if doc.doctype.status.name in ("CG-LIVING", "CG-SNAPSHOT") and "Metadata Order" not in self.manuallySetKeys:
+            # The redesign's header box names only the people. Everything else
+            # bikeshed would list there -- this version, issue tracking -- is
+            # either elsewhere in the box or not part of it at all.
+            self.metadataOrder = ["Editor", "Former Editor"]
+
         self.expires = canonicalizeExpiryDate(self.date, self.expires)
 
         # for TR document, defaults to TR
@@ -263,6 +269,16 @@ class MetadataManager:
         if errors:
             m.die("Not all required metadata was provided:\n" + "\n".join(errors))
             return False
+
+        if (
+            doc.doctype.status.name in ("CG-LIVING", "CG-SNAPSHOT")
+            and "cg-foot" in self.boilerplate
+            and (doc.doctype.status.name == "CG-SNAPSHOT" or (self.cgMaturity or "draft") != "unmaintained")
+            and "cg-issues-url" not in doc.macros
+        ):
+            m.warn(
+                "Neither 'Issue Tracking' nor 'Repository' is set; the [CG-ISSUES-URL] text macro will not be defined.",
+            )
         return True
 
     def fillTextMacros(self, macros: t.DefaultDict[str, str], doc: t.SpecT) -> None:
@@ -331,11 +347,16 @@ class MetadataManager:
                 )
             macros["cg-transferred-to"] = self.cgTransferredTo or "Another organization"
             shortname = self.displayShortname or ""
-            group = doc.doctype.group.name.lower()
-            macros["cg-snapshots-index"] = f"https://incubation.w3.org/groups/{group}/specs/#{shortname}"
+            macros["cg-snapshots-index"] = f"https://incubation.w3.org/specs/{shortname}/snapshots/"
             macros["cg-snapshot-address"] = (
                 f"https://incubation.w3.org/specs/{shortname}-{self.date.strftime('%Y%m%d')}/"
             )
+            # Where "Get involved" sends feedback. The repository itself is the
+            # fallback for a spec with no issue tracker.
+            if self.issues:
+                macros["cg-issues-url"] = self.issues[0][1]
+            elif self.repository:
+                macros["cg-issues-url"] = self.repository.url
         if self.TR:
             macros["latest"] = self.TR
         if self.abstract:
