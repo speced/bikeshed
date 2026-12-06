@@ -404,6 +404,56 @@ Initial: alpha
                 assert el is not None
                 self.assertEqual(h.findByTag(el, "a"), [])
 
+    def test_css_production_grammar_quoted_literals(self) -> None:
+        body = """
+<pre id=q-pre class=prod>
+'||' | '&&' | '&amp;&amp;' | '&&=' | '{2}' | '{1, 3}' | '#{1, 3}' | '|=' | '*=' | '+'? | '||'? | '&lt;||' | don't | won't
+</pre>
+
+<xmp id=q-xmp class=prod>
+'||' | '&&' | '&&=' | '{2}' | '{1, 3}' | '#{1, 3}' | '|=' | '*=' | '+'? | '||'? | ''foo'' | ''bar'' | don't | won't
+</xmp>
+
+```prod
+'||' | '{2}' | '|=' | '||'?
+```
+
+<pre class=propdef>
+Name: quoted-prop
+Value: '||' | '|=' | '{2}' | '+'? | <<'quoted-prop'>> || auto
+Initial: auto
+Applies to: all elements
+Inherited: no
+Percentages: n/a
+Computed value: specified keyword
+Animation type: discrete
+</pre>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertEqual(console, "")
+        with doc:
+            qPre = h.find("#q-pre", doc)
+            assert qPre is not None
+            preLinks = [a.textContent() for a in h.findByTag(qPre, "a") if a.get("data-link-type") == "grammar"]
+            self.assertEqual(preLinks, ["|"] * 9 + ["?", "|", "?", "|", "|", "|"])
+
+            qXmp = h.find("#q-xmp", doc)
+            assert qXmp is not None
+            xmpLinks = [a.textContent() for a in h.findByTag(qXmp, "a") if a.get("data-link-type") == "grammar"]
+            self.assertEqual(xmpLinks, ["|"] * 8 + ["?", "|", "?", "|", "|", "|", "|"])
+
+            fenced = [el for el in h.findAll("pre.prod", doc) if el.get("id") not in ("q-pre", "q-xmp")]
+            self.assertEqual(len(fenced), 1)
+            fencedLinks = [a.textContent() for a in h.findByTag(fenced[0], "a") if a.get("data-link-type") == "grammar"]
+            self.assertEqual(fencedLinks, ["|", "|", "|", "?"])
+
+            td = h.find("td.prod", doc)
+            assert td is not None
+            tdGrammar = [a.textContent() for a in h.findByTag(td, "a") if a.get("data-link-type") == "grammar"]
+            self.assertEqual(tdGrammar, ["|", "|", "|", "?", "|", "||"])
+            tdProps = [a.textContent() for a in h.findByTag(td, "a") if a.get("data-link-type") == "property"]
+            self.assertEqual(tdProps, ["<'quoted-prop'>"])
+
     def test_css_production_range_normalization_and_errors(self) -> None:
         body = """
 <<integer [1,10]>>

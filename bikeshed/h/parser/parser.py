@@ -1063,6 +1063,10 @@ def parseNode(
                 if inA:
                     _dieAutolinkInA("a CSS property autolink ('foo')", s, start)
                 return propdescRes
+        if inProd and not s.openEls._tagCounts.get("a", 0):
+            litRes = css.parseCSSProductionLiteral(s, start)
+            if isOk(litRes):
+                return litRes
         return Err(start)
 
     if first1 == "[":
