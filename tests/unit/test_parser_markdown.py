@@ -582,6 +582,43 @@ class TestMarkdownCodeCommentsAndEscapes(unittest.TestCase):
             ],
         )
 
+    def test_inline_code_spans_and_prod_preserve_opacity(self) -> None:
+        src = textwrap.dedent(
+            """\
+            `it's` and ``don't`` and `foo`'s and <<it's>>
+
+            [`it's`](https://example.com) and [`foo`'s](https://example.com)
+
+            [=foo|`it's`=] and [=foo|`foo`'s=]
+
+            * `list's` and `item`'s
+
+            <pre class=prod><<it's>> and 'don't'</pre>
+
+            <xmp class=prod><'it's'> | 'don't'</xmp>
+
+            ```prod
+            <'it's'> | 'don't'
+            ```
+            """,
+        )
+        body, console = _parseMd(src, css=True)
+        self.assertEqual(console, "")
+        codes = [el.textContent() for el in h.findByTag(body, "code")]
+        self.assertEqual(codes, ["it's", "don't", "foo", "it's", "foo", "it's", "foo", "list's", "item"])
+        ps = [p.textContent().strip() for p in h.findByTag(body, "p")]
+        self.assertEqual(
+            ps,
+            [
+                "it's and don't and foo’s and <it's>",
+                "it's and foo’s",
+                "it's and foo’s",
+                "list's and item’s",
+            ],
+        )
+        pres = [el.textContent().strip() for el in h.findByTag(body, "pre")]
+        self.assertEqual(pres, ["<it's> and 'don't'", "<'it's'> | 'don't'", "<'it's'> | 'don't'"])
+
     def test_html_comments_stripped_without_breaking_paragraphs(self) -> None:
         src = textwrap.dedent(
             """\

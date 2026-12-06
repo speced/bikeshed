@@ -252,6 +252,7 @@ def parseInlineNodes(
     metadataSpans = s.metadataSpans
     cfg = s.config
     cssEnabled = cfg.css
+    cfgInOpaque = cfg.inOpaque
     cfgInProd = cfg.inProd
     mdInline = cfg.markdownInline
     algoEnabled = cfg.algorithm
@@ -269,7 +270,7 @@ def parseInlineNodes(
     directParentContainers = _DIRECT_PARENT_CONTAINERS
     tagContextReqs = _TAG_CONTEXT_REQS
 
-    inOpaque = openEls._opaqueCount > 0
+    inOpaque = cfgInOpaque or openEls._opaqueCount > 0
     inProd = cssEnabled and (cfgInProd or openEls._prodCount > 0)
     stopLine, startSet, scanSearch = _resolveInlineScanMode(inOpaque, inProd, mdInline, stopAtNewline, s=s, pos=i)
 
@@ -346,7 +347,7 @@ def parseInlineNodes(
                                     openEls._opaqueCount -= 1
                                 if entry.isProd:
                                     openEls._prodCount -= 1
-                                newOpaque = openEls._opaqueCount > 0
+                                newOpaque = cfgInOpaque or openEls._opaqueCount > 0
                                 newProd = cssEnabled and (cfgInProd or openEls._prodCount > 0)
                                 if newOpaque != inOpaque or newProd != inProd:
                                     inOpaque = newOpaque
@@ -361,7 +362,7 @@ def parseInlineNodes(
                                     )
                         else:
                             openEls.update(endNode)
-                            newOpaque = openEls._opaqueCount > 0
+                            newOpaque = cfgInOpaque or openEls._opaqueCount > 0
                             newProd = cssEnabled and (cfgInProd or openEls._prodCount > 0)
                             if newOpaque != inOpaque or newProd != inProd:
                                 inOpaque = newOpaque
@@ -449,7 +450,7 @@ def parseInlineNodes(
                                     )
                         else:
                             openEls.update(st)
-                            newOpaque = openEls._opaqueCount > 0
+                            newOpaque = cfgInOpaque or openEls._opaqueCount > 0
                             newProd = cssEnabled and (cfgInProd or openEls._prodCount > 0)
                             if newOpaque != inOpaque or newProd != inProd:
                                 inOpaque = newOpaque
@@ -567,7 +568,6 @@ def parseInlineNodes(
 
             val, nextI, _ = res
             if isinstance(val, list):
-                wasOpaque = inOpaque
                 nVal = len(val)
                 # Fast path for balanced inline autolink/shorthand wrappers (e.g. [<a>, text, </a>] or
                 # [<code>, <a>, text, </a>, </code>]): net stack delta is 0, so only verifyDirectParent
@@ -589,7 +589,10 @@ def parseInlineNodes(
                     ):
                         openEls.verifyDirectParent(val[0].tag, val[0])
                     midNode: RawText = RawText.fromSafeText(val[1]) if type(val[1]) is SafeText else val[1]  # type: ignore[assignment]
-                    if not inOpaque:
+                    el0 = val[0]._el
+                    if not (
+                        inOpaque or val[0].tag in opaqueTags or (el0.rareBs is not None and "bs-opaque" in el0.rareBs)
+                    ):
                         if minIndent > 0 and "\n" in midNode.text and midNode.s is s:
                             midNode.text = _stripIndentAfterNewlines(midNode.text, indent, minIndent)
                         if "'" in midNode.text:
@@ -626,7 +629,15 @@ def parseInlineNodes(
                     ):
                         openEls.verifyDirectParent("code", val[0])
                     midNode = RawText.fromSafeText(val[2]) if type(val[2]) is SafeText else val[2]  # type: ignore[assignment]
-                    if not inOpaque:
+                    el0 = val[0]._el
+                    el1 = val[1]._el
+                    if not (
+                        inOpaque
+                        or "code" in opaqueTags
+                        or "a" in opaqueTags
+                        or (el0.rareBs is not None and "bs-opaque" in el0.rareBs)
+                        or (el1.rareBs is not None and "bs-opaque" in el1.rareBs)
+                    ):
                         if minIndent > 0 and "\n" in midNode.text and midNode.s is s:
                             midNode.text = _stripIndentAfterNewlines(midNode.text, indent, minIndent)
                         if "'" in midNode.text:
@@ -644,29 +655,19 @@ def parseInlineNodes(
                     lastNode = val[4]
                     i = nextI
                     continue
-                s.observeNodes(val)
-                newOpaque = openEls._opaqueCount > 0
-                newProd = cssEnabled and (cfgInProd or openEls._prodCount > 0)
-                if newOpaque != inOpaque or newProd != inProd:
-                    inOpaque = newOpaque
-                    inProd = newProd
-                    stopLine, startSet, scanSearch = _resolveInlineScanMode(
-                        inOpaque,
-                        inProd,
-                        mdInline,
-                        stopAtNewline,
-                        s=s,
-                        pos=i,
-                    )
                 # Macro expansions are parsed in a child Stream, so `val[0].s is not s` identifies them.
-                if onMacroNodes is not None and not wasOpaque and val and val[0].s is not None and val[0].s is not s:
+                if onMacroNodes is not None and not inOpaque and val and val[0].s is not None and val[0].s is not s:
                     onMacroNodes(val, s.col(i) == 1)
+                # Update `openEls` incrementally per item so opaque tags inside `val`
+                # (e.g. macro-expanded `<pre>` / `<code>` or `<xmp class=prod>`) suppress
+                # curlification and indent-stripping on their enclosed text.
+                itemOpaque = inOpaque
                 for item in val:
                     if type(item) is SafeText:
                         item = RawText.fromSafeText(item)
                     if type(item) is RawText:
                         nodeCanMerge = item.s is s and item.text.count("\n") == chars.count("\n", item.start, item.end)
-                        if not inOpaque:
+                        if not itemOpaque:
                             if minIndent > 0 and "\n" in item.text and item.s is s:
                                 item.text = _stripIndentAfterNewlines(item.text, indent, minIndent)
                             if "'" in item.text:
@@ -688,6 +689,10 @@ def parseInlineNodes(
                             heldLast = True
                             heldCanMerge = nodeCanMerge
                     else:
+                        it = type(item)
+                        if it is not EmphDelim and it is not Comment and it is not Doctype:
+                            openEls.update(item)
+                            itemOpaque = cfgInOpaque or openEls._opaqueCount > 0
                         if heldLast:
                             assert lastNode is not None
                             nodes.append(lastNode)
@@ -695,6 +700,19 @@ def parseInlineNodes(
                         lastNode = item
                         heldLast = False
                         heldCanMerge = False
+                newOpaque = cfgInOpaque or openEls._opaqueCount > 0
+                newProd = cssEnabled and (cfgInProd or openEls._prodCount > 0)
+                if newOpaque != inOpaque or newProd != inProd:
+                    inOpaque = newOpaque
+                    inProd = newProd
+                    stopLine, startSet, scanSearch = _resolveInlineScanMode(
+                        inOpaque,
+                        inProd,
+                        mdInline,
+                        stopAtNewline,
+                        s=s,
+                        pos=i,
+                    )
             elif type(val) is RawText or type(val) is SafeText:
                 rawItem: RawText = RawText.fromSafeText(val) if type(val) is SafeText else val  # type: ignore[assignment]
                 nodeCanMerge = rawItem.s is s and rawItem.text.count("\n") == chars.count(
@@ -727,7 +745,7 @@ def parseInlineNodes(
                 vt = type(val)
                 if vt is not EmphDelim and vt is not Comment and vt is not Doctype:
                     openEls.update(val)
-                    newOpaque = openEls._opaqueCount > 0
+                    newOpaque = cfgInOpaque or openEls._opaqueCount > 0
                     newProd = cssEnabled and (cfgInProd or openEls._prodCount > 0)
                     if newOpaque != inOpaque or newProd != inProd:
                         inOpaque = newOpaque

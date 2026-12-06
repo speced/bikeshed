@@ -26,6 +26,7 @@ def _parseDoc(
     idl: bool = True,
     biblio: bool = True,
     indent: int = 4,
+    opaqueElements: set[str] | None = None,
 ) -> tuple[Element, str]:
     cfg = ParseConfig(
         biblio=biblio,
@@ -40,6 +41,7 @@ def _parseDoc(
         markdownEscapes=markdownEscapes,
         indent=indent,
         macros=macros or {},
+        opaqueElements=opaqueElements or set(),
     )
     buf = io.StringIO()
     with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
@@ -534,6 +536,134 @@ Text Macro: Foobar invalid
         self.assertNotIn("unparsed-ignored", console)
         self.assertNotIn("MISSING_OPT", console)
         self.assertIn("recursed", console)
+
+    def test_macro_expanded_opaque_elements_preserve_opacity(self) -> None:
+        macros = {
+            "pre": "<pre id=m-pre>it's *not* bold</pre>",
+            "opaque": "<div id=m-op bs-opaque>don't *not* bold</div>",
+            "custom": "<my-opaque id=m-custom>can't</my-opaque>",
+            "code": "`won't`",
+            "openpre": "<pre id=m-open>open's",
+            "multipre": "<pre id=m-multi>line1\n    it's</pre>",
+        }
+        src = textwrap.dedent(
+            """\
+            Before it's [PRE] and after it's.
+
+            Inline <bs-macro name="PRE"></bs-macro> then it's.
+
+            [OPAQUE] and [CUSTOM] and [CODE] and it's.
+
+            Start [OPENPRE] still's</pre> done it's.
+
+            Fallback <bs-macro name="MISSING"><pre id=m-fb>fallback's</pre></bs-macro> after it's.
+
+            * [MULTIPRE]
+
+            {{Foo|it's}}
+            """,
+        )
+        body, console = _parseDoc(src, macros=macros, css=False, opaqueElements={"my-opaque"})
+        self.assertEqual(console, "")
+        pres = h.findAll("#m-pre", body)
+        self.assertEqual([el.textContent() for el in pres], ["it's *not* bold", "it's *not* bold"])
+        for el in pres:
+            self.assertEqual(h.findByTag(el, "em"), [])
+        op = h.find("#m-op", body)
+        assert op is not None
+        self.assertEqual(op.textContent(), "don't *not* bold")
+        self.assertEqual(h.findByTag(op, "em"), [])
+        custom = h.find("#m-custom", body)
+        assert custom is not None
+        self.assertEqual(custom.textContent(), "can't")
+        code = h.findFirstByTag(body, "code")
+        assert code is not None
+        self.assertEqual(code.textContent(), "won't")
+        openPre = h.find("#m-open", body)
+        assert openPre is not None
+        self.assertEqual(openPre.textContent(), "open's still's")
+        fb = h.find("#m-fb", body)
+        assert fb is not None
+        self.assertEqual(fb.textContent(), "fallback's")
+        multi = h.find("#m-multi", body)
+        assert multi is not None
+        self.assertEqual(multi.textContent(), "line1\n    it's")
+        # Surrounding prose outside opaque regions still curlifies.
+        text = body.textContent()
+        self.assertIn("Before it’s", text)
+        self.assertIn("and after it’s.", text)
+        self.assertIn("then it’s.", text)
+        self.assertIn("done it’s.", text)
+        self.assertIn("after it’s.", text)
+
+        # Custom `opaqueElements={"code"}` also protects 5-node `<code><a>...</a></code>` fast path.
+        bodyCodeOp, consoleCodeOp = _parseDoc("{{Foo|it's}} and it's", css=False, opaqueElements={"code"})
+        self.assertEqual(consoleCodeOp, "")
+        idlCode = h.findFirstByTag(bodyCodeOp, "code")
+        assert idlCode is not None
+        self.assertEqual(idlCode.textContent(), "it's")
+        self.assertIn("and it’s", bodyCodeOp.textContent())
+
+    def test_macros_inside_opaque_elements_inherit_opacity(self) -> None:
+        macros = {
+            "plain": "it's *bold* [=dfn=] {{IDL}} 'prop' [text](https://example.com) \\*",
+            "nested": "[PLAIN]",
+            "withtags": "<b>it's</b> <pre>inner's</pre> still's *raw*",
+            "prod": "<<foo>> | 'it's'",
+            "bsm": '<bs-macro name="PLAIN"></bs-macro>',
+        }
+        src = textwrap.dedent(
+            """\
+            <pre id=p1>[PLAIN]</pre>
+
+            <pre id=p2>[NESTED]</pre>
+
+            <div id=d1 bs-opaque>[PLAIN]</div>
+
+            <my-opaque id=c1>[PLAIN]</my-opaque>
+
+            <pre id=p3>[WITHTAGS]</pre>
+
+            <pre id=p4 class=prod>[PROD]</pre>
+
+            <pre id=p5>[BSM]</pre>
+
+            Outside [PLAIN]
+            """,
+        )
+        body, console = _parseDoc(src, macros=macros, css=True, opaqueElements={"my-opaque"})
+        self.assertEqual(console, "")
+        expectedPlain = "it's *bold* [=dfn=] {{IDL}} 'prop' [text](https://example.com) \\*"
+        for elId in ("p1", "p2", "d1", "c1"):
+            el = h.find(f"#{elId}", body)
+            assert el is not None
+            self.assertEqual(el.textContent(), expectedPlain)
+            self.assertEqual(h.findByTag(el, "a"), [])
+            self.assertEqual(h.findByTag(el, "em"), [])
+            self.assertEqual(h.findByTag(el, "code"), [])
+
+        p3 = h.find("#p3", body)
+        assert p3 is not None
+        self.assertEqual(p3.textContent(), "it's inner's still's *raw*")
+        self.assertEqual(len(h.findByTag(p3, "b")), 1)
+        self.assertEqual(h.findByTag(p3, "em"), [])
+
+        p4 = h.find("#p4", body)
+        assert p4 is not None
+        self.assertEqual(p4.textContent(), "<foo> | 'it's'")
+        p4Links = [(a.get("data-link-type"), a.textContent()) for a in h.findByTag(p4, "a")]
+        self.assertEqual(p4Links, [("type", "<foo>"), ("grammar", "|")])
+
+        p5 = h.find("#p5", body)
+        assert p5 is not None
+        self.assertEqual(len(h.findByTag(p5, "bs-macro")), 1)
+        self.assertEqual(p5.textContent(), "")
+
+        # Outside opaque elements, the same macro still parses inline markup and curlifies normally.
+        outsideP = h.findByTag(body, "p")[-1]
+        self.assertIn("Outside it’s", outsideP.textContent())
+        self.assertEqual(len(h.findByTag(outsideP, "em")), 1)
+        self.assertGreaterEqual(len(h.findByTag(outsideP, "a")), 3)
 
 
 class TestLinkShorthands(unittest.TestCase):

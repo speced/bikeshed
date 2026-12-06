@@ -104,6 +104,8 @@ class ParseConfig:
     # Parse strictly as plain HTML: disables shorthands, macros, attr shortcuts,
     # curly apostrophes, em-dashes, and synthetic bs-line-number attrs.
     rawHtml: bool = False
+    # Treat this stream's contents as inside an opaque element (inherited by `[MACRO]` substreams).
+    inOpaque: bool = False
     # Parse CSS production grammar symbols (active inside <pre class=prod> and propdef/descdef Value cells).
     inProd: bool = False
     # Maximum number of non-metadata characters to scan from the start of a document when extracting metadata blocks.
@@ -230,12 +232,16 @@ class Stream:
         depth: int | None = None,
     ) -> Stream:
         """Create a child stream inheriting this stream's config (with an updated `context` and incremented depth)."""
+        inOpaque = self.config.inOpaque
         inProd = self.config.inProd
-        # A shared `openEls` already tracks `_prodCount` dynamically; only a fresh `TagStack`
-        # (e.g. inline `[MACRO]` expansion inside `<pre class=prod>`) needs `config.inProd` copied.
-        if openEls is None and self.openEls.inProdElement() and not self.openEls.inTagContext("a"):
-            inProd = True
-        newConfig = dataclasses.replace(self.config, context=context, inProd=inProd)
+        # A shared `openEls` already tracks `_opaqueCount`/`_prodCount` dynamically; only a fresh `TagStack`
+        # (e.g. inline `[MACRO]` expansion inside `<pre>` or `<pre class=prod>`) needs these copied.
+        if openEls is None:
+            if self.openEls.inOpaqueElement():
+                inOpaque = True
+            if self.openEls.inProdElement() and not self.openEls.inTagContext("a"):
+                inProd = True
+        newConfig = dataclasses.replace(self.config, context=context, inOpaque=inOpaque, inProd=inProd)
         return Stream(
             chars,
             config=newConfig,
@@ -444,8 +450,8 @@ class Stream:
         return list(self.openEls.updateShorthandClose(self, i, startTag, sigils))
 
     def inOpaqueElement(self) -> bool:
-        """Return True if the parser is currently inside an opaque element (e.g. `pre`, `script`, `bs-opaque`)."""
-        return self.openEls.inOpaqueElement()
+        """Return True if the parser is currently inside an opaque element (`config.inOpaque`, `pre`, `script`, `bs-opaque`, etc.)."""
+        return self.config.inOpaque or self.openEls.inOpaqueElement()
 
     def inProdElement(self) -> bool:
         """Return True if CSS production grammar parsing is active (`config.inProd` or inside `<pre class=prod>`)."""

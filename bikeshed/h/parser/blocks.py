@@ -508,6 +508,7 @@ def parseParagraph(
     chars = s.chars
     length = s.length
     cfg = s.config
+    cfgInOpaque = cfg.inOpaque
     indent = cfg.indent
     openEls = s.openEls
     tags = openEls.tags
@@ -520,7 +521,7 @@ def parseParagraph(
     while i < length:
         if stopAtTagDepth is not None and len(tags) <= stopAtTagDepth:
             break
-        if indentChecker is not None and openEls._opaqueCount == 0:
+        if indentChecker is not None and not cfgInOpaque and openEls._opaqueCount == 0:
             indentChecker.checkLine(s, i)
         nl = chars.find("\n", i)
         lineEnd = length if nl == -1 else nl
@@ -1007,6 +1008,7 @@ def _parseInlineBlockLine(
     """Parse a non-opener logical line in inline/HTML mode and resolve Setext headings, paragraphs, or bare text."""
     # pylint: disable=protected-access,unidiomatic-typecheck
     openEls = s.openEls
+    cfgInOpaque = s.config.inOpaque
     tags = openEls.tags
     # Snapshot `<p>` state before inline parsing; if line 1 turns into a block (`<p>` or Setext heading),
     # `_autoClosePreLineParagraph()` uses this to close the prior `<p>` even if line 1 pushed inline tags.
@@ -1060,7 +1062,7 @@ def _parseInlineBlockLine(
         if classified is None:
             # e.g. <pre class=metadata> stripped to empty, or empty optional macro.
             nodes.extend(lineNodes)
-            if openEls._opaqueCount == 0:
+            if not cfgInOpaque and openEls._opaqueCount == 0:
                 nodes.append(_NEWLINE_NODE)
             return nextI, True, None
         if classified is _COMMENT_ONLY_LINE:
@@ -1071,7 +1073,7 @@ def _parseInlineBlockLine(
             _reportUnderIndented(s, lineStart, lineEnd, minIndent)
         if not isInlineStart(classified, state.blockElements):
             nodes.extend(lineNodes)
-            if openEls._opaqueCount == 0:
+            if not cfgInOpaque and openEls._opaqueCount == 0:
                 nodes.append(_NEWLINE_NODE)
             return nextI, False, None
 
@@ -1099,7 +1101,7 @@ def _parseInlineBlockLine(
         # Skip/validate any intervening comment/doctype lines and check indent on underline.
         scanI = nextI
         while scanI < afterUnderline:
-            if checkIndents and state.indentChecker is not None and openEls._opaqueCount == 0:
+            if checkIndents and state.indentChecker is not None and not cfgInOpaque and openEls._opaqueCount == 0:
                 state.indentChecker.checkLine(s, scanI)
             if (afterC := html.trySkipCommentOrDoctypeLine(s, scanI)) is not None:
                 scanI = afterC
@@ -1142,7 +1144,7 @@ def _parseInlineBlockLine(
         return afterParaI, False, pending
 
     nodes.extend(lineNodes)
-    if openEls._opaqueCount == 0:
+    if not cfgInOpaque and openEls._opaqueCount == 0:
         nodes.append(_NEWLINE_NODE)
     return nextI, False, None
 
@@ -1168,6 +1170,7 @@ def parseBlocks(
     chars = s.chars
     length = s.length
     cfg = s.config
+    cfgInOpaque = cfg.inOpaque
     indent = cfg.indent
     openEls = s.openEls
     tags = openEls.tags
@@ -1187,7 +1190,7 @@ def parseBlocks(
             pending = None
             i = p.nextI
             nodes.extend(p.lineNodes)
-            if openEls._opaqueCount == 0:
+            if not cfgInOpaque and openEls._opaqueCount == 0:
                 nodes.append(_NEWLINE_NODE)
             canStartParagraph = p.kind == "blank"
             if stopAtTagDepth is not None and len(tags) <= stopAtTagDepth:
@@ -1197,7 +1200,7 @@ def parseBlocks(
         if stopAtTagDepth is not None and len(tags) <= stopAtTagDepth:
             break
 
-        if openEls._opaqueCount > 0:
+        if cfgInOpaque or openEls._opaqueCount > 0:
             # An unclosed opaque element (e.g., opened inside a blockquote) must not
             # trigger Markdown block constructs until its closing tag is encountered.
             firstLineTrimmed = False
@@ -1209,7 +1212,7 @@ def parseBlocks(
                 onMacroNodes=onMacroNodes,
             )
             nodes.extend(lineNodes)
-            if openEls._opaqueCount == 0:
+            if not cfgInOpaque and openEls._opaqueCount == 0:
                 nodes.append(_NEWLINE_NODE)
             canStartParagraph = False
             continue
