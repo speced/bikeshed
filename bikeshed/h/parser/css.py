@@ -26,9 +26,9 @@ PROD_TYPE_RE = re.compile(
     (\S+)
     (?:\s+
         \[\s*
-        (-?(?:\d+[\w-]*|∞|[Ii]nfinity|&infin;|&\#8734;))\s*
+        ([-−]?(?:\d+[\w-]*|∞|[Ii]nfinity|&infin;|&\#8734;))\s*
         ,\s*
-        (-?(?:\d+[\w-]*|∞|[Ii]nfinity|&infin;|&\#8734;))\s*
+        ([-−]?(?:\d+[\w-]*|∞|[Ii]nfinity|&infin;|&\#8734;))\s*
         \]\s*
     )?$
     """,

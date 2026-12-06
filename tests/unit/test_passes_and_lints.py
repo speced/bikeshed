@@ -470,13 +470,21 @@ Animation type: discrete
 
 <<integer [-2, -1]>>
 
+<<integer [−2, −1]>>
+
 <<integer [-∞, 0]>>
 
+<<integer [−∞, 0]>>
+
 <<integer [-Infinity, 0]>>
+
+<<integer [−Infinity, 0]>>
 
 <<length [0, 10px]>>
 
 <<length [-20px, Infinity]>>
+
+<<length [−20px, Infinity]>>
 
 <<something [0, 20long-unit]>>
 
@@ -497,9 +505,13 @@ Animation type: discrete
                 "<integer [1,∞]>",
                 "<integer [-∞,1]>",
                 "<integer [-2,-1]>",
+                "<integer [-2,-1]>",
+                "<integer [-∞,0]>",
+                "<integer [-∞,0]>",
                 "<integer [-∞,0]>",
                 "<integer [-∞,0]>",
                 "<length [0,10px]>",
+                "<length [-20px,∞]>",
                 "<length [-20px,∞]>",
                 "<something [0,20long-unit]>",
                 "<integer [0,10]>",
