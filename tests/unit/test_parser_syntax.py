@@ -6,8 +6,9 @@ import unittest
 
 from bikeshed import InputSource, Spec, datablocks, h, retrieve
 from bikeshed import messages as m
+from bikeshed.h.parser import macros as parserMacros
 from bikeshed.h.parser.main import initialDocumentParse
-from bikeshed.h.parser.stream import ParseConfig
+from bikeshed.h.parser.stream import ParseConfig, Stream
 from bikeshed.h.parser.treebuilder import buildDocument
 from bikeshed.h.tree import Element
 
@@ -338,24 +339,24 @@ class TestMacros(unittest.TestCase):
 
     def test_text_macros_in_content_and_attributes(self) -> None:
         macros = {
-            "foo": "bar",
-            "foo-bar": "dashed",
-            "-foobar-": "dashed",
-            "rfc2119": "(macro)",
-            "nested": "[FOO]",
-            "escaped1": r"\[FOO]",
-            "escaped2": "&#x5b;FOO]",
-            "half1": "[F",
-            "half2": "OO]",
-            "recur": "[RECUR]",
-            "mutual1": "[MUTUAL2]",
-            "mutual2": "[MUTUAL1]",
-            "markup": "<em>hi</em>",
-            "markdown": "*foo* `bar`",
-            "specialchars": "\"'<>",
-            "attrlist": 'foo="foo" bar=bar baz',
-            "attrlistwithjunk": 'foo="foo" <em>bar</em>',
-            "nestedattrlist": '[ATTRLIST] qux="qux"',
+            "FOO": "bar",
+            "FOO-BAR": "dashed",
+            "-FOOBAR-": "dashed",
+            "RFC2119": "(macro)",
+            "NESTED": "[FOO]",
+            "ESCAPED1": r"\[FOO]",
+            "ESCAPED2": "&#x5b;FOO]",
+            "HALF1": "[F",
+            "HALF2": "OO]",
+            "RECUR": "[RECUR]",
+            "MUTUAL1": "[MUTUAL2]",
+            "MUTUAL2": "[MUTUAL1]",
+            "MARKUP": "<em>hi</em>",
+            "MARKDOWN": "*foo* `bar`",
+            "SPECIALCHARS": "\"'<>",
+            "ATTRLIST": 'foo="foo" bar=bar baz',
+            "ATTRLISTWITHJUNK": 'foo="foo" <em>bar</em>',
+            "NESTEDATTRLIST": '[ATTRLIST] qux="qux"',
         }
         src = textwrap.dedent(
             """\
@@ -444,7 +445,7 @@ Text Macro: Foobar invalid
             self.assertIn("Text Macro names must be all-caps and alphanumeric. Got 'Foobar'", consoleBad)
 
     def test_macros_in_opaque_blocks_with_and_without_bs_macros(self) -> None:
-        macros = {"replaceme": "REPLACED", "notamacro": "WRONG"}
+        macros = {"REPLACEME": "REPLACED", "NOTAMACRO": "WRONG"}
         src = textwrap.dedent(
             """\
             <pre id=pre1>[NOTAMACRO]</pre>
@@ -470,14 +471,14 @@ Text Macro: Foobar invalid
 
     def test_block_macros_fallbacks_optional_and_recursion(self) -> None:
         macros = {
-            "para": "A paragraph from block macro.",
-            "heading": "## Gen Sub ## {#gen-sub}",
-            "bullet": "* Bullet from macro",
-            "quote": "> Quote from macro",
-            "rule": "---",
-            "nested": '<bs-macro name="BULLET"></bs-macro>',
-            "recur": '<bs-macro name="RECUR"></bs-macro>',
-            "empty": "",
+            "PARA": "A paragraph from block macro.",
+            "HEADING": "## Gen Sub ## {#gen-sub}",
+            "BULLET": "* Bullet from macro",
+            "QUOTE": "> Quote from macro",
+            "RULE": "---",
+            "NESTED": '<bs-macro name="BULLET"></bs-macro>',
+            "RECUR": '<bs-macro name="RECUR"></bs-macro>',
+            "EMPTY": "",
         }
         src = textwrap.dedent(
             """\
@@ -539,12 +540,12 @@ Text Macro: Foobar invalid
 
     def test_macro_expanded_opaque_elements_preserve_opacity(self) -> None:
         macros = {
-            "pre": "<pre id=m-pre>it's *not* bold</pre>",
-            "opaque": "<div id=m-op bs-opaque>don't *not* bold</div>",
-            "custom": "<my-opaque id=m-custom>can't</my-opaque>",
-            "code": "`won't`",
-            "openpre": "<pre id=m-open>open's",
-            "multipre": "<pre id=m-multi>line1\n    it's</pre>",
+            "PRE": "<pre id=m-pre>it's *not* bold</pre>",
+            "OPAQUE": "<div id=m-op bs-opaque>don't *not* bold</div>",
+            "CUSTOM": "<my-opaque id=m-custom>can't</my-opaque>",
+            "CODE": "`won't`",
+            "OPENPRE": "<pre id=m-open>open's",
+            "MULTIPRE": "<pre id=m-multi>line1\n    it's</pre>",
         }
         src = textwrap.dedent(
             """\
@@ -606,11 +607,11 @@ Text Macro: Foobar invalid
 
     def test_macros_inside_opaque_elements_inherit_opacity(self) -> None:
         macros = {
-            "plain": "it's *bold* [=dfn=] {{IDL}} 'prop' [text](https://example.com) \\*",
-            "nested": "[PLAIN]",
-            "withtags": "<b>it's</b> <pre>inner's</pre> still's *raw*",
-            "prod": "<<foo>> | 'it's'",
-            "bsm": '<bs-macro name="PLAIN"></bs-macro>',
+            "PLAIN": "it's *bold* [=dfn=] {{IDL}} 'prop' [text](https://example.com) \\*",
+            "NESTED": "[PLAIN]",
+            "WITHTAGS": "<b>it's</b> <pre>inner's</pre> still's *raw*",
+            "PROD": "<<foo>> | 'it's'",
+            "BSM": '<bs-macro name="PLAIN"></bs-macro>',
         }
         src = textwrap.dedent(
             """\
@@ -665,18 +666,57 @@ Text Macro: Foobar invalid
         self.assertEqual(len(h.findByTag(outsideP, "em")), 1)
         self.assertGreaterEqual(len(h.findByTag(outsideP, "a")), 3)
 
+    def test_isMacroStart_and_uppercase_macro_storage(self) -> None:
+        for ch in ("A", "Z", "0", "9", "-"):
+            self.assertTrue(parserMacros.isMacroStart(Stream(ch, ParseConfig()), 0), ch)
+        for ch in ("a", "z", "É", "é", "\u0660", "=", "[", ""):
+            self.assertFalse(parserMacros.isMacroStart(Stream(ch, ParseConfig()), 0), ch)
+
+        # In opaque blocks, `\[LOWER]` doesn't trigger macro-escape stripping, while `\[UPPER]` does.
+        body, console = _parseDoc(r"<pre id=p>\[foo] \[FOO]</pre>", macros={"FOO": "bar"}, css=False)
+        self.assertEqual(console, "")
+        p = h.find("#p", body)
+        assert p is not None
+        self.assertEqual(p.textContent(), r"\[foo] [FOO]")
+
+        # Spec metadata canonicalizes all built-in and custom macro keys to uppercase.
+        bsText = """<pre class=metadata>
+Title: Macro Case
+Group: test
+Shortname: macro-case
+Level: 1
+Status: LS
+ED: http://example.com/macro-case
+Abstract: Test
+Editor: Example Editor
+Text Macro: CUSTOM-1 value1
+</pre>
+
+<p id=out>[TITLE] / [SHORTNAME] / [CUSTOM-1]</p>
+"""
+        doc, specConsole = _preprocessSpec(bsText)
+        self.assertEqual(specConsole, "")
+        with doc:
+            self.assertTrue(all(k == k.upper() for k in doc.macros))
+            self.assertEqual(doc.macros["TITLE"], "Macro Case")
+            self.assertEqual(doc.macros["SHORTNAME"], "macro-case")
+            self.assertEqual(doc.macros["CUSTOM-1"], "value1")
+            out = h.find("#out", doc)
+            assert out is not None
+            self.assertEqual(out.textContent(), "Macro Case / macro-case / value1")
+
 
 class TestLinkShorthands(unittest.TestCase):
     """Covers link-shorthands002, 003, 004."""
 
     def test_macros_in_autolinks_enabled_vs_disabled(self) -> None:
         src = "[=[MACRO]=] '[MACRO]' ''foo/[MACRO]'' {{[MACRO]}}"
-        bodyOn, consoleOn = _parseDoc(src, macros={"macro": "test"}, macrosInAutolinks=True)
+        bodyOn, consoleOn = _parseDoc(src, macros={"MACRO": "test"}, macrosInAutolinks=True)
         self.assertEqual(consoleOn, "")
         onLts = [el.bsLt for el in h.findAll("a, bs-link", bodyOn)]
         self.assertEqual(onLts, ["test", "test", "test", "test"])
 
-        bodyOff, consoleOff = _parseDoc(src, macros={"macro": "test"}, macrosInAutolinks=False)
+        bodyOff, consoleOff = _parseDoc(src, macros={"MACRO": "test"}, macrosInAutolinks=False)
         self.assertEqual(consoleOff, "")
         offLts = [el.bsLt for el in h.findAll("a, bs-link", bodyOff)]
         self.assertEqual(offLts, ["[MACRO]", "[MACRO]", "[MACRO]", "[MACRO]"])

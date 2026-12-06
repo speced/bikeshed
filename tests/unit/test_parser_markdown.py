@@ -709,7 +709,7 @@ class TestMarkdownEmphasis(unittest.TestCase):
         )
         body, console = _parseMd(
             src,
-            macros={"emph-macro": "*from macro*", "plain-macro": "plain"},
+            macros={"EMPH-MACRO": "*from macro*", "PLAIN-MACRO": "plain"},
         )
         self.assertEqual(console, "")
         byLabel = {}

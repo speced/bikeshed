@@ -1229,7 +1229,7 @@ def hashContents(el: t.ElementT) -> str:
 def replaceMacrosTextly(text: str, macros: t.Mapping[str, str], context: str) -> str:
     def macroReplacer(match: t.Match) -> str:
         fullText = match.group(0)
-        innerText = match.group(2).lower() or ""
+        innerText = match.group(2)
         optional = match.group(3) == "?"
         if fullText.startswith("\\"):
             return fullText[1:]
@@ -1245,7 +1245,7 @@ def replaceMacrosTextly(text: str, macros: t.Mapping[str, str], context: str) ->
         )
         return fullText
 
-    return re.sub(r"(\\|\[)?\[([A-Z\d-]*[A-Z][A-Z\d-]*)(\??)\]", macroReplacer, text)
+    return re.sub(r"(\\|\[)?\[([A-Z0-9-]*[A-Z][A-Z0-9-]*)(\??)\]", macroReplacer, text)
 
 
 def fixupIDs(doc: t.SpecT, els: t.Iterable[t.ElementT]) -> None:

@@ -274,7 +274,7 @@ class MetadataManager:
             doc.doctype.status.name in ("CG-LIVING", "CG-SNAPSHOT")
             and "cg-foot" in self.boilerplate
             and (doc.doctype.status.name == "CG-SNAPSHOT" or (self.cgMaturity or "draft") != "unmaintained")
-            and "cg-issues-url" not in doc.macros
+            and "CG-ISSUES-URL" not in doc.macros
         ):
             m.warn(
                 "Neither 'Issue Tracking' nor 'Repository' is set; the [CG-ISSUES-URL] text macro will not be defined.",
@@ -284,175 +284,175 @@ class MetadataManager:
     def fillTextMacros(self, macros: t.DefaultDict[str, str], doc: t.SpecT) -> None:
         # Fills up a set of text macros based on metadata.
         if self.title:
-            macros["title"] = h.parseTitle(
+            macros["TITLE"] = h.parseTitle(
                 self.title,
                 h.ParseConfig.fromSpec(doc, context="Title metadata"),
                 context="Title metadata",
             )
         if self.h1:
-            macros["spectitle"] = h.parseText(
+            macros["SPECTITLE"] = h.parseText(
                 self.h1,
                 h.ParseConfig.fromSpec(doc, context="H1 metadata"),
                 context="H1 metadata",
             )
         elif self.title:
-            macros["spectitle"] = h.parseText(
+            macros["SPECTITLE"] = h.parseText(
                 self.title,
                 h.ParseConfig.fromSpec(doc, context="Title metadata"),
                 context="Title metadata",
             )
         if self.displayShortname:
-            macros["shortname"] = self.displayShortname
+            macros["SHORTNAME"] = self.displayShortname
         if self.statusText:
-            macros["statustext"] = parsedTextFromRawLines(
+            macros["STATUSTEXT"] = parsedTextFromRawLines(
                 self.statusText,
                 doc=doc,
                 context="Status Text metadata",
             )
         else:
-            macros["statustext"] = ""
-        macros["level"] = str(self.level)
+            macros["STATUSTEXT"] = ""
+        macros["LEVEL"] = str(self.level)
         if self.displayVshortname:
-            macros["vshortname"] = self.displayVshortname
+            macros["VSHORTNAME"] = self.displayVshortname
         if doc.doctype.status.name == "FINDING" and doc.doctype.group:
-            macros["longstatus"] = f"Finding of the {doc.doctype.group.name}"
+            macros["LONGSTATUS"] = f"Finding of the {doc.doctype.group.name}"
         elif doc.doctype.status.name == "DRAFT-FINDING" and doc.doctype.group:
-            macros["longstatus"] = f"Draft Finding of the {doc.doctype.group.name}"
+            macros["LONGSTATUS"] = f"Draft Finding of the {doc.doctype.group.name}"
         elif doc.doctype.status:
-            macros["longstatus"] = doc.doctype.status.longName
+            macros["LONGSTATUS"] = doc.doctype.status.longName
         else:
-            macros["longstatus"] = ""
+            macros["LONGSTATUS"] = ""
         if doc.doctype.group.name == "W3C":
             if doc.doctype.status.name in ("LCWD", "FPWD"):
-                macros["status"] = "WD"
+                macros["STATUS"] = "WD"
             elif doc.doctype.status.name in ("NOTE-FPWD", "NOTE-WD"):
-                macros["status"] = "DNOTE"
+                macros["STATUS"] = "DNOTE"
             elif doc.doctype.status.name in ("WG-NOTE", "IG-NOTE"):
-                macros["status"] = "NOTE"
+                macros["STATUS"] = "NOTE"
             elif doc.doctype.status.name == "NOTE-ED":
-                macros["status"] = "ED"
+                macros["STATUS"] = "ED"
             elif doc.doctype.status:
-                macros["status"] = doc.doctype.status.name
+                macros["STATUS"] = doc.doctype.status.name
         elif doc.doctype.status:
-            macros["status"] = doc.doctype.status.name
+            macros["STATUS"] = doc.doctype.status.name
         if self.workStatus:
-            macros["workstatus"] = self.workStatus
+            macros["WORKSTATUS"] = self.workStatus
         if doc.doctype.status.name in ("CG-LIVING", "CG-SNAPSHOT"):
             maturity = self.cgMaturity or "draft"
-            macros["cg-maturity"] = maturity
-            macros["cg-maturity-label"] = maturity.capitalize()
+            macros["CG-MATURITY"] = maturity
+            macros["CG-MATURITY-LABEL"] = maturity.capitalize()
             if maturity == "transferred" and not self.cgTransferredTo:
                 m.warn(
                     "CG Maturity is 'transferred' but CG Transferred To is not set; the notice will not name an organization.",
                 )
-            macros["cg-transferred-to"] = self.cgTransferredTo or "Another organization"
+            macros["CG-TRANSFERRED-TO"] = self.cgTransferredTo or "Another organization"
             shortname = self.displayShortname or ""
-            macros["cg-snapshots-index"] = f"https://incubation.w3.org/specs/{shortname}/snapshots/"
-            macros["cg-snapshot-address"] = (
+            macros["CG-SNAPSHOTS-INDEX"] = f"https://incubation.w3.org/specs/{shortname}/snapshots/"
+            macros["CG-SNAPSHOT-ADDRESS"] = (
                 f"https://incubation.w3.org/specs/{shortname}-{self.date.strftime('%Y%m%d')}/"
             )
             # Where "Get involved" sends feedback. The repository itself is the
             # fallback for a spec with no issue tracker.
             if self.issues:
-                macros["cg-issues-url"] = self.issues[0][1]
+                macros["CG-ISSUES-URL"] = self.issues[0][1]
             elif self.repository:
-                macros["cg-issues-url"] = self.repository.url
+                macros["CG-ISSUES-URL"] = self.repository.url
         if self.TR:
-            macros["latest"] = self.TR
+            macros["LATEST"] = self.TR
         if self.abstract:
-            macros["abstract"] = parsedTextFromRawLines(
+            macros["ABSTRACT"] = parsedTextFromRawLines(
                 self.abstract,
                 doc=doc,
                 context="Abstract metadata",
             )
         elif self.noAbstract:
-            macros["abstract"] = ""
-        macros["year"] = str(self.date.year)
-        macros["date"] = self.date.strftime(f"{self.date.day} %B %Y")
-        macros["date-dmmy"] = self.date.strftime(f"{self.date.day} %B %Y")  # same as plain 'date'
-        macros["cdate"] = self.date.strftime("%Y%m%d")
-        macros["isodate"] = self.date.strftime("%Y-%m-%d")
-        macros["date-my"] = self.date.strftime("%b %Y")
-        macros["date-mmy"] = self.date.strftime("%B %Y")
+            macros["ABSTRACT"] = ""
+        macros["YEAR"] = str(self.date.year)
+        macros["DATE"] = self.date.strftime(f"{self.date.day} %B %Y")
+        macros["DATE-DMMY"] = self.date.strftime(f"{self.date.day} %B %Y")  # same as plain 'DATE'
+        macros["CDATE"] = self.date.strftime("%Y%m%d")
+        macros["ISODATE"] = self.date.strftime("%Y-%m-%d")
+        macros["DATE-MY"] = self.date.strftime("%b %Y")
+        macros["DATE-MMY"] = self.date.strftime("%B %Y")
         if isinstance(self.expires, date):
-            macros["expires"] = self.expires.strftime(f"{self.expires.day} %B %Y")
-            macros["expires-dmmy"] = self.expires.strftime(f"{self.expires.day} %B %Y")  # same as plain 'expires'
-            macros["cexpires"] = self.expires.strftime("%Y%m%d")
-            macros["isoexpires"] = self.expires.strftime("%Y-%m-%d")
-            macros["expires-my"] = self.expires.strftime("%b %Y")
-            macros["expires-mmy"] = self.expires.strftime("%B %Y")
+            macros["EXPIRES"] = self.expires.strftime(f"{self.expires.day} %B %Y")
+            macros["EXPIRES-DMMY"] = self.expires.strftime(f"{self.expires.day} %B %Y")  # same as plain 'EXPIRES'
+            macros["CEXPIRES"] = self.expires.strftime("%Y%m%d")
+            macros["ISOEXPIRES"] = self.expires.strftime("%Y-%m-%d")
+            macros["EXPIRES-MY"] = self.expires.strftime("%b %Y")
+            macros["EXPIRES-MMY"] = self.expires.strftime("%B %Y")
         if self.deadline:
-            macros["deadline"] = self.deadline.strftime(f"{self.deadline.day} %B %Y")
-            macros["isodeadline"] = self.deadline.strftime("%Y-%m-%d")
+            macros["DEADLINE"] = self.deadline.strftime(f"{self.deadline.day} %B %Y")
+            macros["ISODEADLINE"] = self.deadline.strftime("%Y-%m-%d")
         if doc.doctype.org.name == "W3C" and "Date" in doc.doctype.status.requires:
             status_name = doc.doctype.status.name
             if status_name == "NOTE-WD":
                 status_name = "DNOTE"
-            macros["version"] = (
-                f"https://www.w3.org/TR/{macros['year']}/{status_name}-{macros['vshortname']}-{macros['cdate']}/"
+            macros["VERSION"] = (
+                f"https://www.w3.org/TR/{macros['YEAR']}/{status_name}-{macros['VSHORTNAME']}-{macros['CDATE']}/"
             )
-            macros["history"] = f"https://www.w3.org/standards/history/{self.displayVshortname}/"
+            macros["HISTORY"] = f"https://www.w3.org/standards/history/{self.displayVshortname}/"
         elif self.ED:
-            macros["version"] = self.ED
+            macros["VERSION"] = self.ED
         if self.warning and len(self.warning) >= 2:
-            macros["replacedby"] = self.warning[1]
+            macros["REPLACEDBY"] = self.warning[1]
         if self.warning and len(self.warning) >= 3:
-            macros["snapshotid"] = self.warning[2]
+            macros["SNAPSHOTID"] = self.warning[2]
         if self.warning and len(self.warning) >= 4:
-            macros["snapshoturl"] = self.warning[3]
+            macros["SNAPSHOTURL"] = self.warning[3]
         if self.logo:
-            macros["logo"] = self.logo
+            macros["LOGO"] = self.logo
         if self.repository:
-            macros["repository"] = self.repository.name or _t("Unnamed Repo")
-            macros["repositoryurl"] = self.repository.url
+            macros["REPOSITORY"] = self.repository.name or _t("Unnamed Repo")
+            macros["REPOSITORYURL"] = self.repository.url
         if self.mailingList:
-            macros["mailinglist"] = self.mailingList
+            macros["MAILINGLIST"] = self.mailingList
         if self.mailingListArchives:
-            macros["mailinglistarchives"] = self.mailingListArchives
+            macros["MAILINGLISTARCHIVES"] = self.mailingListArchives
         if doc.doctype.org.name == "W3C":
             statusName = doc.doctype.status.name
             if statusName == "FPWD":
-                macros["w3c-stylesheet-url"] = "https://www.w3.org/StyleSheets/TR/2021/W3C-WD"
-                macros["w3c-status-url"] = "https://www.w3.org/standards/types/#FPWD"
+                macros["W3C-STYLESHEET-URL"] = "https://www.w3.org/StyleSheets/TR/2021/W3C-WD"
+                macros["W3C-STATUS-URL"] = "https://www.w3.org/standards/types/#FPWD"
             elif statusName in ("NOTE-FPWD", "NOTE-WD"):
-                macros["w3c-stylesheet-url"] = "https://www.w3.org/StyleSheets/TR/2021/W3C-DNOTE"
-                macros["w3c-status-url"] = "https://www.w3.org/standards/types/#DNOTE"
+                macros["W3C-STYLESHEET-URL"] = "https://www.w3.org/StyleSheets/TR/2021/W3C-DNOTE"
+                macros["W3C-STATUS-URL"] = "https://www.w3.org/standards/types/#DNOTE"
             elif statusName == "FINDING":
-                macros["w3c-stylesheet-url"] = "https://www.w3.org/StyleSheets/TR/2021/base.css"
-                macros["w3c-status-url"] = "https://tag.w3.org/findings/"
+                macros["W3C-STYLESHEET-URL"] = "https://www.w3.org/StyleSheets/TR/2021/base.css"
+                macros["W3C-STATUS-URL"] = "https://tag.w3.org/findings/"
             elif statusName == "DRAFT-FINDING":
-                macros["w3c-stylesheet-url"] = "https://www.w3.org/StyleSheets/TR/2021/base.css"
-                macros["w3c-status-url"] = "https://tag.w3.org/findings/"
+                macros["W3C-STYLESHEET-URL"] = "https://www.w3.org/StyleSheets/TR/2021/base.css"
+                macros["W3C-STATUS-URL"] = "https://tag.w3.org/findings/"
             elif statusName == "CG-DRAFT":
-                macros["w3c-stylesheet-url"] = "https://www.w3.org/StyleSheets/TR/2021/cg-draft"
-                macros["w3c-status-url"] = "https://www.w3.org/standards/types/#CG-DRAFT"
+                macros["W3C-STYLESHEET-URL"] = "https://www.w3.org/StyleSheets/TR/2021/cg-draft"
+                macros["W3C-STATUS-URL"] = "https://www.w3.org/standards/types/#CG-DRAFT"
             elif statusName == "CG-FINAL":
-                macros["w3c-stylesheet-url"] = "https://www.w3.org/StyleSheets/TR/2021/cg-final"
-                macros["w3c-status-url"] = "https://www.w3.org/standards/types/#CG-FINAL"
+                macros["W3C-STYLESHEET-URL"] = "https://www.w3.org/StyleSheets/TR/2021/cg-final"
+                macros["W3C-STATUS-URL"] = "https://www.w3.org/standards/types/#CG-FINAL"
             elif statusName == "NOTE-ED":
-                macros["w3c-stylesheet-url"] = "https://www.w3.org/StyleSheets/TR/2021/W3C-ED"
-                macros["w3c-status-url"] = "https://www.w3.org/standards/types/#ED"
+                macros["W3C-STYLESHEET-URL"] = "https://www.w3.org/StyleSheets/TR/2021/W3C-ED"
+                macros["W3C-STATUS-URL"] = "https://www.w3.org/standards/types/#ED"
             elif statusName == "STATEMENT":
-                macros["w3c-stylesheet-url"] = "https://www.w3.org/StyleSheets/TR/2021/W3C-STMT"
-                macros["w3c-status-url"] = "https://www.w3.org/standards/types/#STMT"
+                macros["W3C-STYLESHEET-URL"] = "https://www.w3.org/StyleSheets/TR/2021/W3C-STMT"
+                macros["W3C-STATUS-URL"] = "https://www.w3.org/standards/types/#STMT"
             else:
-                macros["w3c-stylesheet-url"] = f"https://www.w3.org/StyleSheets/TR/2021/W3C-{statusName}"
-                macros["w3c-status-url"] = f"https://www.w3.org/standards/types/#{statusName}"
+                macros["W3C-STYLESHEET-URL"] = f"https://www.w3.org/StyleSheets/TR/2021/W3C-{statusName}"
+                macros["W3C-STATUS-URL"] = f"https://www.w3.org/standards/types/#{statusName}"
         if self.customWarningText is not None:
-            macros["customwarningtext"] = parsedTextFromRawLines(
+            macros["CUSTOMWARNINGTEXT"] = parsedTextFromRawLines(
                 self.customWarningText,
                 doc=doc,
                 context="Custom Warning Text metadata",
             )
         if self.customWarningTitle is not None:
-            macros["customwarningtitle"] = h.parseText(
+            macros["CUSTOMWARNINGTITLE"] = h.parseText(
                 self.customWarningTitle,
                 h.ParseConfig.fromSpec(doc, context="Custom Warning Title metadata"),
                 context="Custom Warning Title metadata",
             )
         # Custom macros
         for name, text in self.customTextMacros:
-            macros[name.lower()] = text
+            macros[name.upper()] = text
 
 
 def parsedTextFromRawLines(lines: list[str], doc: t.SpecT, context: str) -> str:

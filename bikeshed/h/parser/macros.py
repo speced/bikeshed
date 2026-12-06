@@ -16,7 +16,8 @@ if t.TYPE_CHECKING:
     from .result import ResultT
 
 # Require at least one uppercase ASCII letter so numeric spans like `[012]` or `[-012]` don't match.
-_MACRO_NAME_PAT = r"[A-Z\d-]*[A-Z][A-Z\d-]*"
+_MACRO_NAME_PAT = r"[A-Z0-9-]*[A-Z][A-Z0-9-]*"
+_MACRO_START_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")
 MACRO_RE = re.compile(rf"({_MACRO_NAME_PAT})(\??)\]")
 
 # Treat [ as an escape character, too, so [[RFC2119]]/etc won't
@@ -59,7 +60,7 @@ def resolveBsMacro(
         m.die("<bs-macro> element requires a 'name' attribute.", lineNum=startTag.loc)
         return ResolvedBsMacro(kind="empty")
 
-    macroName = rawName.lower()
+    macroName = rawName.upper()
     macroText = s.config.macros.get(macroName)
     if macroText:
         streamContext = f'<bs-macro name="{rawName}"> (line {startTag.loc})'
@@ -103,8 +104,7 @@ def resolveBsMacro(
 
 def isMacroStart(s: Stream, start: int) -> bool:
     """Fast pre-check returning True if `s[start]` could begin a `[MACRO]` name."""
-    ch = s[start]
-    return ch.isalpha() or ch.isdigit() or ch == "-"
+    return s[start] in _MACRO_START_CHARS
 
 
 def _resolveMacro(s: Stream, start: int) -> _ResolvedMacro | None:
@@ -114,7 +114,7 @@ def _resolveMacro(s: Stream, start: int) -> _ResolvedMacro | None:
     match, i, _ = s.matchRe(start + 1, MACRO_RE)
     if match is None:
         return None
-    macroName = match[1].lower()
+    macroName = match[1]
     optional = match[2] == "?"
     if macroName not in s.config.macros:
         if optional:
@@ -217,7 +217,7 @@ def replaceMacrosInText(text: str, s: Stream, start: int, context: str) -> str:
         """Expand a single `MACRO_ATTRIBUTE_RE` match, preserving escaped or `[[...]]` brackets."""
         escaped = match[1] == "\\"
         biblio = match[1] == "["
-        macroName = match[2].lower()
+        macroName = match[2]
         optional = match[3] == "?"
         body = match[2] + match[3]
         if escaped:

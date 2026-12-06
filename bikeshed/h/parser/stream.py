@@ -88,7 +88,7 @@ class ParseConfig:
     indent: int = 4
     # Inferred document indentation character (`" "` or `"\t"`), if known.
     indentChar: str | None = None
-    # Map of lowercased [MACRO] names to their replacement text.
+    # Map of uppercased [MACRO] names to their replacement text.
     macros: dict[str, str] = field(default_factory=dict)
     # Optional source description appended to Stream.loc() (e.g. for macros or includes).
     context: str | None = None

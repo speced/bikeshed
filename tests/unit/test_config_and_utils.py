@@ -274,7 +274,7 @@ class TestConditionals(unittest.TestCase):
             doctype: doctypes.Doctype
             macros: dict[str, str]
 
-        doc = _Doc(document=root, doctype=dt, macros={"mymacro": "yes"})
+        doc = _Doc(document=root, doctype=dt, macros={"MYMACRO": "yes"})
         buf = io.StringIO()
         with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
             conditional.processConditionals(doc)  # type: ignore[arg-type]

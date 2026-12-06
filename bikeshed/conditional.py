@@ -85,12 +85,7 @@ def evalConditions(doc: t.SpecT, el: t.ElementT, conditionString: str) -> t.Gene
         if cond.type == "status":
             yield doc.doctype.status.looselyMatch(cond.value)
         elif cond.type == "text macro":
-            for k in doc.macros:
-                if k.upper() == cond.value:
-                    yield True
-                    break
-            else:
-                yield False
+            yield cond.value in doc.macros
         elif cond.type == "boilerplate":
             yield h.hasByBsValue(doc, "bs-boilerplate", cond.value)
         else:

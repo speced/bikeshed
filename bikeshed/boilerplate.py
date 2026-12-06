@@ -1033,16 +1033,16 @@ def addSpecMetadataSection(doc: t.SpecT) -> None:
 
     md: OrderedDict[str, list[MetadataValueT]] = OrderedDict()
     mac = doc.macros
-    if "version" in mac:
-        md.setdefault("This version", []).append(h.E.a({"href": mac["version"], "class": "u-url"}, mac["version"]))
+    if "VERSION" in mac:
+        md.setdefault("This version", []).append(h.E.a({"href": mac["VERSION"], "class": "u-url"}, mac["VERSION"]))
     if doc.md.TR:
         md.setdefault("Latest published version", []).append(h.E.a({"href": doc.md.TR}, doc.md.TR))
     if doc.md.ED and "TR" in doc.doctype.status.requires:
         md.setdefault("Editor's Draft", []).append(h.E.a({"href": doc.md.ED}, doc.md.ED))
     if doc.md.previousVersions:
         md["Previous Versions"] = [printPreviousVersion(ver) for ver in doc.md.previousVersions]
-    if "history" in mac:
-        md["History"] = [h.E.a({"href": mac["history"], "class": "u-url"}, mac["history"])]
+    if "HISTORY" in mac:
+        md["History"] = [h.E.a({"href": mac["HISTORY"], "class": "u-url"}, mac["HISTORY"])]
     else:
         if doc.md.versionHistory:
             md["Version History"] = [h.E.a({"href": vh}, vh) for vh in doc.md.versionHistory]
@@ -1053,13 +1053,13 @@ def addSpecMetadataSection(doc: t.SpecT) -> None:
                     "href": "mailto:"
                     + doc.md.mailingList
                     + "?subject=%5B"
-                    + mac["shortname"]
+                    + mac["SHORTNAME"]
                     + "%5D%20YOUR%20TOPIC%20HERE",
                 },
                 doc.md.mailingList,
             ),
             " with subject line “",
-            h.E.kbd("[", mac["shortname"], "] ", h.E.i("… message topic …")),
+            h.E.kbd("[", mac["SHORTNAME"], "] ", h.E.i("… message topic …")),
             "”",
         )
         if doc.md.mailingListArchives:

@@ -264,7 +264,7 @@ class TestInlineAndBlockParsing(unittest.TestCase):
             markup=True,
             markdownInline=True,
             markdownEscapes=True,
-            macros={"spec": "MySpec"},
+            macros={"SPEC": "MySpec"},
         )
         rendered = parseText(
             "See [=concept=], {{Foo}}, 'display', ''flex'', <<length>>, [[HTML]], [:Accept:], <{div}>, |x|, `code`, [SPEC].",

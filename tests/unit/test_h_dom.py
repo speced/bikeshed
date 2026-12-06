@@ -369,7 +369,7 @@ class TestLinkTextsMacrosSectionsAndIds(unittest.TestCase):
         self.assertEqual(h.firstLinkTextFromElement(dup), "dup")
 
     def test_replaceMacrosTextly(self) -> None:
-        macros = {"foo": "BAR", "year": "2026"}
+        macros = {"FOO": "BAR", "YEAR": "2026"}
         self.assertEqual(h.replaceMacrosTextly("Hello [FOO] [YEAR]!", macros, "ctx"), "Hello BAR 2026!")
         self.assertEqual(h.replaceMacrosTextly("Opt:[MISSING?]:end", macros, "ctx"), "Opt::end")
         self.assertEqual(

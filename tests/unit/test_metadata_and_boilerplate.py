@@ -890,35 +890,35 @@ class TestCGRedesign(unittest.TestCase):
         doc1.md.addData("Issue Tracking", "Tracker https://bugs.example.com/test-cg")  # type: ignore[attr-defined]
         doc1.md.computeImplicitMetadata(doc1)  # type: ignore[attr-defined]
         doc1.md.fillTextMacros(doc1.macros, doc1)  # type: ignore[attr-defined]
-        self.assertEqual(doc1.macros["cg-snapshots-index"], "https://incubation.w3.org/specs/test-cg/snapshots/")  # type: ignore[attr-defined]
-        self.assertEqual(doc1.macros["cg-snapshot-address"], "https://incubation.w3.org/specs/test-cg-20261204/")  # type: ignore[attr-defined]
-        self.assertEqual(doc1.macros["cg-issues-url"], "https://bugs.example.com/test-cg")  # type: ignore[attr-defined]
+        self.assertEqual(doc1.macros["CG-SNAPSHOTS-INDEX"], "https://incubation.w3.org/specs/test-cg/snapshots/")  # type: ignore[attr-defined]
+        self.assertEqual(doc1.macros["CG-SNAPSHOT-ADDRESS"], "https://incubation.w3.org/specs/test-cg-20261204/")  # type: ignore[attr-defined]
+        self.assertEqual(doc1.macros["CG-ISSUES-URL"], "https://bugs.example.com/test-cg")  # type: ignore[attr-defined]
 
         # 2. GitHub Repository auto-populates Issue Tracking URL.
         doc2, _, _ = self._makeDoc("CG-LIVING")
         doc2.md.addData("Repository", "w3c/test-cg")  # type: ignore[attr-defined]
         doc2.md.computeImplicitMetadata(doc2)  # type: ignore[attr-defined]
         doc2.md.fillTextMacros(doc2.macros, doc2)  # type: ignore[attr-defined]
-        self.assertEqual(doc2.macros["cg-issues-url"], "https://github.com/w3c/test-cg/issues/")  # type: ignore[attr-defined]
+        self.assertEqual(doc2.macros["CG-ISSUES-URL"], "https://github.com/w3c/test-cg/issues/")  # type: ignore[attr-defined]
 
         # 3. Non-GitHub Repository (or disabled repository-issue-tracking) falls back to repository.url.
         doc3, _, _ = self._makeDoc("CG-SNAPSHOT")
         doc3.md.repository = repository.Repository(url="https://code.example.com/test-cg")  # type: ignore[attr-defined]
         doc3.md.computeImplicitMetadata(doc3)  # type: ignore[attr-defined]
         doc3.md.fillTextMacros(doc3.macros, doc3)  # type: ignore[attr-defined]
-        self.assertEqual(doc3.macros["cg-issues-url"], "https://code.example.com/test-cg")  # type: ignore[attr-defined]
+        self.assertEqual(doc3.macros["CG-ISSUES-URL"], "https://code.example.com/test-cg")  # type: ignore[attr-defined]
 
         # 4. Missing both Issue Tracking and Repository leaves macro unset and warns on draft/snapshot.
         doc4, _, _ = self._makeDoc("CG-LIVING")
         doc4.md.computeImplicitMetadata(doc4)  # type: ignore[attr-defined]
         doc4.md.fillTextMacros(doc4.macros, doc4)  # type: ignore[attr-defined]
-        self.assertNotIn("cg-issues-url", doc4.macros)  # type: ignore[attr-defined]
+        self.assertNotIn("CG-ISSUES-URL", doc4.macros)  # type: ignore[attr-defined]
         buf4 = io.StringIO()
         with m.newMessageState(fh=buf4, printMode="plain", dieOn="nothing", printOn="everything"):
             doc4.md.validate(doc4)  # type: ignore[attr-defined]
         self.assertIn("CG-ISSUES-URL", buf4.getvalue())
 
-        # 5. Unmaintained CG-LIVING and `Boilerplate: cg-foot off` do not warn when cg-issues-url is absent.
+        # 5. Unmaintained CG-LIVING and `Boilerplate: cg-foot off` do not warn when CG-ISSUES-URL is absent.
         for extraKey, extraVal in (("CG Maturity", "unmaintained"), ("Boilerplate", "cg-foot off")):
             docOk, _, _ = self._makeDoc("CG-LIVING")
             docOk.md.addData(extraKey, extraVal)  # type: ignore[attr-defined]

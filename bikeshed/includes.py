@@ -77,7 +77,7 @@ def handleBikeshedInclude(el: t.ElementT, doc: t.SpecT) -> None:
         if macroLine is None:
             break
         k, _, v = macroLine.partition(" ")
-        macros[k.lower()] = v
+        macros[k.upper()] = v
     included = _readIncludedSource(el, doc, "include")
     if included is None:
         return
