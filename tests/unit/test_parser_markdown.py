@@ -515,6 +515,105 @@ class TestMarkdownHeadingsListsAndIndents(unittest.TestCase):
         ]:
             self.assertIn(expected, badConsole)
 
+    def test_mixed_html_list_item_same_line_close_and_trailing_content(self) -> None:
+        src = textwrap.dedent(
+            """\
+            * a1
+            <li>b1</li><div id=d1>
+            after line 1
+            </div>
+
+            * a2
+            <li>b2
+            </li><div id=d2>
+            after line 2
+            </div>
+
+            <section id=s1>
+            * a3
+            <li>b3</li></section>
+
+            <section id=s2>
+            * a4
+            <li>b4
+            </li></section>
+
+            * a5
+            <li>b5</li><li>c5</li>
+            * d5
+
+            ---
+
+            * a6
+            <li>b6</li> <!-- mid --> <li>c6</li><!-- eol -->
+            * d6
+
+            : t1
+            :: dd1
+            <dt>t2</dt><dd>
+            dd2
+            </dd>
+            : t3
+            :: dd3
+
+            * outer 1
+                * inner 1
+                <li>inner 2</li><div id=d3>
+                after inner
+                </div>
+            * outer 2
+
+            ---
+
+            * a7
+            <li>b7</li> trailing
+            """,
+        )
+        body, console = _parseMd(src)
+        self.assertEqual(console, "")
+
+        # Non-item <div> after </li> closes the synthetic <ul> first (both line-1 and line-2 closes).
+        for divId, expectedText in (("d1", "after line 1"), ("d2", "after line 2")):
+            div = h.find(f"#{divId}", body)
+            assert div is not None
+            self.assertIs(div.parent, body)
+            self.assertEqual(div.textContent().strip(), expectedText)
+
+        # Enclosing </section> on the same line as </li> closes <ul> inside <section> cleanly.
+        for secId in ("s1", "s2"):
+            sec = h.find(f"#{secId}", body)
+            assert sec is not None
+            secKids = sec.elementChildren()
+            self.assertEqual([el.tag for el in secKids], ["ul"])
+            self.assertEqual(len(h.findByTag(secKids[0], "li")), 2)
+
+        # Same-line sibling HTML items and comments stay in the same synthetic list.
+        topUls = [el for el in body.elementChildren() if el.tag == "ul"]
+        # topUls: [a1/b1, a2/b2, a5..d5, a6..d6, outer1/outer2, a7/b7]
+        self.assertEqual(len(topUls), 6)
+        self.assertEqual([li.textContent().strip() for li in topUls[2].elementChildren()], ["a5", "b5", "c5", "d5"])
+        self.assertEqual([li.textContent().strip() for li in topUls[3].elementChildren()], ["a6", "b6", "c6", "d6"])
+
+        dl = h.findFirstByTag(body, "dl")
+        assert dl is not None
+        self.assertEqual(
+            [(el.tag, el.textContent().strip()) for el in dl.elementChildren()],
+            [("dt", "t1"), ("dd", "dd1"), ("dt", "t2"), ("dd", "dd2"), ("dt", "t3"), ("dd", "dd3")],
+        )
+
+        # Nested list: <div id=d3> exits inner <ul> and stays a direct child of outer <li>.
+        d3 = h.find("#d3", body)
+        assert d3 is not None
+        assert d3.parent is not None
+        self.assertEqual(d3.parent.tag, "li")
+        self.assertEqual([el.tag for el in d3.parent.elementChildren()], ["p", "ul", "div"])
+        self.assertEqual(d3.textContent().strip(), "after inner")
+
+        # Trailing text after </li> lands outside <ul> rather than leaking inside it.
+        self.assertEqual([li.textContent().strip() for li in topUls[5].elementChildren()], ["a7", "b7"])
+        self.assertIn("trailing", body.textContent())
+        self.assertNotIn("trailing", topUls[5].textContent())
+
 
 class TestMarkdownCodeCommentsAndEscapes(unittest.TestCase):
     """Covers markdown005, 006, 009."""

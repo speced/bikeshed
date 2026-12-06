@@ -220,6 +220,7 @@ def parseInlineNodes(
     minIndent: int = 0,
     onMacroNodes: MacroNodesCallback | None = None,
     atLineStart: bool = False,
+    stopAtTagDepth: int | None = None,
 ) -> tuple[list[ParserNode], int]:
     """Parses HTML/inline Bikeshed nodes from `s` starting at `start`, applying curly
     apostrophes and merging contiguous `RawText` nodes.
@@ -228,6 +229,9 @@ def parseInlineNodes(
     multi-line construct and outside any open opaque element (`s.inOpaqueElement()`).
     When `atLineStart` is True, `start` is treated as column 0 of the logical line
     (e.g. after a list marker) so leading fenced code blocks are recognized.
+    When `stopAtTagDepth` is set, stops immediately after an `EndTag` closes `s.openEls`
+    to `<= stopAtTagDepth` (consuming any trailing horizontal whitespace + `\\n` if the
+    rest of the line is empty, otherwise leaving `i` mid-line right after the closing tag).
     """
     # pylint: disable=unidiomatic-typecheck,protected-access  # Exact concrete-node checks and direct TagStack slot reads keep the hot loop fast.
     if s.config.rawHtml:
@@ -273,6 +277,7 @@ def parseInlineNodes(
     inOpaque = cfgInOpaque or openEls._opaqueCount > 0
     inProd = cssEnabled and (cfgInProd or openEls._prodCount > 0)
     stopLine, startSet, scanSearch = _resolveInlineScanMode(inOpaque, inProd, mdInline, stopAtNewline, s=s, pos=i)
+    stoppedAtTag = False
 
     while i < end:
         ch = chars[i]
@@ -383,6 +388,9 @@ def parseInlineNodes(
                         heldLast = False
                         heldCanMerge = False
                         i = nextI
+                        if stopAtTagDepth is not None and len(tags) <= stopAtTagDepth:
+                            stoppedAtTag = True
+                            break
                         continue
             else:
                 mStart = simpleStartMatch(chars, i)
@@ -662,6 +670,7 @@ def parseInlineNodes(
                 # (e.g. macro-expanded `<pre>` / `<code>` or `<xmp class=prod>`) suppress
                 # curlification and indent-stripping on their enclosed text.
                 itemOpaque = inOpaque
+                sawEndTag = False
                 for item in val:
                     if type(item) is SafeText:
                         item = RawText.fromSafeText(item)
@@ -693,6 +702,8 @@ def parseInlineNodes(
                         if it is not EmphDelim and it is not Comment and it is not Doctype:
                             openEls.update(item)
                             itemOpaque = cfgInOpaque or openEls._opaqueCount > 0
+                            if it is EndTag:
+                                sawEndTag = True
                         if heldLast:
                             assert lastNode is not None
                             nodes.append(lastNode)
@@ -713,6 +724,10 @@ def parseInlineNodes(
                         s=s,
                         pos=i,
                     )
+                if stopAtTagDepth is not None and sawEndTag and len(tags) <= stopAtTagDepth:
+                    i = nextI
+                    stoppedAtTag = True
+                    break
             elif type(val) is RawText or type(val) is SafeText:
                 rawItem: RawText = RawText.fromSafeText(val) if type(val) is SafeText else val  # type: ignore[assignment]
                 nodeCanMerge = rawItem.s is s and rawItem.text.count("\n") == chars.count(
@@ -765,6 +780,10 @@ def parseInlineNodes(
                 lastNode = val
                 heldLast = False
                 heldCanMerge = False
+                if stopAtTagDepth is not None and vt is EndTag and len(tags) <= stopAtTagDepth:
+                    i = nextI
+                    stoppedAtTag = True
+                    break
             i = nextI
             continue
 
@@ -804,7 +823,16 @@ def parseInlineNodes(
     if heldLast:
         assert lastNode is not None
         nodes.append(lastNode)
-    if stopLine and i < end and chars[i] == "\n":
+    if stoppedAtTag:
+        if stopLine and i < end:
+            j = i
+            while j < end and chars[j] in (" ", "\t"):
+                j += 1
+            if j == end or chars[j] == "\n":
+                if j > i:
+                    nodes.append(RawText.fromParts(s, i, j, chars[i:j]))
+                i = j + 1 if j < end else end
+    elif stopLine and i < end and chars[i] == "\n":
         i += 1
     if not stopAtNewline and mdInline and openEls.hasEmphDelim:
         nodes = markdown.resolveEmphasis(nodes, cfg.blockElements)

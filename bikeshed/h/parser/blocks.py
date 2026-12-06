@@ -15,6 +15,7 @@ from .indents import (
     IndentChecker,
     consumeIndentAt,
     findLineEnd,
+    isMidLine,
     lineLoc,
     nextLinePos,
     scanLineIndent,
@@ -563,6 +564,7 @@ def parseParagraph(
             stopAtNewline=True,
             minIndent=minIndent,
             onMacroNodes=onMacroNodes,
+            stopAtTagDepth=stopAtTagDepth,
         )
         # Fast path: printable ASCII (`"!" <= ch <= "~"`) is guaranteed non-whitespace without calling `.isspace()`,
         # so a leading non-whitespace RawText is guaranteed non-blank, non-comment, and inline-start.
@@ -600,7 +602,8 @@ def parseParagraph(
     rstripNodes(contentNodes)
     prefixNodes.extend(contentNodes)
     prefixNodes.extend(endTags)
-    prefixNodes.append(_NEWLINE_NODE)
+    if not isMidLine(s, i):
+        prefixNodes.append(_NEWLINE_NODE)
     return prefixNodes, i, pending
 
 
@@ -1040,9 +1043,12 @@ def _parseInlineBlockLine(
         minIndent=minIndent,
         onMacroNodes=state.onMacroNodes,
         atLineStart=wasFirstLineTrimmed,
+        stopAtTagDepth=stopAtTagDepth,
     )
     if willWrapLine:
         openEls.popBlockParent()
+
+    stoppedMidLine = isMidLine(s, nextI)
 
     # Fast path: printable ASCII (`"!" <= ch <= "~"`) is guaranteed non-whitespace without calling `.isspace()`,
     # so a leading non-whitespace RawText is guaranteed non-blank, non-comment, and inline-start.
@@ -1062,7 +1068,7 @@ def _parseInlineBlockLine(
         if classified is None:
             # e.g. <pre class=metadata> stripped to empty, or empty optional macro.
             nodes.extend(lineNodes)
-            if not cfgInOpaque and openEls._opaqueCount == 0:
+            if not cfgInOpaque and openEls._opaqueCount == 0 and not stoppedMidLine:
                 nodes.append(_NEWLINE_NODE)
             return nextI, True, None
         if classified is _COMMENT_ONLY_LINE:
@@ -1073,14 +1079,15 @@ def _parseInlineBlockLine(
             _reportUnderIndented(s, lineStart, lineEnd, minIndent)
         if not isInlineStart(classified, state.blockElements):
             nodes.extend(lineNodes)
-            if not cfgInOpaque and openEls._opaqueCount == 0:
+            if not cfgInOpaque and openEls._opaqueCount == 0 and not stoppedMidLine:
                 nodes.append(_NEWLINE_NODE)
             return nextI, False, None
 
     # Plain text line: check Setext heading first (skipping peek when next line can't start with =/-/</hws),
     # then paragraph vs bare text.
     if (
-        nextI < s.length
+        not stoppedMidLine
+        and nextI < s.length
         and chars[nextI] in ("=", "-", "<", " ", "\t")
         and (setext := peekSetextUnderline(s, nextI, minIndent, stopAt)) is not None
     ):
@@ -1144,7 +1151,7 @@ def _parseInlineBlockLine(
         return afterParaI, False, pending
 
     nodes.extend(lineNodes)
-    if not cfgInOpaque and openEls._opaqueCount == 0:
+    if not cfgInOpaque and openEls._opaqueCount == 0 and not stoppedMidLine:
         nodes.append(_NEWLINE_NODE)
     return nextI, False, None
 
@@ -1190,7 +1197,7 @@ def parseBlocks(
             pending = None
             i = p.nextI
             nodes.extend(p.lineNodes)
-            if not cfgInOpaque and openEls._opaqueCount == 0:
+            if not cfgInOpaque and openEls._opaqueCount == 0 and not isMidLine(s, i):
                 nodes.append(_NEWLINE_NODE)
             canStartParagraph = p.kind == "blank"
             if stopAtTagDepth is not None and len(tags) <= stopAtTagDepth:
@@ -1210,9 +1217,10 @@ def parseBlocks(
                 stopAtNewline=True,
                 minIndent=minIndent,
                 onMacroNodes=onMacroNodes,
+                stopAtTagDepth=stopAtTagDepth,
             )
             nodes.extend(lineNodes)
-            if not cfgInOpaque and openEls._opaqueCount == 0:
+            if not cfgInOpaque and openEls._opaqueCount == 0 and not isMidLine(s, i):
                 nodes.append(_NEWLINE_NODE)
             canStartParagraph = False
             continue
@@ -1351,7 +1359,39 @@ def parseBlocks(
                     parseSubBlocks=listBodyParser,
                 )
                 nodes.extend(listNodes)
-                canStartParagraph = False
+                if isMidLine(s, i):
+                    # An HTML list item closed mid-line with non-list content following on the same
+                    # line (e.g. `<li>a</li><div>` or `<li>a</li></section>`); parse the remainder
+                    # outside the closed list without treating mid-line spaces as line indentation.
+                    nl = chars.find("\n", i)
+                    remEnd = length if nl == -1 else nl
+                    remCStart = skipHws(chars, i, remEnd)
+                    if remCStart == remEnd:
+                        if i < remEnd:
+                            nodes.append(RawText.fromStream(s, i, remEnd))
+                        nodes.append(_NEWLINE_NODE)
+                        canStartParagraph = True
+                        i = remEnd + 1 if remEnd < length else length
+                    else:
+                        i, canStartParagraph, pending = _parseInlineBlockLine(
+                            s,
+                            nodes,
+                            lineStart=i,
+                            lineEnd=remEnd,
+                            bodyStart=i,
+                            cStart=remCStart,
+                            relIndent=0,
+                            underIndented=False,
+                            wasFirstLineTrimmed=False,
+                            state=state,
+                            minIndent=minIndent,
+                            stopAt=stopAt,
+                            stopAtTagDepth=stopAtTagDepth,
+                            canStartParagraph=False,
+                            checkIndents=checkIndents,
+                        )
+                else:
+                    canStartParagraph = False
                 continue
             if rawKind == "blockquote":
                 bqNodes, i = parseBlockquote(

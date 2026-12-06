@@ -37,6 +37,11 @@ def nextLinePos(lineEnd: int, length: int) -> int:
     return lineEnd + 1 if lineEnd < length else length
 
 
+def isMidLine(s: Stream, pos: int) -> bool:
+    """Return True if `pos` is strictly inside a line (not at stream start, EOF, or right after `\\n`)."""
+    return 0 < pos < s.length and s.chars[pos - 1] != "\n"
+
+
 def lineLoc(s: Stream, lineNum: int) -> str | int:
     """Format `lineNum` with `s.context` when present so errors inside macros identify their source."""
     return f"{lineNum} of {s.context}" if s.context else lineNum
