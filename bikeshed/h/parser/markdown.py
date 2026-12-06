@@ -11,6 +11,7 @@ from ... import t
 from .. import elements
 from ..tree import Element
 from .html import CharRefContext, isDatablockClass, parseCharRef
+from .indents import findLineEnd, skipHws
 from .nodes import (
     _AUTO_CLOSE_END_TAGS,
     _AUTO_CLOSE_START_TAGS,
@@ -453,19 +454,21 @@ def parseFencedCodeBlock(s: Stream, start: int, *, atLineStart: bool = False) ->
         # into the contents string.
         contents += text
 
-        # Ending fence needs only whitespace preceding it (tolerating minor indent differences per CommonMark).
+        # Ending fence needs only whitespace preceding it (tolerating minor indent differences per CommonMark)
+        # and only optional spaces/tabs following it on the line (CommonMark §4.5).
+        match, fenceEnd, _ = s.matchRe(i, fencedStartRe)
+        assert match is not None
         if s.precedingTextOnLine(i).strip() == "":
-            # Consume the whole fence, since it can be longer.
-            _, i, _ = s.matchRe(i, fencedStartRe)
-            break
+            lineEnd = findLineEnd(s, fenceEnd)
+            if skipHws(s.chars, fenceEnd, lineEnd) == lineEnd:
+                i = lineEnd
+                break
 
         # Otherwise I just hit a line that happens to have
-        # a fence lookalike- on it, but not closing this one.
+        # a fence lookalike on it, but not closing this one.
         # Skip the fence and continue.
-
-        match, i, _ = s.matchRe(i, fencedStartRe)
-        assert match is not None
         contents += match.group(0)
+        i = fenceEnd
 
     # At this point i is past the end of the code block.
     preEl = Element.newEmpty("pre")

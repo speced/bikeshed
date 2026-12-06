@@ -681,6 +681,44 @@ class TestMarkdownCodeCommentsAndEscapes(unittest.TestCase):
             ],
         )
 
+    def test_closing_fence_rejects_trailing_text_per_commonmark(self) -> None:
+        src = textwrap.dedent(
+            """\
+            ```
+            ```foo
+            ````bar
+            ```   \t
+
+            ~~~
+            ~~~baz
+            ~~~\x20\x20
+
+            > ```
+            > ```not-closing
+            > ``` \t
+
+            After paragraph.
+            """,
+        )
+        body, console = _parseMd(src)
+        self.assertEqual(console, "")
+        pres = [el.textContent().strip() for el in h.findByTag(body, "pre")]
+        self.assertEqual(
+            pres,
+            [
+                "```foo\n````bar",
+                "~~~baz",
+                "```not-closing",
+            ],
+        )
+        bq = h.findFirstByTag(body, "blockquote")
+        assert bq is not None
+        bqPres = h.findByTag(bq, "pre")
+        self.assertEqual(len(bqPres), 1)
+        self.assertEqual(bqPres[0].textContent().strip(), "```not-closing")
+        ps = [p.textContent().strip() for p in h.findByTag(body, "p")]
+        self.assertEqual(ps, ["After paragraph."])
+
     def test_inline_code_spans_and_prod_preserve_opacity(self) -> None:
         src = textwrap.dedent(
             """\
