@@ -191,7 +191,6 @@ def _finishAutolink(
     startTag: StartTag,
     visibleText: str,
     generateResults: ResultGeneratorFn,
-    rawVisibleText: bool = False,
     wrapCode: StartTag | None = None,
     wrapTicks: bool = False,
 ) -> OkT[list[ParserNode]]:
@@ -216,7 +215,7 @@ def _finishAutolink(
     if nodes is None:
         middleText: ParserNode = (
             RawText.fromParts(s, innerStart, innerEnd, visibleText)
-            if rawVisibleText or ("<" not in visibleText and "&" not in visibleText)
+            if "<" not in visibleText and "&" not in visibleText
             else SafeText(s=s, start=innerStart, end=innerEnd, text=visibleText)
         )
         endTag = EndTag.fromParts(s, innerEnd, nodeEnd, startTag.tag, startTag)
@@ -569,8 +568,6 @@ def parseAutolinkBiblioSection(
         startTag=startTag,
         visibleText=visibleText,
         generateResults=generateResults,
-        # `visibleText` uses `&#91;SPEC]` so `[SPEC]` won't look like a `[MACRO]` if serialized and re-scanned.
-        rawVisibleText=True,
     )
 
 
@@ -592,7 +589,7 @@ def parseBiblioInner(s: Stream, innerStart: int) -> ResultT[_BiblioSectionTarget
 
     def _failResult() -> OkT[_BiblioSectionTarget]:
         failureStart = StartTag.fromElement(Element.newEmpty("span"), s, nodeStart, innerStart)
-        return Ok(_BiblioSectionTarget(failureStart, f"&#91;{lt}]"), innerEnd)
+        return Ok(_BiblioSectionTarget(failureStart, f"[{lt}]"), innerEnd)
 
     if modifierSequence != "":
         for modifier in modifierSequence.split():
@@ -629,9 +626,8 @@ def parseBiblioInner(s: Stream, innerStart: int) -> ResultT[_BiblioSectionTarget
 
     el.rareBs = rareBs
     startTag = StartTag.fromElement(el, s, nodeStart, innerStart)
-    # Encode `[` as `&#91;` so serialized `[SPEC]` text doesn't look like a `[MACRO]` if re-parsed.
     return Ok(
-        _BiblioSectionTarget(startTag, f"&#91;{lt}]"),
+        _BiblioSectionTarget(startTag, f"[{lt}]"),
         innerEnd,
     )
 

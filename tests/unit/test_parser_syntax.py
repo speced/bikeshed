@@ -765,6 +765,11 @@ Text Macro: CUSTOM-1 value1
         self.assertEqual([a.bsLt for a in links], ["[FOO]", "bar", "RFC2119"])
         self.assertEqual(links[2].textContent(), "[RFC2119]")
 
+        # Verify biblio parser emits literal `[SPEC]` text rather than `&#91;SPEC]`.
+        biblioNodes = list(h.nodesFromHtml("[[RFC2119]]", ParseConfig(biblio=True)))
+        self.assertNotIn("&#91;", h.strFromNodes(biblioNodes))
+        self.assertIn("[RFC2119]", h.strFromNodes(biblioNodes))
+
     def test_metadata_nodeMacros_single_parse_fallback_and_cloning(self) -> None:
         bsText = textwrap.dedent(
             """\
