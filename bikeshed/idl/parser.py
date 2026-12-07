@@ -1955,15 +1955,22 @@ def _parseTopLevel(stream: TokenStream) -> ast.Construct:
     return _parseSyntaxError(stream, None)
 
 
-def parseArgumentListText(argText: str) -> ast.ArgumentList | None:
+def parseArgumentListText(argText: str, ui: IDLUIProtocol | None = None) -> ast.ArgumentList | None:
     """Try to parse `argText` as a non-empty WebIDL `ArgumentList` (used for method signature normalization)."""
     stripped = argText.strip()
     if not stripped or _BARE_ARG_NAMES_RE.match(stripped) is not None:
         return None
-    stream = TokenStream(argText)
+    stream = TokenStream(argText, ui)
     if stream.n == 0:
         return None
-    return _parseArgumentList(stream, None, allowEmpty=False)
+    args = _parseArgumentList(stream, None, allowEmpty=False)
+    if args is None:
+        return None
+    if stream.pos != stream.n:
+        trailing = stream.slice(stream.pos, stream.n)
+        stream.reportError(f'Unexpected trailing tokens in WebIDL argument list: "{trailing}"')
+        return None
+    return args
 
 
 class IDLParser:
@@ -2210,7 +2217,7 @@ class IDLParser:
             result.extend(construct.findArguments(name))
         return result
 
-    def findMethods(self, methodText: str) -> list[ast.Construct]:
+    def findMethods(self, methodText: str, ui: IDLUIProtocol | None = None) -> list[ast.Construct]:
         """Find all methods matching a WebIDL method specifier such as `Foo/bar(a, b)` or `bar()`."""
         match = _FIND_METHOD_RE.match(methodText)
         if not match:
@@ -2220,7 +2227,7 @@ class IDLParser:
         emptyArgs = False
         argumentNames: list[str] | None
         if argText is not None:
-            parsedArgs = parseArgumentListText(argText)
+            parsedArgs = parseArgumentListText(argText, ui=ui if ui is not None else self.ui)
             if parsedArgs is not None:
                 argText = parsedArgs.argumentNames[0]
             argumentNames = [arg.strip() for arg in argText.split(",") if arg.strip() != ""]
@@ -2269,12 +2276,17 @@ class IDLParser:
         # Fallback: matches widlparser behavior when `name` exists as a method even with mismatched args.
         return [candidates[-1]]
 
-    def normalizedMethodNames(self, methodText: str, interfaceName: str | None = None) -> list[str]:
+    def normalizedMethodNames(
+        self,
+        methodText: str,
+        interfaceName: str | None = None,
+        ui: IDLUIProtocol | None = None,
+    ) -> list[str]:
         """Return all possible normalized linking names for a WebIDL method signature."""
         argumentNames: list[str] | None
         match = _METHOD_SIG_RE.match(methodText)
         if match:
-            parsedArgs = parseArgumentListText(match.group(2))
+            parsedArgs = parseArgumentListText(match.group(2), ui=ui if ui is not None else self.ui)
             if parsedArgs is not None:
                 prefix = match.group(1).strip()
                 return [f"{prefix}({argName})" for argName in parsedArgs.argumentNames]

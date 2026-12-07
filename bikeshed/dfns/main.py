@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from .. import config, h, t
+from .. import config, h, idl, t
 from .. import messages as m
 
 
@@ -135,7 +135,13 @@ def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
                 elif dfnType in config.idlTypes:
                     # IDL methodish construct, ask the WebIDL parser what it should have.
                     # If the method isn't in any IDL, this tries its best to normalize it anyway.
-                    names = list(doc.widl.normalizedMethodNames(primaryDfnText, el.get("data-dfn-for")))
+                    names = list(
+                        doc.widl.normalizedMethodNames(
+                            primaryDfnText,
+                            el.get("data-dfn-for"),
+                            ui=idl.IDLUI.fromEl(el),
+                        ),
+                    )
                     primaryDfnText = names[0]
                     el.set("data-lt", "|".join(names))
                 else:

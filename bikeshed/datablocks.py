@@ -1397,7 +1397,7 @@ def formatArgumentdefTables(doc: t.SpecT) -> None:
         forMethod = table.get("data-dfn-for", "")
         if not forMethod:
             continue
-        methods = doc.widl.findMethods(forMethod)
+        methods = doc.widl.findMethods(forMethod, ui=idl.IDLUI.fromEl(table))
         if len(methods) > 1:
             methodOptions = "\n".join("  " + method.fullName for method in methods if method.fullName)
             m.die(

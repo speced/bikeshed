@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .. import config, dfns, h, t
+from .. import config, h, t
 from .. import messages as m
 from . import ast
 from .markers import (
@@ -244,6 +244,8 @@ def processIDL(doc: t.SpecT) -> None:
         doc.pendingIdlBlocks.clear()
 
     if mergedNewDfns:
+        from .. import dfns  # noqa: PLC0415  # pylint: disable=cyclic-import
+
         mergedNewDfns = sorted(mergedNewDfns, key=lambda x: (x.get("bs-line-number") or "", x.textContent()))
         dfns.classifyDfns(doc, mergedNewDfns)
         h.addOldIDs(mergedNewDfns)

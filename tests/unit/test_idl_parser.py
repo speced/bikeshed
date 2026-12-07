@@ -676,6 +676,58 @@ partial interface Host {
         self.assertEqual(len(parser.findMethods("Alpha/ping()")), 2)
         self.assertEqual(parser.normalizedMethodNames("ping(a, b)", "Alpha"), ["ping(a, b)", "ping(a)"])
 
+        # Trailing unconsumed tokens after a typed argument list fail and report an error
+        ui = _CaptureUI()
+        self.assertIsNone(parseArgumentListText("long a extra garbage", ui=ui))
+        self.assertIsNone(parseArgumentListText("long a, optional DOMString b;", ui=ui))
+        self.assertEqual(len(ui.errors), 2)
+        self.assertIn("extra garbage", ui.errors[0][1])
+        self.assertIn(";", ui.errors[1][1])
+
+        # End-to-end: trailing junk in <dfn method> and argumentdef tables flags an error
+        bsText = """<pre class=metadata>
+Title: Trailing Arglist Test
+Group: test
+Shortname: trailing-arglist
+Level: 1
+Status: LS
+ED: http://example.com/trailing-arglist
+Abstract: Testing trailing tokens in method argument lists.
+Editor: Example Editor
+Date: 1970-01-01
+</pre>
+
+<pre class=idl>
+interface Foo {
+  undefined bar(long a);
+};
+</pre>
+
+<dfn method for=Foo>bar(long a extra garbage)</dfn>
+
+<table class=argumentdef data-dfn-for="Foo/bar(long a junk)">
+ <tbody>
+  <tr>
+   <td>a
+   <td>
+   <td>
+   <td>
+   <td>desc
+</table>
+"""
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            doc = Spec(
+                inputSource=InputSource.StringInputSource(bsText, sourceName="<trailing-arglist-test>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            )
+            doc.preprocess()
+            doc.close()
+        out = buf.getvalue()
+        self.assertIn('Unexpected trailing tokens in WebIDL argument list: "extra garbage"', out)
+        self.assertIn('Unexpected trailing tokens in WebIDL argument list: "junk"', out)
+
     def test_exact_line_numbers_across_idl_errors_and_lints(self) -> None:
         body = """<pre class=idl>
 interface GoodHolder {
