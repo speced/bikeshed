@@ -149,21 +149,6 @@ def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
                         f"BIKESHED ERROR: Unhandled functionish type '{dfnType}' in classifyDfns. Please report this to Bikeshed's maintainer.",
                         el=el,
                     )
-        # If type=argument, try to infer what it's for.
-        if dfnType == "argument" and el.get("data-dfn-for") is None:
-            parent = el.parent
-            assert parent is not None
-            parentFor = parent.get("data-dfn-for")
-            if parent.get("data-dfn-type") in config.functionishTypes and parentFor is not None:
-                dfnFor = ", ".join(
-                    parentFor + "/" + name for name in doc.widl.normalizedMethodNames(parent.textContent(), parentFor)
-                )
-            elif el.treeAttr("data-dfn-for") is None:
-                m.die(
-                    f"'argument' dfns need to specify what they're for, or have it be inferrable from their parent. Got:\n{h.outerHTML(el)}",
-                    el=el,
-                )
-                continue
         # Automatically fill in id if necessary.
         if el.get("id") is None:
             if dfnFor:
