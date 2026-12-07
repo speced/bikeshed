@@ -861,14 +861,22 @@ def closeOpenElements(s: Stream, context: str | StartTag | t.ElementT | None = N
         containerLoc = f"<{context.tag}>"
         if lineNum := context.get("bs-line-number"):
             containerLoc += f" (at {lineNum})"
-    if s.openEls.tags and s.openEls.tags[-1].startTag.tag == "p":
+    tags = s.openEls.tags
+    stopDepth = 0
+    if stopper is not None:
+        for idx in range(len(tags) - 1, -1, -1):
+            if tags[idx].startTag is stopper:
+                stopDepth = idx + 1
+                break
+    if len(tags) > stopDepth and tags[-1].startTag.tag == "p":
         # A final open <p> is fine, it's meant to auto-close itself
         entry = s.openEls.popEntry()
         nodes.append(EndTag.fromStream(s, i, i, entry.startTag))
-    # If there's still stuff open, tho, that's a problem
-    if s.openEls.tags:
-        if len(s.openEls.tags) == 1:
-            entry = s.openEls.tags[0]
+    # If there's still stuff open above `stopDepth`, tho, that's a problem
+    leaked = tags[stopDepth:]
+    if leaked:
+        if len(leaked) == 1:
+            entry = leaked[0]
             if containerLoc:
                 msg = f"<{entry.startTag.tag}> element was still open at the end of the {containerLoc}"
             else:
@@ -877,11 +885,9 @@ def closeOpenElements(s: Stream, context: str | StartTag | t.ElementT | None = N
         else:
             endTarget = f"the {containerLoc}" if containerLoc else "your document"
             m.die(
-                f"{len(s.openEls.tags)} elements were still open at the end of {endTarget}.\nOpen tags: {', '.join(s.openEls.printOpenTags())}",
+                f"{len(leaked)} elements were still open at the end of {endTarget}.\nOpen tags: {', '.join(s.openEls.printOpenTags(stopDepth))}",
             )
-        while s.openEls.tags:
-            if s.openEls.tags[-1].startTag == stopper:
-                break
+        while len(tags) > stopDepth:
             entry = s.openEls.popEntry()
             nodes.append(EndTag.fromStream(s, i, i, entry.startTag))
     return nodes

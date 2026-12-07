@@ -715,9 +715,9 @@ class TagStack:
         elif self.opaqueTags is not elements.DEFAULT_OPAQUE_ELEMENTS:
             self.opaqueTags = elements.DEFAULT_OPAQUE_ELEMENTS | self.opaqueTags
 
-    def printOpenTags(self) -> list[str]:
-        """Format all currently open tags with their source locations for error messages."""
-        return [f"{x.name} at {x.startTag.loc}" for x in self.tags if not isinstance(x, TagStackSyntheticEntry)]
+    def printOpenTags(self, start: int = 0) -> list[str]:
+        """Format currently open tags from `start` onward with their source locations for error messages."""
+        return [f"{x.name} at {x.startTag.loc}" for x in self.tags[start:] if not isinstance(x, TagStackSyntheticEntry)]
 
     def inOpaqueElement(self) -> bool:
         """Return True if any currently open element is opaque."""

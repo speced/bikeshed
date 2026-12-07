@@ -268,6 +268,20 @@ class TestTreeBuilderDocumentAndFragment(unittest.TestCase):
         sEmpty = Stream("", config=cfg)
         self.assertEqual(sEmpty.loc(0), "1:1")
 
+    def test_scoped_p_auto_close_in_lists_and_tables(self) -> None:
+        _, _, body = _buildHtml(
+            "<ul><p>lead<li>item</ul>"
+            + "<dl><p>lead<dt>term<dd>def</dl>"
+            + "<table><p>lead<tr><td>cell</table>"
+            + "<table><p>lead<col></table>",
+        )
+        children = body.elementChildren()
+        self.assertEqual([el.tag for el in children], ["ul", "dl", "table", "table"])
+        self.assertEqual([c.tag for c in children[0].elementChildren()], ["p", "li"])
+        self.assertEqual([c.tag for c in children[1].elementChildren()], ["p", "dt", "dd"])
+        self.assertEqual([c.tag for c in children[2].elementChildren()], ["p", "tbody"])
+        self.assertEqual([c.tag for c in children[3].elementChildren()], ["p", "col"])
+
 
 if __name__ == "__main__":
     unittest.main()

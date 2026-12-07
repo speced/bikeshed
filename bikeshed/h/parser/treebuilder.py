@@ -27,10 +27,16 @@ from .nodes import (
 
 _ROOT_TAGS: frozenset[str] = frozenset(("html", "head", "body"))
 _AUTO_CLOSE_START_TRIGGERS: frozenset[str] = (
-    elements.AUTO_CLOSE_P_START_ELEMENTS | elements.AUTO_CLOSE_START_RULES.keys()
+    elements.AUTO_CLOSE_P_START_ELEMENTS
+    | elements.AUTO_CLOSE_P_SCOPED_START_ELEMENTS.keys()
+    | elements.AUTO_CLOSE_START_RULES.keys()
 )
 _SPECIAL_START_TAGS: frozenset[str] = (
-    _ROOT_TAGS | elements.VOID_ELEMENTS | frozenset(("tr",)) | elements.AUTO_CLOSE_START_RULES.keys()
+    _ROOT_TAGS
+    | elements.VOID_ELEMENTS
+    | frozenset(("tr",))
+    | elements.AUTO_CLOSE_P_SCOPED_START_ELEMENTS.keys()
+    | elements.AUTO_CLOSE_START_RULES.keys()
 )
 _EMPTY_INT_LIST: list[int] = []
 _EMPTY_BY_TAG: dict[str, dict[Element, None]] = {}
@@ -543,10 +549,13 @@ class TreeBuilder:
         """Close any HTML elements implicitly terminated by opening `tagName`."""
         if len(self._elStack) <= 1:
             return
-        if self._pIdx >= 0 and tagName in elements.AUTO_CLOSE_P_START_ELEMENTS:
-            del self._elStack[self._pIdx :]
-            self._pIdx = -1
-            self._curEl = self._elStack[-1]
+        if self._pIdx >= 0:
+            if tagName in elements.AUTO_CLOSE_P_START_ELEMENTS:
+                del self._elStack[self._pIdx :]
+                self._pIdx = -1
+                self._curEl = self._elStack[-1]
+            elif pScopes := elements.AUTO_CLOSE_P_SCOPED_START_ELEMENTS.get(tagName):
+                self.virtualClose(("p",), pScopes)
         if rules := elements.AUTO_CLOSE_START_RULES.get(tagName):
             for closeTags, scopes in rules:
                 self.virtualClose(closeTags, scopes)
