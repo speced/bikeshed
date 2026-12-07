@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from ... import messages as m
 from ... import t
+from .. import elements
 from . import html
 from .indents import (
     IndentChecker,
@@ -56,25 +57,10 @@ _NUMBERED_START_RE = re.compile(r"(-?\d+)\.(?:[ \t]+|$)")
 _BULLETED_START_RE = re.compile(r"[*+-](?:[ \t]+|$)")
 _DL_START_RE = re.compile(r"(:{1,2})(?:[ \t]+|$)")
 
-# HTML elements whose end tag is optional when their enclosing parent closes.
-_AUTO_CLOSABLE_CHILD: dict[str, tuple[str, ...]] = {
-    "li": ("ul", "ol"),
-    "dt": ("dl",),
-    "dd": ("dl",),
-    "td": ("tr", "table"),
-    "th": ("tr", "table"),
-    "tr": ("thead", "tbody", "tfoot", "table"),
-    "thead": ("table",),
-    "tbody": ("table",),
-    "tfoot": ("table",),
-    "colgroup": ("table",),
-    "caption": ("table",),
-    "option": ("optgroup", "select"),
-    "optgroup": ("select",),
-    "rt": ("rtc", "ruby"),
-    "rp": ("ruby",),
-    "rb": ("ruby",),
-    "rtc": ("ruby",),
+# Map parent tag -> child tags whose end tag is optional when that parent closes.
+_AUTO_CLOSABLE_CHILDREN: dict[str, frozenset[str]] = {
+    parent: frozenset(tag for rule in rules for tag in rule.closeTags)
+    for parent, rules in elements.AUTO_CLOSE_END_RULES.items()
 }
 
 
@@ -436,7 +422,7 @@ def closeOpenElementsToDepth(
     unclosed = []
     for idx, entry in enumerate(leaked):
         tag = entry.startTag.tag
-        if idx > 0 and tag in _AUTO_CLOSABLE_CHILD and leaked[idx - 1].startTag.tag in _AUTO_CLOSABLE_CHILD[tag]:
+        if idx > 0 and tag in _AUTO_CLOSABLE_CHILDREN.get(leaked[idx - 1].startTag.tag, ()):
             continue
         unclosed.append(entry)
 

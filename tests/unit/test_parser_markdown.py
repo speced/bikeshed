@@ -614,6 +614,23 @@ class TestMarkdownHeadingsListsAndIndents(unittest.TestCase):
         self.assertIn("trailing", body.textContent())
         self.assertNotIn("trailing", topUls[5].textContent())
 
+    def test_unclosed_list_item_auto_closable_children(self) -> None:
+        src = textwrap.dedent(
+            """\
+            * <table><tbody><td>cell
+            * <table><caption>title
+            * <ul><li>nested
+            * <table><div><td>misnested
+            """,
+        )
+        _, console = _parseMd(src)
+        lines = [line for line in console.splitlines() if "still open at the end of the markdown" in line]
+        self.assertEqual(len(lines), 4)
+        self.assertIn("LINE 1:3: <table> element was still open", lines[0])
+        self.assertIn("LINE 2:3: <table> element was still open", lines[1])
+        self.assertIn("LINE 3:3: <ul> element was still open", lines[2])
+        self.assertIn("LINE 4:3: 3 elements were still open", lines[3])
+
 
 class TestMarkdownCodeCommentsAndEscapes(unittest.TestCase):
     """Covers markdown005, 006, 009."""
