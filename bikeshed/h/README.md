@@ -28,7 +28,7 @@ This package implements Bikeshed's bespoke Python HTML DOM, live document index,
     - Strings (`str | None`): `lineNumber` (`bs-line-number`), `parseContext` (`bs-parse-context`), `bsLt` (`bs-lt`), `bsAutolinkSyntax` (`bs-autolink-syntax`), `bsLinkFor` (`bs-link-for`).
     - Booleans (`bool`): `bsSilentlyDedup` (`bs-silently-dedup`), `bsNohighlight` (`bs-nohighlight`), `bsDeco` (`bs-deco`), `bsIgnore` (`bs-ignore`).
   - `rareBs: dict[str, str] | None` — All remaining low-frequency `bs-*` attributes (`None` on ~94% of elements).
-- **`_normative: bool | None`** — Inline per-element cache for `h.isNormative(doc, el)`, invalidated automatically on class changes and subtree attach/detach.
+- **`_normative: bool | None`** — Inline per-element cache for `h.isNormative(doc, el)` on indexed (attached) elements, invalidated automatically on class changes and subtree attach/detach.
 - **`parent: Element | None`** and **`index: DocumentIndex | None`** — Back-pointers to the enclosing element and live document index (`None` for detached elements/fragments).
 
 ## `DocumentIndex`

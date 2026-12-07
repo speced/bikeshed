@@ -704,9 +704,9 @@ class Element:
     def invalidateNormative(self) -> None:
         """
         Clear cached `_normative` flags on this subtree (pruning branches where already None).
-        Pruning is sound because an attached descendant can only have a cached `_normative` while
-        an ancestor is None if a nearer ancestor had an explicit normative/informative class that
-        already overrides `self`.
+        Only indexed (attached) elements cache `_normative`, so pruning is sound because an
+        attached descendant can only have a cached `_normative` while an ancestor is None if a
+        nearer ancestor had an explicit normative/informative class that already overrides `self`.
         """
         stack = [self]
         while stack:

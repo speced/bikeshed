@@ -1185,6 +1185,18 @@ def isNormative(doc: t.SpecT, el: t.ElementT) -> bool:
     cached = el._normative
     if cached is not None:
         return cached
+    if el.index is None:
+        # Detached elements skip DocumentIndex attach/detach invalidation, so walk without caching.
+        cur: t.ElementT | None = el
+        while cur is not None:
+            elClasses = cur.classes
+            if elClasses:
+                if not elClasses.isdisjoint(doc.informativeClassSet):
+                    return False
+                if "normative" in elClasses:
+                    return True
+            cur = cur.parent
+        return True
     elClasses = el.classes
     if elClasses:
         if not elClasses.isdisjoint(doc.informativeClassSet):

@@ -710,6 +710,47 @@ class TestDocumentIndexAndLifecycle(unittest.TestCase):
         self.assertTrue(h.isNormative(spec, leaf))  # type: ignore[arg-type]
         assertTreeInvariants(self, root, idx)
 
+    def test_isNormative_detached_trees_never_stale(self) -> None:
+        root, _, body, idx = makeIndexedDoc()
+        spec = _DummySpec(document=root)
+
+        noteDiv = Element("div", {"class": "note"})
+        leaf = Element("span")
+        noteDiv.appendChild(leaf)
+
+        # Querying a detached subtree does not populate `_normative`
+        self.assertFalse(h.isNormative(spec, leaf))  # type: ignore[arg-type]
+        self.assertIsNone(noteDiv._normative)
+        self.assertIsNone(leaf._normative)
+
+        # Detaching from an informative detached parent reflects the new state immediately
+        leaf.remove()
+        self.assertTrue(h.isNormative(spec, leaf))  # type: ignore[arg-type]
+        self.assertIsNone(leaf._normative)
+
+        # Reparenting under a detached ancestor and mutating that ancestor's class stays accurate
+        outer = Element("section")
+        outer.appendChild(leaf)
+        self.assertTrue(h.isNormative(spec, leaf))  # type: ignore[arg-type]
+        outer.addClass("example")
+        self.assertFalse(h.isNormative(spec, leaf))  # type: ignore[arg-type]
+        leaf.addClass("normative")
+        self.assertTrue(h.isNormative(spec, leaf))  # type: ignore[arg-type]
+        leaf.removeClass("normative")
+        self.assertFalse(h.isNormative(spec, leaf))  # type: ignore[arg-type]
+
+        # Attaching the detached subtree starts caching again, and detaching clears it
+        body.appendChild(outer)
+        self.assertFalse(h.isNormative(spec, leaf))  # type: ignore[arg-type]
+        self.assertIs(outer._normative, False)
+        self.assertIs(leaf._normative, False)
+        outer.remove()
+        self.assertIsNone(outer._normative)
+        self.assertIsNone(leaf._normative)
+        outer.removeClass("example")
+        self.assertTrue(h.isNormative(spec, leaf))  # type: ignore[arg-type]
+        assertTreeInvariants(self, root, idx)
+
     def test_dispose_breaks_cycles_and_is_idempotent(self) -> None:
         root, head, body, idx = makeIndexedDoc()
         child = Element("p", {"id": "p1", "class": "note"})
