@@ -1559,6 +1559,19 @@ def collectAutolinks(el: t.ElementT, links: list[t.ElementT] | None = None) -> l
     return links
 
 
+def _hasUnmodifiedIdlPreAncestor(gp: Element, cache: dict[Element, bool]) -> bool:
+    if (cached := cache.get(gp)) is not None:
+        return cached
+    cur: Element | None = gp
+    while cur is not None:
+        if cur.bsNohighlight or (cur.rareBs is not None and "bs-highlight" in cur.rareBs):
+            cache[gp] = False
+            return False
+        cur = cur.parent
+    cache[gp] = True
+    return True
+
+
 def collectSyntaxHighlightables(el: t.ElementT, els: list[t.ElementT] | None = None) -> list[t.ElementT]:
     if els is None:
         els = []
@@ -1572,10 +1585,11 @@ def collectSyntaxHighlightables(el: t.ElementT, els: list[t.ElementT] | None = N
                     if excluded is None or child not in excluded:
                         candidates.append(child)
         if b := idx.byTag.get("code"):
+            idlPreUnmodified: dict[Element, bool] = {}
             for child in b:
                 if excluded is not None and child in excluded:
                     continue
-                # Skip auto-generated <code bs-nohighlight> inside <dfn>/<a> in <pre class="idl">:
+                # Skip auto-generated <code bs-nohighlight> inside <dfn>/<a> in an unmodified <pre class="idl">:
                 # determineHighlightLang always returns None and determineLineNumbers is a no-op.
                 if (
                     child.bsNohighlight
@@ -1585,8 +1599,7 @@ def collectSyntaxHighlightables(el: t.ElementT, els: list[t.ElementT] | None = N
                     and gp._tag in ("pre", "xmp")
                     and gp.classes is not None
                     and "idl" in gp.classes
-                    and not gp.bsNohighlight
-                    and (gp.rareBs is None or "bs-highlight" not in gp.rareBs)
+                    and _hasUnmodifiedIdlPreAncestor(gp, idlPreUnmodified)
                 ):
                     continue
                 candidates.append(child)

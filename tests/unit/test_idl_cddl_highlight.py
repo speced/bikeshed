@@ -580,15 +580,18 @@ func<span>ti</span>on f() {
                 self.assertEqual(el.get("data-language"), lang, f"#{eid} wrong data-language")
                 self.assertFalse(el.hasAttr("highlight"))
 
-            # nohighlight blocks must NOT get highlighted; nested <code nohighlight> gets data-language="none"
+            # nohighlight blocks must NOT get highlighted; once an outer <pre> is activated,
+            # a nested <code nohighlight> cannot override it.
             for eid in ("p-nohl", "p-lang-nohl"):
                 el = h.find(f"#{eid}", doc)
                 assert el is not None
                 self.assertFalse(el.hasClass("highlight"))
                 self.assertFalse(el.hasAttr("nohighlight"))
+            pInner = h.find("#p-inner-nohl", doc)
             cInner = h.find("#c-inner-nohl", doc)
-            assert cInner is not None
-            self.assertEqual(cInner.get("data-language"), "none")
+            assert pInner is not None and cInner is not None
+            self.assertEqual(pInner.get("data-language"), "javascript")
+            self.assertIsNone(cInner.get("data-language"))
 
             # HTML highlighting preserved <wbr>, leading space, and zero-width space
             cHtml = h.find("#c-html", doc)
@@ -672,6 +675,102 @@ See [=foo=] and ''color: <<length>>''.
                 self.assertEqual(el.get("data-language"), "bikeshed")
             scripts = "\n".join(s.textContent() for s in h.findByTag(doc, "script"))
             self.assertIn("source.bikeshed", scripts)
+
+    def test_explicit_highlight_and_nohighlight_precedence_with_default_highlight(self) -> None:
+        body = """
+<div nohighlight>
+    <pre id=p-def-nohl>const a = 1;</pre>
+    <pre id=p-def-explicit highlight=css>body { color: red; }</pre>
+    <pre id=p-def-nohl-code><code id=c-opt-in-inherited highlight=css>a {}</code></pre>
+    <pre id=p-def-idl class="idl">
+    [Exposed=Window]
+    interface NoHlIface {};
+    </pre>
+    <pre id=p-def-idl-explicit class="idl" highlight="idl">
+    [Exposed=Window]
+    interface HlIface {};
+    </pre>
+</div>
+
+<pre id=p-explicit-nohl nohighlight><code id=c-opt-in-explicit highlight=css>b {}</code></pre>
+<pre id=p-activated-default><code id=c-bound-default highlight=css>body { margin: 0; }</code></pre>
+<pre id=p-activated-pre highlight=js><code id=c-bound-pre highlight=css>body { padding: 0; }</code></pre>
+<pre id=p-activated-nohl highlight=js><code id=c-bound-nohl nohighlight>plain</code></pre>
+<pre id=p-activated-nested highlight=js><code nohighlight><code id=c-bound-deep highlight=css>c {}</code></code></pre>
+<p><code id=c-outer-hl highlight=js><code id=c-inner-bound highlight=css>d {}</code></code></p>
+<p><code id=c-outer-nohl nohighlight><code id=c-inner-opt-in highlight=css>e {}</code></code></p>
+"""
+        doc, console = _preprocessSpec(body, extraMeta="Default Highlight: js")
+        self.assertEqual(console, "")
+        with doc:
+            pDefNohl = h.find("#p-def-nohl", doc)
+            pDefExplicit = h.find("#p-def-explicit", doc)
+            pDefIdl = h.find("#p-def-idl", doc)
+            pDefIdlExplicit = h.find("#p-def-idl-explicit", doc)
+            assert (
+                pDefNohl is not None
+                and pDefExplicit is not None
+                and pDefIdl is not None
+                and pDefIdlExplicit is not None
+            )
+            self.assertFalse(pDefNohl.hasClass("highlight"))
+            self.assertEqual(pDefNohl.get("data-language"), "none")
+
+            self.assertTrue(pDefExplicit.hasClass("highlight"))
+            self.assertEqual(pDefExplicit.get("data-language"), "css")
+
+            # `<pre class="idl">` keeps its `.highlight` styling hook from markupIDL, but
+            # `<div nohighlight>` suppresses highlighting via `data-language="none"` on both `<pre>` and its `<code>`.
+            self.assertEqual(pDefIdl.get("data-language"), "none")
+            idlCodes = h.findByTag(pDefIdl, "code")
+            self.assertTrue(idlCodes)
+            for code in idlCodes:
+                self.assertEqual(code.get("data-language"), "none")
+
+            self.assertTrue(pDefIdlExplicit.hasClass("highlight"))
+            self.assertEqual(pDefIdlExplicit.get("data-language"), "webidl")
+            for code in h.findByTag(pDefIdlExplicit, "code"):
+                self.assertIsNone(code.get("data-language"))
+
+            # Children of non-activated highlightables (inherited or explicit nohighlight) can opt into highlighting.
+            for eid in ("c-opt-in-inherited", "c-opt-in-explicit", "c-inner-opt-in"):
+                el = h.find(f"#{eid}", doc)
+                assert el is not None
+                self.assertTrue(el.hasClass("highlight"), eid)
+                self.assertEqual(el.get("data-language"), "css", eid)
+
+            # Once an ancestor highlightable activates (from Default Highlight or explicit highlight),
+            # descendants cannot override its language or turn off highlighting.
+            for eid in (
+                "p-activated-default",
+                "p-activated-pre",
+                "p-activated-nohl",
+                "p-activated-nested",
+                "c-outer-hl",
+            ):
+                el = h.find(f"#{eid}", doc)
+                assert el is not None
+                self.assertTrue(el.hasClass("highlight"), eid)
+                self.assertEqual(el.get("data-language"), "javascript", eid)
+            for eid in ("c-bound-default", "c-bound-pre", "c-bound-nohl", "c-bound-deep", "c-inner-bound"):
+                el = h.find(f"#{eid}", doc)
+                assert el is not None
+                self.assertFalse(el.hasClass("highlight"), eid)
+                self.assertIsNone(el.get("data-language"), eid)
+
+        # Without Default Highlight, a plain <pre> is default no-highlight so a child <code highlight=css> opts in.
+        docDefaultOff, consoleDefaultOff = _preprocessSpec(
+            "<pre id=p-plain><code id=c-opt-in-default highlight=css>body {}</code></pre>",
+        )
+        self.assertEqual(consoleDefaultOff, "")
+        with docDefaultOff:
+            pPlain = h.find("#p-plain", docDefaultOff)
+            cOptIn = h.find("#c-opt-in-default", docDefaultOff)
+            assert pPlain is not None and cOptIn is not None
+            self.assertFalse(pPlain.hasClass("highlight"))
+            self.assertIsNone(pPlain.get("data-language"))
+            self.assertTrue(cOptIn.hasClass("highlight"))
+            self.assertEqual(cOptIn.get("data-language"), "css")
 
 
 class TestPreAndSimpledef(unittest.TestCase):

@@ -58,31 +58,32 @@ def addSyntaxHighlighting(doc: t.SpecT) -> None:
         doc.extraJC.addSyntaxHighlighting(theme=theme, grammars=neededGrammars)
 
 
+_HIGHLIGHTABLE_TAGS = frozenset(("pre", "xmp", "code"))
+
+
 def determineHighlightLang(doc: t.SpecT, el: t.ElementT) -> str | None:
     # Either returns a normalized highlight lang,
     # "none" indicating highlighting was explicitly suppressed,
     # or None indicating the element shouldn't be highlighted.
+    #
+    # Once a highlightable (`<pre>`, `<xmp>`, `<code>`) activates highlighting (from any source),
+    # none of its descendants can override it; they remain bound to that ancestor's language.
+    # Conversely, a non-highlighting state (explicit, inherited, or default) can be overridden
+    # by descendants to opt into highlighting.
     attr: str | None = None
     lang: str | None = None
     cur: t.ElementT | None = el
     while cur is not None:
-        if cur.bsNohighlight:
-            attr, lang = "bs-nohighlight", ""
-            break
-        if cur.rareBs is not None and "bs-highlight" in cur.rareBs:
-            attr, lang = "bs-highlight", cur.rareBs["bs-highlight"]
-            break
-        cur = cur.parent
-    if el.tag == "code":
-        # If an ancestor <pre> triggers highlighting, don't *also* trigger it
-        # on a <code> descendant.
-        pre = el.closestAncestorTag("pre", "xmp")
-        if pre is not None:
-            preLang = determineHighlightLang(doc, pre)
-            if preLang and preLang != "none":
-                if pre.hasOnlyChild() is el and el.bsNohighlight:
-                    return "none"
+        if cur is not el and cur.tag in _HIGHLIGHTABLE_TAGS:
+            ancLang = determineHighlightLang(doc, cur)
+            if ancLang and ancLang != "none":
                 return None
+        if attr is None:
+            if cur.bsNohighlight:
+                attr, lang = "bs-nohighlight", ""
+            elif cur.rareBs is not None and "bs-highlight" in cur.rareBs:
+                attr, lang = "bs-highlight", cur.rareBs["bs-highlight"]
+        cur = cur.parent
     if attr == "bs-nohighlight":
         if wouldOtherwiseHighlight(doc, el):
             return "none"
