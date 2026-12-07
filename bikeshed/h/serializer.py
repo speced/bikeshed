@@ -342,7 +342,9 @@ class Serializer:
                 start = _startTag(tag, openTag, attrs, classes) if (attrs or classes is not None) else openTag
                 write(indent_str + start)
                 return ""
-            if kind == _KIND_OPAQUE:
+            if kind == _KIND_OPAQUE or (
+                kind in (_KIND_NORMAL, _KIND_MATH) and el.rareBs is not None and "bs-opaque" in el.rareBs
+            ):
                 _writeInline(el, indent_str, info)
                 return ""
             if kind == _KIND_RAW or (

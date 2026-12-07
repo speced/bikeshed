@@ -78,6 +78,20 @@ def _applyDataBlock(
         el.remove()
 
 
+def _isDedentableOpaque(el: t.ElementT, customOpaqueElements: frozenset[str]) -> bool:
+    if el.tag in customOpaqueElements:
+        return True
+    # Dedent block-level/custom `bs-opaque` elements (like `<div bs-opaque>`),
+    # skipping default opaque tags (`<pre>` uses `transformPre`; `<script>`/`<style>` stay raw)
+    # and inline `bs-opaque` elements (such as backtick `<code>`, `<<prod>>` `<a>`, or `<span bs-opaque>`).
+    return (
+        el.tag not in h.DEFAULT_OPAQUE_ELEMENTS
+        and el.tag not in h.INLINE_ELEMENTS
+        and el.rareBs is not None
+        and "bs-opaque" in el.rareBs
+    )
+
+
 def transformDataBlocks(doc: t.SpecT, tree: t.SpecT | t.ElementT) -> None:
     root = tree if h.isElement(tree) else tree.document
     customOpaqueElements = frozenset(doc.md.opaqueElements) - h.DEFAULT_OPAQUE_ELEMENTS
@@ -93,6 +107,10 @@ def transformDataBlocks(doc: t.SpecT, tree: t.SpecT | t.ElementT) -> None:
         for tag in customOpaqueElements:
             if b := idx.byTag.get(tag):
                 candidates.update(b)
+        if b := idx.byBs.get("bs-opaque"):
+            for el in b:
+                if el.tag not in h.DEFAULT_OPAQUE_ELEMENTS and el.tag not in h.INLINE_ELEMENTS:
+                    candidates[el] = None
         for el in idx.sortInDocumentOrder(candidates):
             if el.index is None or el is root:
                 continue
@@ -101,7 +119,7 @@ def transformDataBlocks(doc: t.SpecT, tree: t.SpecT | t.ElementT) -> None:
                 _applyDataBlock(doc, el, blockType, customOpaqueElements, atomicTags)
             elif el.tag == "pre":
                 transformPre(el, atomicTags)
-            elif el.tag in customOpaqueElements:
+            elif _isDedentableOpaque(el, customOpaqueElements):
                 transformOpaque(el, atomicTags)
         return
 
@@ -121,7 +139,7 @@ def _transformDataBlocksInSubtree(
         else:
             if el.tag == "pre":
                 transformPre(el, atomicTags)
-            elif el.tag in customOpaqueElements:
+            elif _isDedentableOpaque(el, customOpaqueElements):
                 transformOpaque(el, atomicTags)
             _transformDataBlocksInSubtree(doc, el, customOpaqueElements, atomicTags)
 
@@ -131,7 +149,12 @@ def transformPre(el: t.ElementT, atomicTags: frozenset[str]) -> None:
     # transparent (and dropping trailing whitespace after `</code>`, which is safe to pop directly
     # from `el.children` because text nodes are not tracked in DocumentIndex or sibling links).
     children = el.children
-    unwrapOuterCode = bool(children) and h.isElement(children[0]) and children[0].tag == "code"
+    unwrapOuterCode = (
+        bool(children)
+        and h.isElement(children[0])
+        and children[0].tag == "code"
+        and not children[0].hasAttr("bs-opaque")
+    )
     if (
         unwrapOuterCode
         and len(children) >= 2
@@ -226,7 +249,11 @@ def dedentElement(
                 domLines[-1].hasOpenTag = True
             seenElement = True
             # Skip recursing into nested opaque/datablock elements; they are dedented on their own visit.
-            if child.tag not in atomicTags and not child.hasAttr("bs-datablock-type"):
+            if (
+                child.tag not in atomicTags
+                and not child.hasAttr("bs-datablock-type")
+                and not child.hasAttr("bs-opaque")
+            ):
                 walk(child)
                 domLines[-1].hasCloseTag = True
 

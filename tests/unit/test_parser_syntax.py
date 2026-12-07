@@ -538,6 +538,31 @@ Text Macro: Foobar invalid
         self.assertNotIn("MISSING_OPT", console)
         self.assertIn("recursed", console)
 
+    def test_bs_macro_skips_custom_and_attr_opaque_elements(self) -> None:
+        src = textwrap.dedent(
+            """\
+            <bs-macro name="OK">
+            <my-opaque></bs-macro></my-opaque>
+            </bs-macro>
+
+            <bs-macro name="OK">
+            <div bs-opaque><div>nested</div></bs-macro></div>
+            </bs-macro>
+
+            <bs-macro name="OK">
+            <div data-opaque></bs-macro></div>
+            </bs-macro>
+
+            <bs-macro name="OK">
+            <div title="bs-opaque">ok</div>
+            <br bs-opaque>
+            </bs-macro>
+            """,
+        )
+        body, console = _parseDoc(src, macros={"OK": "expanded"}, opaqueElements={"my-opaque"}, css=False)
+        self.assertEqual(console, "")
+        self.assertEqual([p.textContent().strip() for p in h.findByTag(body, "p")], ["expanded"] * 4)
+
     def test_macro_expanded_opaque_elements_preserve_opacity(self) -> None:
         macros = {
             "PRE": "<pre id=m-pre>it's *not* bold</pre>",

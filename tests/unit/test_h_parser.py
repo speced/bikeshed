@@ -239,8 +239,9 @@ Shortname: real-spec
         self.assertTrue(any("tabs after spaces" in msg for _, msg in checker.issues))
         self.assertTrue(any("starts with tabs" in msg for _, msg in checker.issues))
 
-        # Opaque elements (both tag-based and `bs-opaque` attribute) are skipped by checkNodes.
-        checker2 = IndentChecker(indentChar=" ", opaqueTags=frozenset({"pre"}))
+        # Opaque elements (both tag-based and `bs-opaque` attribute) are skipped by checkNodes;
+        # DEFAULT_OPAQUE_ELEMENTS are automatically included even when custom opaqueTags are passed.
+        checker2 = IndentChecker(indentChar=" ", opaqueTags=frozenset({"my-opaque"}))
         opaqueDiv = StartTag(tag="div")
         opaqueDiv.setAttr("bs-opaque", "")
         opaqueP = StartTag(tag="p")
@@ -250,6 +251,9 @@ Shortname: real-spec
                 StartTag(tag="pre"),
                 RawText(text="\tignored inside pre\n"),
                 EndTag(tag="pre"),
+                StartTag(tag="my-opaque"),
+                RawText(text="\tignored inside custom opaque\n"),
+                EndTag(tag="my-opaque"),
                 RawText(text="\n\tflagged outside pre\n"),
                 opaqueDiv,
                 RawText(text="\n\tignored inside bs-opaque\n"),

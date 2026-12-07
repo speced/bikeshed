@@ -549,6 +549,15 @@ def decorateAutolink(
             titleData[ref.url] = titleText
 
 
+def _hasOpaqueAncestor(doc: t.SpecT, el: t.ElementT) -> bool:
+    cur = el.parent
+    while cur is not None:
+        if doc.isOpaqueElement(cur):
+            return True
+        cur = cur.parent
+    return False
+
+
 def removeMultipleLinks(doc: t.SpecT) -> None:
     # If there are multiple autolinks to the same thing in a paragraph,
     # only keep the first.
@@ -559,7 +568,7 @@ def removeMultipleLinks(doc: t.SpecT) -> None:
     for el in h.findByAttr(doc, "data-link-type", ordered=False):
         if el.tag != "a":
             continue
-        if el.hasAncestorTag("pre", "xmp"):
+        if _hasOpaqueAncestor(doc, el):
             # Don't strip out repeated links from opaque elements
             continue
         attrs = el.attrs

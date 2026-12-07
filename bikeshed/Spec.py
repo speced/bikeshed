@@ -285,7 +285,7 @@ class Spec:
         if "mixed-indents" in self.md.complainAbout and self.indentInfo and self.indentInfo.char:
             indentChecker = h.IndentChecker(
                 indentChar=self.indentInfo.char,
-                opaqueTags=h.DEFAULT_OPAQUE_ELEMENTS | frozenset(self.md.opaqueElements),
+                opaqueTags=frozenset(self.md.opaqueElements),
             )
 
         with self.timer.phase("assembleDocument: initialDocumentParse"):

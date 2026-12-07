@@ -124,12 +124,11 @@ _COMMENT_END_RE = re.compile(r"--(!?)>")
 _SVG_DOCTYPE_RE = re.compile(r"\s+svg(?![\w-])", re.I)
 _DATABLOCK_PRE_STOP_RE = re.compile(r"</pre>|&")
 _BS_MACRO_SCAN_RE = re.compile(
-    r"<!--|<(?P<tag>bs-macro|script|style|xmp|pre)(?=[\t\n\x0c />])|</bs-macro>|^[ \t]*(?P<fence>`{3,}|~{3,})",
+    r"<!--|<(?P<tag>[a-zA-Z][a-zA-Z0-9._-]*)(?=[\t\n\x0c />])|</bs-macro>|^[ \t]*(?P<fence>`{3,}|~{3,})",
     re.I | re.M,
 )
-_BS_MACRO_CLOSE_TAG_RES: dict[str, t.Pattern] = {
-    tag: re.compile(rf"</{tag}>", re.I) for tag in ("script", "style", "xmp", "pre")
-}
+_BS_MACRO_RAW_CLOSE_RES: dict[str, t.Pattern] = {tag: re.compile(rf"</{tag}>", re.I) for tag in elements.RAW_ELEMENTS}
+_BS_MACRO_OPAQUE_SCAN_RES: dict[str, t.Pattern] = {}
 _METADATA_PRE_END_RE = re.compile(r"</pre>(.*)")
 _METADATA_XMP_END_RE = re.compile(r"</xmp>(.*)")
 
@@ -916,10 +915,86 @@ def _skipFencedCodeBlockInScan(chars: str, length: int, fence: str, afterFence: 
     return afterFence
 
 
+def _scanTagEndAndOpaqueAttr(chars: str, length: int, pos: int) -> tuple[int, bool, bool]:
+    """Advance past a start tag's attribute list and closing `>`, returning `(afterGt, isSelfClosed, hasOpaqueAttr)`."""
+    hasOpaqueAttr = False
+    while pos < length:
+        while pos < length and chars[pos] in " \t\n\r\f":
+            pos += 1
+        if pos >= length:
+            return pos, False, hasOpaqueAttr
+        ch = chars[pos]
+        if ch == ">":
+            return pos + 1, False, hasOpaqueAttr
+        if ch == "/":
+            if pos + 1 < length and chars[pos + 1] == ">":
+                return pos + 2, True, hasOpaqueAttr
+            pos += 1
+            continue
+        nameStart = pos
+        while pos < length and chars[pos] not in " \t\n\r\f=/>":
+            pos += 1
+        if pos == nameStart:
+            pos += 1
+            continue
+        if chars[nameStart:pos].lower() in ("bs-opaque", "data-opaque"):
+            hasOpaqueAttr = True
+        while pos < length and chars[pos] in " \t\n\r\f":
+            pos += 1
+        if pos < length and chars[pos] == "=":
+            pos += 1
+            while pos < length and chars[pos] in " \t\n\r\f":
+                pos += 1
+            if pos < length and chars[pos] in ('"', "'"):
+                quote = chars[pos]
+                qEnd = chars.find(quote, pos + 1)
+                pos = length if qEnd == -1 else qEnd + 1
+            else:
+                while pos < length and chars[pos] not in " \t\n\r\f>":
+                    pos += 1
+    return pos, False, hasOpaqueAttr
+
+
+def _skipOpaqueTagInScan(chars: str, length: int, start: int, tagName: str) -> int:
+    """Advance past the matching `</tagName>` for an opaque element opened at `start`, or return `start` if unclosed."""
+    if rawCloseRe := _BS_MACRO_RAW_CLOSE_RES.get(tagName):
+        closeMatch = rawCloseRe.search(chars, start)
+        return closeMatch.end() if closeMatch is not None else start
+    scanRe = _BS_MACRO_OPAQUE_SCAN_RES.get(tagName)
+    if scanRe is None:
+        scanRe = re.compile(rf"<!--|<(/?){re.escape(tagName)}(?=[\t\n\x0c />])", re.I)
+        _BS_MACRO_OPAQUE_SCAN_RES[tagName] = scanRe
+    depth = 1
+    pos = start
+    while True:
+        match = scanRe.search(chars, pos)
+        if match is None:
+            return start
+        if match.group(0) == "<!--":
+            endComment = chars.find("-->", match.end())
+            if endComment == -1:
+                return start
+            pos = endComment + 3
+        elif match.group(1):
+            gt = chars.find(">", match.end())
+            if gt == -1:
+                return start
+            depth -= 1
+            pos = gt + 1
+            if depth == 0:
+                return pos
+        else:
+            afterGt, isSelfClosed, _ = _scanTagEndAndOpaqueAttr(chars, length, match.end())
+            if not isSelfClosed:
+                depth += 1
+            pos = afterGt
+
+
 def parseBsMacroToEnd(s: Stream, start: int, startTag: StartTag) -> ResultT[str]:
-    """Read a `<bs-macro>` body from `start` through its matching `</bs-macro>`, skipping comments, raw/pre blocks, and code fences."""
+    """Read a `<bs-macro>` body from `start` through its matching `</bs-macro>`, skipping comments, opaque elements, and code fences."""
     chars = s.chars
     length = s.length
+    opaqueTags = s.openEls.opaqueTags
     depth = 1
     pos = start
     while True:
@@ -943,26 +1018,17 @@ def parseBsMacroToEnd(s: Stream, start: int, startTag: StartTag) -> ResultT[str]
             pos = _skipFencedCodeBlockInScan(chars, length, fence, match.end())
         else:
             tagName = match.group("tag").lower()
-            qPos = match.end()
-            quote: str | None = None
-            while qPos < length:
-                ch = chars[qPos]
-                if quote is not None:
-                    if ch == quote:
-                        quote = None
-                elif ch in ('"', "'"):
-                    quote = ch
-                elif ch == ">":
-                    qPos += 1
-                    break
-                qPos += 1
+            afterGt, isSelfClosed, hasOpaqueAttr = _scanTagEndAndOpaqueAttr(chars, length, match.end())
             if tagName == "bs-macro":
-                depth += 1
-                pos = qPos
+                if not isSelfClosed:
+                    depth += 1
+                pos = afterGt
+            elif (
+                (tagName in opaqueTags or hasOpaqueAttr) and not isSelfClosed and tagName not in elements.VOID_ELEMENTS
+            ):
+                pos = _skipOpaqueTagInScan(chars, length, afterGt, tagName)
             else:
-                closeMatch = _BS_MACRO_CLOSE_TAG_RES[tagName].search(chars, qPos)
-                # If unclosed, fall back to `qPos` instead of swallowing to EOF so `</bs-macro>` can still match.
-                pos = closeMatch.end() if closeMatch is not None else qPos
+                pos = afterGt
 
 
 def parseTitleToEnd(s: Stream, start: int) -> ResultT[str]:

@@ -36,6 +36,7 @@ INDEXED_BS_ATTRS: frozenset[str] = frozenset(
         "bs-heading",
         "bs-include-if",
         "bs-inline-github",
+        "bs-opaque",
         "bs-remote-issue-id",
         "bs-spec-section",
         "bs-tracking-vector",

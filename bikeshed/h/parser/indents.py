@@ -162,10 +162,16 @@ class IndentChecker:
     """Records mixed-indentation lint issues during parsing for emission afterward."""
 
     indentChar: str
-    opaqueTags: frozenset[str]
+    opaqueTags: frozenset[str] = elements.DEFAULT_OPAQUE_ELEMENTS
     issues: list[_IndentIssue] = field(default_factory=list)
     _lastCheckedStream: Stream | None = None
     _lastCheckedStart: int = -1
+
+    def __post_init__(self) -> None:
+        if not self.opaqueTags:
+            self.opaqueTags = elements.DEFAULT_OPAQUE_ELEMENTS
+        elif self.opaqueTags is not elements.DEFAULT_OPAQUE_ELEMENTS:
+            self.opaqueTags = elements.DEFAULT_OPAQUE_ELEMENTS | self.opaqueTags
 
     def _recordIssues(self, lineNum: str | int, *, wrongChar: bool, tabAfterSpace: bool) -> None:
         if wrongChar:

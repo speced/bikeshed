@@ -212,6 +212,34 @@ url: https://www.example.com/; spec: EXAMPLE; type: dfn;
         self.assertIn("No 'dfn' refs found for 'css grid'.", console)
         self.assertEqual(console.count("Parsed a dfn autolink ([=...=]) inside of an <a>."), 2)
 
+    def test_remove_multiple_links_preserves_all_opaque_elements(self) -> None:
+        body = """
+<dfn>widget</dfn>
+
+<p id=normal>[=widget=] and [=widget=].</p>
+
+<pre id=in-pre><a data-link-type=dfn>widget</a> and <a data-link-type=dfn>widget</a></pre>
+
+<my-opaque id=in-custom><a data-link-type=dfn>widget</a> and <a data-link-type=dfn>widget</a></my-opaque>
+
+<div id=in-attr bs-opaque><a data-link-type=dfn>widget</a> and <a data-link-type=dfn>widget</a></div>
+"""
+        doc, console = _preprocessSpec(
+            body,
+            extraMeta="Remove Multiple Links: yes\nOpaque Elements: my-opaque",
+        )
+        self.assertEqual(console, "")
+        with doc:
+            pNormal = h.find("#normal", doc)
+            inPre = h.find("#in-pre", doc)
+            inCustom = h.find("#in-custom", doc)
+            inAttr = h.find("#in-attr", doc)
+            assert pNormal is not None and inPre is not None and inCustom is not None and inAttr is not None
+            self.assertEqual(len(h.findByTag(pNormal, "a")), 1)
+            self.assertEqual(len(h.findByTag(inPre, "a")), 2)
+            self.assertEqual(len(h.findByTag(inCustom, "a")), 2)
+            self.assertEqual(len(h.findByTag(inAttr, "a")), 2)
+
 
 class TestBiblio(unittest.TestCase):
     """Covers biblio002 through biblio007."""

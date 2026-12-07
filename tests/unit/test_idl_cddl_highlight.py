@@ -701,6 +701,35 @@ class TestPreAndSimpledef(unittest.TestCase):
             self.assertEqual(p4.textContent(), "  First line deeper.\nNormal line.\n")
             self.assertEqual(p5.textContent(), "    Twice.\n  Once.\nZero.\n")
 
+    def test_bs_opaque_block_dedent_and_inline_preservation(self) -> None:
+        body = (
+            "<div id=op-block bs-opaque>\n    line 1\n      line 2\n</div>\n\n"
+            + "<pre id=outer-pre>\n  outer 1\n  <div id=inner-op bs-opaque>\n      inner 1\n      inner 2\n  </div>\n  outer 2\n</pre>\n\n"
+            + "<p id=inline-p>` ` and `  spaced` and <span id=op-span bs-opaque>  keep  </span></p>\n"
+        )
+        doc, console = _preprocessSpec(body, extraMeta="Markup Shorthands: markdown yes")
+        self.assertEqual(console, "")
+        with doc:
+            opBlock = h.find("#op-block", doc)
+            outerPre = h.find("#outer-pre", doc)
+            innerOp = h.find("#inner-op", doc)
+            inlineP = h.find("#inline-p", doc)
+            opSpan = h.find("#op-span", doc)
+            assert (
+                opBlock is not None
+                and outerPre is not None
+                and innerOp is not None
+                and inlineP is not None
+                and opSpan is not None
+            )
+            self.assertEqual(opBlock.textContent(), "\nline 1\n  line 2\n")
+            self.assertEqual(innerOp.textContent(), "\ninner 1\ninner 2\n")
+            self.assertEqual(outerPre.children[0], "outer 1\n")
+            self.assertEqual(outerPre.children[-1], "\nouter 2\n")
+            codes = h.findByTag(inlineP, "code")
+            self.assertEqual([c.textContent() for c in codes], [" ", "  spaced"])
+            self.assertEqual(opSpan.textContent(), "  keep  ")
+
     def test_xmp_works_for_metadata_plain_idl_and_propdef(self) -> None:
         # Covers pre002
         bsText = """<h1>Foo</h1>
