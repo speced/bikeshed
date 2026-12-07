@@ -976,3 +976,35 @@ dictionary SampleInit {
                 if el.tag == "code" and el.parent is not None and el.parent.parent is not None:
                     gp = el.parent.parent
                     self.assertFalse(gp.tag in ("pre", "xmp") and gp.hasClass("idl"))
+
+    def test_manually_filled_attribute_info_does_not_abort_later_spans(self) -> None:
+        body = """
+<xmp class=idl>
+[Exposed=Window]
+interface Sample {
+  readonly attribute unsigned long size;
+  attribute DOMString name;
+};
+
+dictionary SampleInit {
+  boolean enabled = true;
+};
+</xmp>
+
+<dl id=members>
+  <dt><dfn attribute for=Sample>size</dfn>, <span attribute-info for="Sample/size">custom info</span></dt>
+  <dd>The size.</dd>
+  <dt><dfn attribute for=Sample>name</dfn></dt>
+  <dd>The name.</dd>
+  <dt><dfn dict-member for=SampleInit>enabled</dfn></dt>
+  <dd>Whether enabled.</dd>
+</dl>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertEqual(console, "")
+        with doc:
+            dts = h.findAll("#members > dt", doc)
+            self.assertIn("custom info", dts[0].textContent())
+            self.assertNotIn("unsigned long", dts[0].textContent())
+            self.assertIn("of type DOMString", dts[1].textContent())
+            self.assertIn("of type boolean, defaulting to true", dts[2].textContent())

@@ -61,8 +61,8 @@ def fillAttributeInfoSpans(doc: t.SpecT) -> None:
 
     for el in spans:
         if not el.isEmpty():
-            # Manually filled, bail
-            return
+            # Manually filled, skip
+            continue
 
         info = getTargetInfo(doc, el)
         if info is None:
