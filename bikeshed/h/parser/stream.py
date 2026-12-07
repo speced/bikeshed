@@ -5,7 +5,7 @@ import dataclasses
 from dataclasses import dataclass, field
 
 from ... import t
-from .nodes import Comment, Doctype, EmphDelim, RawText, SafeText, ShorthandSigils, TagStack
+from .nodes import Comment, Doctype, EmphDelim, PreparsedNodes, RawText, SafeText, ShorthandSigils, TagStack
 from .result import Err, Ok, isOk
 
 # Pre-extracted metadata block spans mapping opening-tag start offset -> closing-tag end offset.
@@ -90,6 +90,8 @@ class ParseConfig:
     indentChar: str | None = None
     # Map of uppercased [MACRO] names to their replacement text.
     macros: dict[str, str] = field(default_factory=dict)
+    # Pre-parsed ParserNode streams for HTML-bearing metadata macros (injected directly without reparsing).
+    nodeMacros: dict[str, list[ParserNode]] = field(default_factory=dict)
     # Optional source description appended to Stream.loc() (e.g. for macros or includes).
     context: str | None = None
     # Extra element tag names treated as block-level HTML (not inline) by Markdown.
@@ -133,6 +135,7 @@ class ParseConfig:
             indent=doc.md.indent,
             indentChar=doc.indentInfo.char if doc.indentInfo else None,
             macros=doc.macros,
+            nodeMacros=doc.nodeMacros,
             context=context,
             blockElements=set(doc.md.blockElements) | set(doc.md.opaqueElements),
             opaqueElements=set(doc.md.opaqueElements),
@@ -434,6 +437,9 @@ class Stream:
 
     def observeNodes(self, nodes: list[ParserNode]) -> None:
         """Record each parsed node in `nodes` on the open-elements stack."""
+        if isinstance(nodes, PreparsedNodes):
+            self.openEls.applyPreparsedFragment(nodes)
+            return
         update = self.openEls.update
         for node in nodes:
             nt = type(node)

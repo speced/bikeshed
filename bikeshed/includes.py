@@ -106,7 +106,10 @@ def handleBikeshedInclude(el: t.ElementT, doc: t.SpecT) -> None:
         doc,
         context=f"file '{path}' (included by a block on {h.approximateLineNumber(el)})",
     )
-    parseConfig.macros = {**parseConfig.macros, **macros}
+    if macros:
+        parseConfig.macros = {**parseConfig.macros, **macros}
+        if parseConfig.nodeMacros:
+            parseConfig.nodeMacros = {k: v for k, v in parseConfig.nodeMacros.items() if k not in macros}
     nodes = h.nodesFromHtml(content, parseConfig, context=el, blockMarkdown=True)
     subtree = h.buildFragment(nodes)
     datablocks.transformDataBlocks(doc, subtree)

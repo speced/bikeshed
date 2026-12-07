@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import io
+import pathlib
+import tempfile
 import textwrap
 import unittest
 
@@ -762,6 +764,177 @@ Text Macro: CUSTOM-1 value1
         links = h.findAll("a", p)
         self.assertEqual([a.bsLt for a in links], ["[FOO]", "bar", "RFC2119"])
         self.assertEqual(links[2].textContent(), "[RFC2119]")
+
+    def test_metadata_nodeMacros_single_parse_fallback_and_cloning(self) -> None:
+        bsText = textwrap.dedent(
+            """\
+            <pre class=metadata>
+            Title: Two's <code>volatile</code> \\[SPEC]
+            Group: test
+            Shortname: node-macros
+            Level: 1
+            Status: LS
+            ED: http://example.com/node-macros
+            Editor: Example Editor
+            Text Macro: EXTRA expanded
+            Abstract:
+                Intro with [[RFC2119]] and [EXTRA] and <em>emph</em>.
+            Status Text:
+                Status citing [[RFC2119]] with [EXTRA].
+            Warning: Custom
+            Custom Warning Title: Custom <code>Warn</code>
+            Custom Warning Text:
+                Warning body with [[RFC2119]] and [EXTRA].
+            </pre>
+
+            <p id=t1>[TITLE]</p>
+            <p id=t2>[SPECTITLE]</p>
+            <p id=t3>[SPECTITLE]</p>
+            <p id=attr data-title="[TITLE]"></p>
+            <div id=a1>[ABSTRACT]</div>
+            <div id=a2><bs-macro name="ABSTRACT"></bs-macro></div>
+            """,
+        )
+        doc, console = _preprocessSpec(bsText)
+        self.assertEqual(console, "")
+        with doc:
+            # TITLE eagerly stores tag-stripped text with curlified apostrophe; other HTML-bearing
+            # metadata macros keep their original raw text as fallback in `doc.macros`.
+            self.assertEqual(doc.macros["TITLE"], "Two’s volatile [SPEC]")
+            self.assertEqual(doc.macros["SPECTITLE"], r"Two's <code>volatile</code> \[SPEC]")
+            self.assertIn("[[RFC2119]]", doc.macros["ABSTRACT"])
+            self.assertIn("[[RFC2119]]", doc.macros["STATUSTEXT"])
+            self.assertEqual(doc.macros["CUSTOMWARNINGTITLE"], "Custom <code>Warn</code>")
+            self.assertIn("[[RFC2119]]", doc.macros["CUSTOMWARNINGTEXT"])
+
+            # Pre-parsed nodeMacros exist for all HTML-bearing metadata fields.
+            for name in ("TITLE", "SPECTITLE", "ABSTRACT", "STATUSTEXT", "CUSTOMWARNINGTITLE", "CUSTOMWARNINGTEXT"):
+                self.assertIn(name, doc.nodeMacros)
+
+            titleEl = h.find("title", doc)
+            h1El = h.find("h1#title", doc)
+            t1 = h.find("#t1", doc)
+            t2 = h.find("#t2", doc)
+            t3 = h.find("#t3", doc)
+            attrP = h.find("#attr", doc)
+            a1 = h.find("#a1", doc)
+            a2 = h.find("#a2", doc)
+            assert (
+                titleEl is not None
+                and h1El is not None
+                and t1 is not None
+                and t2 is not None
+                and t3 is not None
+                and attrP is not None
+                and a1 is not None
+                and a2 is not None
+            )
+            self.assertEqual(titleEl.get("bs-title-contents"), "Two’s volatile [SPEC]")
+            serializedDoc = doc.serialize()
+            assert serializedDoc is not None
+            self.assertIn("<title>Two’s volatile [SPEC]</title>", serializedDoc)
+            self.assertEqual(h1El.textContent(), "Two’s volatile [SPEC]")
+            self.assertEqual(t1.textContent(), "Two’s volatile [SPEC]")
+            self.assertEqual(attrP.get("data-title"), "Two’s volatile [SPEC]")
+            # Repeated injection of SPECTITLE / ABSTRACT clones distinct Element instances.
+            self.assertEqual(len(h.findByTag(t2, "code")), 1)
+            self.assertEqual(len(h.findByTag(t3, "code")), 1)
+            self.assertIsNot(h.findByTag(t2, "code")[0], h.findByTag(t3, "code")[0])
+            self.assertEqual(a1.textContent().strip(), "Intro with [RFC2119] and expanded and emph.")
+            self.assertEqual(a2.textContent().strip(), "Intro with [RFC2119] and expanded and emph.")
+            self.assertIsNot(h.findByTag(a1, "em")[0], h.findByTag(a2, "em")[0])
+
+    def test_metadata_nodeMacros_report_errors_once_and_respect_overrides(self) -> None:
+        bsErrText = textwrap.dedent(
+            """\
+            <pre class=metadata>
+            Title: Error Once
+            Group: test
+            Shortname: error-once
+            Level: 1
+            Status: LS
+            ED: http://example.com/error-once
+            Editor: Example Editor
+            Abstract: Broken </a> and [MISSING]
+            Status Text: <strong>Unclosed strong
+            </pre>
+
+            <p>Body [ABSTRACT]
+            """,
+        )
+        doc, console = _preprocessSpec(bsErrText)
+        with doc:
+            self.assertEqual(console.count("Saw an end tag </a>"), 1, console)
+            self.assertEqual(console.count("Found unmatched text macro [MISSING]"), 1, console)
+            self.assertEqual(console.count("<strong> element was still open"), 1, console)
+
+        # Custom `Text Macro: ABSTRACT` overrides built-in `nodeMacros["ABSTRACT"]`.
+        bsCustomOverride = textwrap.dedent(
+            """\
+            <pre class=metadata>
+            Title: Override Test
+            Group: test
+            Shortname: override-test
+            Level: 1
+            Status: LS
+            ED: http://example.com/override-test
+            Editor: Example Editor
+            Abstract: Original abstract
+            Text Macro: ABSTRACT Custom abstract
+            </pre>
+
+            <p id=out>[ABSTRACT]</p>
+            """,
+        )
+        doc2, console2 = _preprocessSpec(bsCustomOverride)
+        self.assertEqual(console2, "")
+        with doc2:
+            self.assertNotIn("ABSTRACT", doc2.nodeMacros)
+            out = h.find("#out", doc2)
+            assert out is not None
+            self.assertEqual(out.textContent(), "Custom abstract")
+
+        # Local `<pre class=include>` macro override shadows `nodeMacros["TITLE"]`.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            incPath = pathlib.Path(tmpdir) / "inc.bs"
+            incPath.write_text("<p id=inc-out>[TITLE]</p>\n", encoding="utf-8")
+            bsPath = pathlib.Path(tmpdir) / "spec.bs"
+            bsPath.write_text(
+                textwrap.dedent(
+                    """\
+                    <pre class=metadata>
+                    Title: Outer Spec
+                    Group: test
+                    Shortname: inc-override
+                    Level: 1
+                    Status: LS
+                    ED: http://example.com/inc-override
+                    Editor: Example Editor
+                    Abstract: Test
+                    </pre>
+
+                    <pre class=include>
+                    path: inc.bs
+                    macros:
+                        TITLE: Local Include Title
+                    </pre>
+                    """,
+                ),
+                encoding="utf-8",
+            )
+            buf = io.StringIO()
+            with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+                doc3 = Spec(
+                    inputFilename=str(bsPath),
+                    fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                    testing=True,
+                )
+                doc3.preprocess()
+            self.assertEqual(buf.getvalue(), "")
+            with doc3:
+                incOut = h.find("#inc-out", doc3)
+                assert incOut is not None
+                self.assertEqual(incOut.textContent(), "Local Include Title")
 
 
 class TestLinkShorthands(unittest.TestCase):

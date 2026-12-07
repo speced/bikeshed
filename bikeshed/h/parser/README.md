@@ -4,7 +4,7 @@ This package implements Bikeshed's unified single-pass parser, turning raw spec 
 
 ## Module Overview
 
-- [`main.py`](main.py) — Top-level public entrypoints (`initialDocumentParse`, `nodesFromHtml`, `parseText`, `parseTitle`, `strFromNodes`, `debugNodes`).
+- [`main.py`](main.py) — Top-level public entrypoints (`initialDocumentParse`, `nodesFromHtml`, `parseText`, `parseTitle`, `parseTitleNodes`, `strFromNodes`, `debugNodes`).
 - [`blocks.py`](blocks.py) — Block-level Markdown parser (`parseBlockStream`, `parseBlocks`, `parseBlockquote`, `parseBlockBsMacro`, `parseParagraph`, heading builders).
 - [`lists.py`](lists.py) — Markdown and mixed HTML/Markdown list parsing (`ListStop`, `shouldStopForList`, `blankEndsList`, `matchHtmlListParent`, `parseHtmlListItem`, `parseList`).
 - [`indents.py`](indents.py) — Line/indentation scanning primitives (`skipHws`, `findLineEnd`, `scanLineIndent`, `consumeIndentAt`) and mixed-indentation linter (`IndentChecker`).
@@ -15,7 +15,7 @@ This package implements Bikeshed's unified single-pass parser, turning raw spec 
 - [`css.py`](css.py) — CSS autolink shorthands (`<<production>>`, `''maybe''` declarations/values, `'propdesc'`) and `.prod` production grammar symbol links (`parseCSSProductionGrammar()`, `parseCSSProductionGrammarInText()`).
 - [`markdown.py`](markdown.py) — Inline Markdown constructs and fenced code blocks (CommonMark `*`/`**` emphasis via `parseEmphasisRun()` and `resolveEmphasis()`, backtick code spans, fenced code blocks, `[text](dest "title")` links, backslash escapes).
 - [`macros.py`](macros.py) — `[MACRO]` / `[MACRO?]` and `<bs-macro>` lookup and expansion in node, block, attribute-list, and plain-text contexts.
-- [`nodes.py`](nodes.py) — `ParserNode` AST types (`RawText`, `EmphDelim`, `SafeText`, `StartTag`, `EndTag`, `SelfClosedTag`, `Comment`, `Doctype`, `RawElement`, `SafeElement`), pre-built `Element` helpers (`buildElementFromRawAttrs`, `makeStartTag`), HTML/attribute escaping, and `TagStack`.
+- [`nodes.py`](nodes.py) — `ParserNode` AST types (`RawText`, `EmphDelim`, `SafeText`, `StartTag`, `EndTag`, `SelfClosedTag`, `Comment`, `Doctype`, `RawElement`, `SafeElement`), `PreparsedNodes` / `cloneParserNodes()` for pre-parsed metadata macros, pre-built `Element` helpers (`buildElementFromRawAttrs`, `makeStartTag`), HTML/attribute escaping, and `TagStack`.
 - [`stream.py`](stream.py) — `ParseConfig` and `Stream` (character buffer, O(1) sequential / O(log N) bisect line/column mapping, `subStream`, and open-element delegation).
 - [`treebuilder.py`](treebuilder.py) — Direct Python DOM `TreeBuilder` (`buildDocument`, `buildFragment`, `consumeNodes`).
 - [`preds.py`](preds.py) — Character classification predicates, SVG/MathML tag table, and HTML named character reference table.
@@ -101,7 +101,7 @@ Both `parseBlocks()` (with `stopAtNewline=True`) and `nodesFromStream()` (whole 
 - **`''` / `'` / `<<` / `.prod` grammar symbols**: **`css.parseCSSMaybe()`** (`parseMaybeDecl()` / `parseMaybeValue()`), **`css.parseCSSPropdesc()`**, **`css.parseCSSProduction()`**, and (when `css` is enabled inside `<pre class=prod>`, `<xmp class=prod>`, ```` ```prod ````, or `propdef`/`descdef` `Value` cells via `ParseConfig.inProd`) **`css.parseCSSProductionGrammar()`** / **`css.parseCSSProductionGrammarInText()`**.
 - **`[=` / `[$` / `[:` / `{{` / `{^` / `<{` / `|` / `[[`**: **`autolinks.parseAutolink*()`** and **`parseShorthandVariable()`** — target data is parsed with `_parseLinkTarget()`, and optional `|custom text` is parsed with `parseLinkText()`.
 - **`[text](url)` / `*` / `\`**: **`markdown.parseMarkdownLink()`**, **`markdown.parseEmphasisRun()`** (emits `EmphDelim` runs resolved per HTML element scope by **`markdown.resolveEmphasis()`** at the end of `parseBlockStream()` / `parseInlineNodes()`), and **`markdown.isMarkdownEscape()`**.
-- **`[MACRO]`**: **`macros.parseMacroToNodes()`** — resolves the macro into a child `Stream` and recurses via `nodesFromStream()` (similarly, `html.parseAttributeList()` calls `macros.parseMacroToAttrs()`, and `html.parseTitleToEnd()` calls `macros.parseMacroToText()`).
+- **`[MACRO]`**: **`macros.parseMacroToNodes()`** — clones pre-parsed `ParseConfig.nodeMacros` directly as `PreparsedNodes` (applying only top-level `TagStack.applyPreparsedFragment()` without re-parsing), or resolves text macros into a child `Stream` and recurses via `nodesFromStream()` (similarly, `html.parseAttributeList()` calls `macros.parseMacroToAttrs()`, and `html.parseTitleToEnd()` calls `macros.parseMacroToText()`).
 
 #### Recursive Inline Sub-Parsing
 

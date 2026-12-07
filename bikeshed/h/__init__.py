@@ -96,6 +96,7 @@ from .parser import (
     Text,
     buildDocument,
     buildFragment,
+    cloneParserNodes,
     debugNodes,
     extractMetadata,
     initialDocumentParse,
@@ -103,6 +104,7 @@ from .parser import (
     nodesFromHtml,
     parseText,
     parseTitle,
+    parseTitleNodes,
     strFromNodes,
 )
 from .serializer import Serializer

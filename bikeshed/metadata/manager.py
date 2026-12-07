@@ -281,36 +281,26 @@ class MetadataManager:
             )
         return True
 
-    def fillTextMacros(self, macros: t.DefaultDict[str, str], doc: t.SpecT) -> None:
+    def fillTextMacros(
+        self,
+        macros: t.DefaultDict[str, str],
+        doc: t.SpecT,
+        *,
+        nodeMacros: dict[str, list[h.ParserNode]] | None = None,
+        parseHtmlMacros: bool = True,
+    ) -> None:
         # Fills up a set of text macros based on metadata.
+        # HTML-bearing metadata fields keep their original text in `macros` as a plain-text fallback
+        # and (when `parseHtmlMacros=True`) are parsed once into `nodeMacros` for direct injection.
         if self.title:
-            macros["TITLE"] = h.parseTitle(
-                self.title,
-                h.ParseConfig.fromSpec(doc, context="Title metadata"),
-                context="Title metadata",
-            )
+            macros["TITLE"] = self.title
         if self.h1:
-            macros["SPECTITLE"] = h.parseText(
-                self.h1,
-                h.ParseConfig.fromSpec(doc, context="H1 metadata"),
-                context="H1 metadata",
-            )
+            macros["SPECTITLE"] = self.h1
         elif self.title:
-            macros["SPECTITLE"] = h.parseText(
-                self.title,
-                h.ParseConfig.fromSpec(doc, context="Title metadata"),
-                context="Title metadata",
-            )
+            macros["SPECTITLE"] = self.title
         if self.displayShortname:
             macros["SHORTNAME"] = self.displayShortname
-        if self.statusText:
-            macros["STATUSTEXT"] = parsedTextFromRawLines(
-                self.statusText,
-                doc=doc,
-                context="Status Text metadata",
-            )
-        else:
-            macros["STATUSTEXT"] = ""
+        macros["STATUSTEXT"] = _joinRawLines(self.statusText) if self.statusText else ""
         macros["LEVEL"] = str(self.level)
         if self.displayVshortname:
             macros["VSHORTNAME"] = self.displayVshortname
@@ -360,11 +350,7 @@ class MetadataManager:
         if self.TR:
             macros["LATEST"] = self.TR
         if self.abstract:
-            macros["ABSTRACT"] = parsedTextFromRawLines(
-                self.abstract,
-                doc=doc,
-                context="Abstract metadata",
-            )
+            macros["ABSTRACT"] = _joinRawLines(self.abstract)
         elif self.noAbstract:
             macros["ABSTRACT"] = ""
         macros["YEAR"] = str(self.date.year)
@@ -439,33 +425,158 @@ class MetadataManager:
                 macros["W3C-STYLESHEET-URL"] = f"https://www.w3.org/StyleSheets/TR/2021/W3C-{statusName}"
                 macros["W3C-STATUS-URL"] = f"https://www.w3.org/standards/types/#{statusName}"
         if self.customWarningText is not None:
-            macros["CUSTOMWARNINGTEXT"] = parsedTextFromRawLines(
-                self.customWarningText,
-                doc=doc,
-                context="Custom Warning Text metadata",
-            )
+            macros["CUSTOMWARNINGTEXT"] = _joinRawLines(self.customWarningText) if self.customWarningText else ""
         if self.customWarningTitle is not None:
-            macros["CUSTOMWARNINGTITLE"] = h.parseText(
-                self.customWarningTitle,
-                h.ParseConfig.fromSpec(doc, context="Custom Warning Title metadata"),
-                context="Custom Warning Title metadata",
-            )
-        # Custom macros
+            macros["CUSTOMWARNINGTITLE"] = self.customWarningTitle
+        # Custom macros (applied before parsing HTML-bearing metadata fields so custom
+        # macros expand inside Title/Abstract/Status Text while still winning on name collision).
+        customNames: set[str] = set()
         for name, text in self.customTextMacros:
-            macros[name.upper()] = text
+            upper = name.upper()
+            macros[upper] = text
+            customNames.add(upper)
+            if nodeMacros is not None:
+                nodeMacros.pop(upper, None)
+
+        if not parseHtmlMacros:
+            return
+
+        if nodeMacros is None:
+            if self.title and "TITLE" not in customNames:
+                macros["TITLE"] = h.parseTitle(
+                    self.title,
+                    h.ParseConfig.fromSpec(doc, context="Title metadata"),
+                    context="Title metadata",
+                )
+            if (self.h1 or self.title) and "SPECTITLE" not in customNames:
+                specTitleText, specTitleCtx = (self.h1, "H1 metadata") if self.h1 else (self.title, "Title metadata")
+                assert specTitleText is not None
+                macros["SPECTITLE"] = h.parseText(
+                    specTitleText,
+                    h.ParseConfig.fromSpec(doc, context=specTitleCtx),
+                    context=specTitleCtx,
+                )
+            if self.statusText and "STATUSTEXT" not in customNames:
+                macros["STATUSTEXT"] = parsedTextFromRawLines(
+                    self.statusText,
+                    doc=doc,
+                    context="Status Text metadata",
+                )
+            if self.abstract and "ABSTRACT" not in customNames:
+                macros["ABSTRACT"] = parsedTextFromRawLines(
+                    self.abstract,
+                    doc=doc,
+                    context="Abstract metadata",
+                )
+            if self.customWarningText is not None and "CUSTOMWARNINGTEXT" not in customNames:
+                macros["CUSTOMWARNINGTEXT"] = parsedTextFromRawLines(
+                    self.customWarningText,
+                    doc=doc,
+                    context="Custom Warning Text metadata",
+                )
+            if self.customWarningTitle is not None and "CUSTOMWARNINGTITLE" not in customNames:
+                macros["CUSTOMWARNINGTITLE"] = h.parseText(
+                    self.customWarningTitle,
+                    h.ParseConfig.fromSpec(doc, context="Custom Warning Title metadata"),
+                    context="Custom Warning Title metadata",
+                )
+            return
+
+        parsedTitleNodes: list[h.ParserNode] | None = None
+        if self.title and "TITLE" not in customNames:
+            parsedTitleNodes = list(
+                h.nodesFromHtml(
+                    self.title,
+                    h.ParseConfig.fromSpec(doc, context="Title metadata"),
+                    closeElements=True,
+                    context="Title metadata",
+                ),
+            )
+            titleNodes: list[h.ParserNode] = [n for n in parsedTitleNodes if isinstance(n, h.Text)]
+            nodeMacros["TITLE"] = titleNodes
+            macros["TITLE"] = h.strFromNodes(titleNodes)
+        if (self.h1 or self.title) and "SPECTITLE" not in customNames:
+            if self.h1:
+                nodeMacros["SPECTITLE"] = list(
+                    h.nodesFromHtml(
+                        self.h1,
+                        h.ParseConfig.fromSpec(doc, context="H1 metadata"),
+                        closeElements=True,
+                        context="H1 metadata",
+                    ),
+                )
+            elif parsedTitleNodes is not None:
+                nodeMacros["SPECTITLE"] = parsedTitleNodes
+            else:
+                assert self.title is not None
+                nodeMacros["SPECTITLE"] = list(
+                    h.nodesFromHtml(
+                        self.title,
+                        h.ParseConfig.fromSpec(doc, context="Title metadata"),
+                        closeElements=True,
+                        context="Title metadata",
+                    ),
+                )
+        if "STATUSTEXT" not in customNames:
+            if self.statusText:
+                nodeMacros["STATUSTEXT"] = parsedNodesFromRawLines(
+                    self.statusText,
+                    doc=doc,
+                    context="Status Text metadata",
+                )
+            else:
+                nodeMacros.pop("STATUSTEXT", None)
+        if "ABSTRACT" not in customNames:
+            if self.abstract:
+                nodeMacros["ABSTRACT"] = parsedNodesFromRawLines(
+                    self.abstract,
+                    doc=doc,
+                    context="Abstract metadata",
+                )
+            elif self.noAbstract:
+                nodeMacros.pop("ABSTRACT", None)
+        if self.customWarningText is not None and "CUSTOMWARNINGTEXT" not in customNames:
+            if self.customWarningText:
+                nodeMacros["CUSTOMWARNINGTEXT"] = parsedNodesFromRawLines(
+                    self.customWarningText,
+                    doc=doc,
+                    context="Custom Warning Text metadata",
+                )
+            else:
+                nodeMacros.pop("CUSTOMWARNINGTEXT", None)
+        if self.customWarningTitle is not None and "CUSTOMWARNINGTITLE" not in customNames:
+            nodeMacros["CUSTOMWARNINGTITLE"] = list(
+                h.nodesFromHtml(
+                    self.customWarningTitle,
+                    h.ParseConfig.fromSpec(doc, context="Custom Warning Title metadata"),
+                    closeElements=True,
+                    context="Custom Warning Title metadata",
+                ),
+            )
+
+
+def _joinRawLines(lines: list[str]) -> str:
+    return "".join(line.rstrip() + "\n" for line in lines)
+
+
+def parsedNodesFromRawLines(lines: list[str], doc: t.SpecT, context: str) -> list[h.ParserNode]:
+    if len(lines) == 0:
+        return []
+    return list(
+        h.nodesFromHtml(
+            _joinRawLines(lines),
+            h.ParseConfig.fromSpec(doc, context=context),
+            closeElements=True,
+            context=context,
+            blockMarkdown=True,
+        ),
+    )
 
 
 def parsedTextFromRawLines(lines: list[str], doc: t.SpecT, context: str) -> str:
     if len(lines) == 0:
         return ""
-    lines = [line.rstrip() + "\n" for line in lines]
-    nodes = h.nodesFromHtml(
-        "".join(lines),
-        h.ParseConfig.fromSpec(doc, context=context),
-        context=context,
-        blockMarkdown=True,
-    )
-    return h.strFromNodes(nodes)
+    return h.strFromNodes(parsedNodesFromRawLines(lines, doc=doc, context=context))
 
 
 def parse(text: str, *, extracted: h.ExtractedMetadata | None = None) -> MetadataManager:

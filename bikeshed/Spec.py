@@ -153,6 +153,7 @@ class Spec:
 
         defaultMacro: t.Callable[[], str] = lambda: "???"
         self.macros: t.DefaultDict[str, str] = defaultdict(defaultMacro)
+        self.nodeMacros: dict[str, list[h.ParserNode]] = {}
 
         self._widl: IDLParser | None = None
         self.pendingIdlBlocks: list[PendingIdlBlock] = []
@@ -222,7 +223,7 @@ class Spec:
             self.doctype = self.doctypes.getDoctype(self.md.rawOrg, self.md.rawGroup, self.md.rawStatus)
 
         # Using all of that, load up the text macros so I can sub them into the computed-metadata file.
-        self.md.fillTextMacros(self.macros, doc=self)
+        self.md.fillTextMacros(self.macros, doc=self, nodeMacros=self.nodeMacros, parseHtmlMacros=False)
         jsonEscapedMacros = {k: json.dumps(v)[1:-1] for k, v in self.macros.items()}
 
         computedMdText = h.replaceMacrosTextly(
@@ -241,8 +242,8 @@ class Spec:
         )
         # Finally, compute the "implicit" things.
         self.md.computeImplicitMetadata(doc=self)
-        # And compute macros again, in case the preceding steps changed them.
-        self.md.fillTextMacros(self.macros, doc=self)
+        # And compute macros again (parsing HTML-bearing metadata fields once into `nodeMacros`).
+        self.md.fillTextMacros(self.macros, doc=self, nodeMacros=self.nodeMacros, parseHtmlMacros=True)
 
         self.md.validate(doc=self)
         self.informativeClassSet = _DEFAULT_INFORMATIVE_CLASSES | frozenset(self.md.informativeClasses)
@@ -478,6 +479,7 @@ class Spec:
         self._widl = None
         for attr in (
             "nodes",
+            "nodeMacros",
             "pendingIdlBlocks",
             "pendingParsedIdlBlocks",
             "normativeIdlBlocks",

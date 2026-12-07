@@ -908,7 +908,13 @@ def parseBlockBsMacro(
 
     resolved = macros.resolveBsMacro(s, startTag, fallbackText, afterStart, openEls=s.openEls)
     expandedNodes: list[ParserNode] = []
-    if resolved.stream is not None:
+    if resolved.nodes is not None:
+        expandedNodes = resolved.nodes
+        if s.openEls.tags:
+            s.openEls.applyPreparsedFragment(expandedNodes)
+        if state.onMacroNodes is not None and expandedNodes:
+            state.onMacroNodes(expandedNodes, True)
+    elif resolved.stream is not None:
         # Save/reset/restore `hasEmphDelim` across the shared `TagStack` so emphasis inside the macro
         # resolves locally without leaking across macro boundaries or clobbering the outer flag.
         prevHasEmph = resolved.stream.openEls.hasEmphDelim

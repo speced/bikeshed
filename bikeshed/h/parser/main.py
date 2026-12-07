@@ -119,6 +119,16 @@ def parseText(
     )
 
 
+def parseTitleNodes(
+    text: str,
+    config: ParseConfig,
+    context: str | StartTag | t.ElementT | None = None,
+    startLine: int = 1,
+) -> list[ParserNode]:
+    """Parse `text` for a `<title>` element, stripping all tag nodes so only `Text` nodes remain."""
+    return [n for n in nodesFromHtml(text, config, startLine=startLine, context=context) if isinstance(n, Text)]
+
+
 def parseTitle(
     text: str,
     config: ParseConfig,
@@ -126,5 +136,4 @@ def parseTitle(
     startLine: int = 1,
 ) -> str:
     """Parse `text` for a `<title>` element, stripping all tag nodes so only text remains."""
-    nodes = nodesFromHtml(text, config, startLine=startLine, context=context)
-    return strFromNodes(n for n in nodes if isinstance(n, Text))
+    return strFromNodes(parseTitleNodes(text, config, context=context, startLine=startLine))

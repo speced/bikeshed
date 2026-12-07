@@ -621,9 +621,115 @@ class SafeElement(ParserNode):
         return f"{self.startTag}{escapeHTML(self.data)}</{self.tag}>"
 
 
+class PreparsedNodes(list[ParserNode]):
+    """A self-contained list of already-parsed `ParserNode`s (e.g. from `ParseConfig.nodeMacros`).
+
+    Distinct from an ordinary `list[ParserNode]` so outer streams apply only top-level
+    auto-closing and container checks against `TagStack` without re-validating internal
+    tag nesting or re-running inline text post-processing.
+    """
+
+    __slots__ = ()
+
+
 def isTag(node: ParserNode) -> t.TypeIs[TagNodeT]:
     """Return True if `node` represents an HTML tag or whole-element node."""
     return isinstance(node, (StartTag, EndTag, SelfClosedTag, RawElement, SafeElement))
+
+
+def cloneParserNodes(nodes: t.Sequence[ParserNode]) -> PreparsedNodes:
+    """Return a fresh copy of pre-parsed `ParserNode`s safe for repeated injection into streams/trees."""
+    # pylint: disable=unidiomatic-typecheck
+    out = PreparsedNodes()
+    pairIdMap: dict[int, int] = {}
+    for node in nodes:
+        nt = type(node)
+        if nt is RawText:
+            assert isinstance(node, RawText)
+            out.append(RawText.fromParts(node.s, node.start, node.end, node.text))
+        elif nt is StartTag:
+            assert isinstance(node, StartTag)
+            cloned = StartTag.fromElement(node._el.clone(deep=False), node.s, node.start, node.end)
+            if node.pairId:
+                newPairId = pairIdMap.get(node.pairId)
+                if newPairId is None:
+                    newPairId = next(_pairIdCounter)
+                    pairIdMap[node.pairId] = newPairId
+                cloned.pairId = newPairId
+            out.append(cloned)
+        elif nt is EndTag:
+            assert isinstance(node, EndTag)
+            clonedEnd = object.__new__(EndTag)
+            clonedEnd.s = node.s
+            clonedEnd.start = node.start
+            clonedEnd.end = node.end
+            clonedEnd.tag = node.tag
+            if node.pairId:
+                newPairId = pairIdMap.get(node.pairId)
+                if newPairId is None:
+                    newPairId = next(_pairIdCounter)
+                    pairIdMap[node.pairId] = newPairId
+                clonedEnd.pairId = newPairId
+            else:
+                clonedEnd.pairId = 0
+            out.append(clonedEnd)
+        elif nt is SelfClosedTag:
+            assert isinstance(node, SelfClosedTag)
+            out.append(SelfClosedTag.fromElement(node._el.clone(deep=False), node.s, node.start, node.end))
+        elif nt is SafeText:
+            assert isinstance(node, SafeText)
+            out.append(SafeText(s=node.s, start=node.start, end=node.end, text=node.text))
+        elif nt is RawElement:
+            assert isinstance(node, RawElement)
+            clonedStart = StartTag.fromElement(
+                node.startTag._el.clone(deep=False),
+                node.startTag.s,
+                node.startTag.start,
+                node.startTag.end,
+            )
+            out.append(
+                RawElement(
+                    s=node.s,
+                    start=node.start,
+                    end=node.end,
+                    tag=node.tag,
+                    startTag=clonedStart,
+                    data=node.data,
+                ),
+            )
+        elif nt is SafeElement:
+            assert isinstance(node, SafeElement)
+            clonedStart = StartTag.fromElement(
+                node.startTag._el.clone(deep=False),
+                node.startTag.s,
+                node.startTag.start,
+                node.startTag.end,
+            )
+            out.append(
+                SafeElement(
+                    s=node.s,
+                    start=node.start,
+                    end=node.end,
+                    tag=node.tag,
+                    startTag=clonedStart,
+                    data=node.data,
+                ),
+            )
+        elif nt is EmphDelim:
+            assert isinstance(node, EmphDelim)
+            out.append(
+                EmphDelim(
+                    s=node.s,
+                    start=node.start,
+                    end=node.end,
+                    text=node.text,
+                    canOpen=node.canOpen,
+                    canClose=node.canClose,
+                ),
+            )
+        else:
+            out.append(node)
+    return out
 
 
 def isBlockMathTag(node: TagNodeT) -> bool:
@@ -944,6 +1050,67 @@ class TagStack:
             return
         msg = f"Unexpected ParserNode subtype: {type(node).__name__}"
         raise TypeError(msg)
+
+    def _applyPreparsedStart(self, localTags: list[str], tag: str, node: ParserNode, *, checkContainer: bool) -> bool:
+        """Apply local auto-close and outer auto-close/direct-parent checks for an opening node; return False if outer stack emptied."""
+        if localTags and tag in _AUTO_CLOSE_START_TAGS:
+            if (
+                tag in elements.AUTO_CLOSE_P_START_ELEMENTS or tag in elements.AUTO_CLOSE_P_SCOPED_START_ELEMENTS
+            ) and localTags[-1] == "p":
+                localTags.pop()
+            if rules := elements.AUTO_CLOSE_START_RULES.get(tag):
+                for closeTags, _ in rules:
+                    if localTags and localTags[-1] in closeTags:
+                        localTags.pop()
+        if not localTags:
+            if self.tags and tag in _AUTO_CLOSE_START_TAGS and (tag in elements.AUTO_CLOSE_START_RULES or self._pCount):
+                self.autoCloseStart(tag, node)
+            if (
+                checkContainer
+                and self._containerCount
+                and self.tags
+                and self.tags[-1].startTag.tag in _DIRECT_PARENT_CONTAINERS
+                and not (self._blockParents and self._blockParents[-1][0] >= len(self.tags))
+            ):
+                self.verifyDirectParent(tag, node)
+            if not self.tags:
+                return False
+        return True
+
+    def applyPreparsedFragment(self, nodes: t.Sequence[ParserNode]) -> None:
+        """Apply top-level HTML auto-closing and container checks for a self-contained pre-parsed fragment."""
+        # pylint: disable=unidiomatic-typecheck
+        if not self.tags:
+            return
+        localTags: list[str] = []
+        for node in nodes:
+            nt = type(node)
+            if nt is StartTag:
+                assert isinstance(node, StartTag)
+                if not self._applyPreparsedStart(localTags, node.tag, node, checkContainer=True):
+                    return
+                localTags.append(node.tag)
+            elif nt is EndTag:
+                assert isinstance(node, EndTag)
+                tag = node.tag
+                if localTags and tag in _AUTO_CLOSE_END_TAGS:
+                    if tag in elements.AUTO_CLOSE_P_END_ELEMENTS and localTags[-1] == "p":
+                        localTags.pop()
+                    if rules := elements.AUTO_CLOSE_END_RULES.get(tag):
+                        for closeTags, _ in rules:
+                            if localTags and localTags[-1] in closeTags:
+                                localTags.pop()
+                for idx in range(len(localTags) - 1, -1, -1):
+                    if localTags[idx] == tag:
+                        del localTags[idx:]
+                        break
+            elif nt is SelfClosedTag or nt is RawElement or nt is SafeElement:
+                assert isinstance(node, (SelfClosedTag, RawElement, SafeElement))
+                checkContainer = (
+                    isinstance(node, SelfClosedTag) or node.startTag.getAttr("bs-datablock-type") != "include"
+                )
+                if not self._applyPreparsedStart(localTags, node.tag, node, checkContainer=checkContainer):
+                    return
 
     def updateShorthandOpen(self, startTag: StartTag, sigils: ShorthandSigils) -> None:
         """Push a shorthand-backed `StartTag` onto the stack as a scoping barrier."""

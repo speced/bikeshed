@@ -19,6 +19,7 @@ from .nodes import (
     EmphDelim,
     EndTag,
     ParserNode,
+    PreparsedNodes,
     RawElement,
     RawText,
     SafeElement,
@@ -576,6 +577,39 @@ def parseInlineNodes(
 
             val, nextI, _ = res
             if isinstance(val, list):
+                if type(val) is PreparsedNodes:
+                    if onMacroNodes is not None and not inOpaque and val:
+                        onMacroNodes(val, s.col(i) == 1)
+                    if tags:
+                        openEls.applyPreparsedFragment(val)
+                        newOpaque = cfgInOpaque or openEls._opaqueCount > 0
+                        newProd = cssEnabled and (cfgInProd or openEls._prodCount > 0)
+                        if newOpaque != inOpaque or newProd != inProd:
+                            inOpaque = newOpaque
+                            inProd = newProd
+                            stopLine, startSet, scanSearch = _resolveInlineScanMode(
+                                inOpaque,
+                                inProd,
+                                mdInline,
+                                stopAtNewline,
+                                s=s,
+                                pos=i,
+                            )
+                    if val:
+                        if heldLast:
+                            assert lastNode is not None
+                            nodes.append(lastNode)
+                            heldLast = False
+                            heldCanMerge = False
+                        for item in val:
+                            nodes.append(RawText.fromSafeText(item) if type(item) is SafeText else item)
+                        lastNode = nodes[-1]
+                    if stopAtTagDepth is not None and len(tags) <= stopAtTagDepth:
+                        i = nextI
+                        stoppedAtTag = True
+                        break
+                    i = nextI
+                    continue
                 nVal = len(val)
                 # Fast path for balanced inline autolink/shorthand wrappers (e.g. [<a>, text, </a>] or
                 # [<code>, <a>, text, </a>, </code>]): net stack delta is 0, so only verifyDirectParent
@@ -1478,6 +1512,8 @@ def parseBsMacro(s: Stream, startTag: StartTag, bodyStart: int) -> ResultT[list[
     if fallbackText is None:
         return Ok([], s.length)
     resolved = macros.resolveBsMacro(s, startTag, fallbackText, bodyStart)
+    if resolved.nodes is not None:
+        return Ok(resolved.nodes, endI)
     if resolved.stream is None:
         return Ok([], endI)
     if s.config.markdownBlock and s.blockParser is not None:

@@ -6,6 +6,7 @@ from .main import (
     nodesFromHtml,
     parseText,
     parseTitle,
+    parseTitleNodes,
     strFromNodes,
 )
 from .metadata import (
@@ -25,6 +26,7 @@ from .nodes import (
     StartTag,
     TagNodeT,
     Text,
+    cloneParserNodes,
     isTag,
 )
 from .stream import (

@@ -808,6 +808,7 @@ class TestCGRedesign(unittest.TestCase):
                 self.doctype = dt
                 self.md = md
                 self.macros: t.DefaultDict[str, str] = defaultdict(str)
+                self.nodeMacros: dict[str, list[h.ParserNode]] = {}
                 self.fillContainers: t.FillContainersT = defaultdict(list)
                 self.indentInfo = None
                 self.inputSource = InputSource.StringInputSource("", sourceName="<unit-test>")
