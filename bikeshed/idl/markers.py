@@ -1178,19 +1178,13 @@ class IDLBuilder(IDLTreeBuilder):
         *,
         bsLt: str | None = None,
         bsLinkFor: str | None = None,
-        extraAttrs: dict[str, str] | None = None,
         rareBs: dict[str, str] | None = None,
         preRef: Ref | None = None,
     ) -> None:
         self._emitRawSlice(startChar)
         self._strippingLeading = False
         child = h.Element.newEmpty("a")
-        if extraAttrs is not None:
-            attrs = {"data-link-type": linkType}
-            attrs.update(extraAttrs)
-            child.attrs = attrs
-        else:
-            child.attrs = {"data-link-type": linkType}
+        child.attrs = {"data-link-type": linkType}
         child.bsLt = bsLt
         child.bsLinkFor = bsLinkFor
         child.rareBs = rareBs
@@ -1369,13 +1363,13 @@ class IDLBuilder(IDLTreeBuilder):
         if text == "stringifier":
             assert construct.parent is not None and construct.parent.fullName is not None
             parentName = construct.parent.fullName
-            if construct.name is None:
+            if construct.name == "__stringifier__":
                 self._emitDirectLink(
                     "dfn",
                     startChar,
                     endChar,
                     bsLt="stringification behavior",
-                    extraAttrs={"for": parentName},
+                    bsLinkFor=parentName,
                 )
             else:
                 self._emitDirectIdl(
@@ -1580,9 +1574,9 @@ class IDLBuilder(IDLTreeBuilder):
         if text == "stringifier":
             assert construct.parent is not None and construct.parent.fullName is not None
             parentName = construct.parent.fullName
-            if construct.name is None:
+            if construct.name == "__stringifier__":
                 # If no name was defined, you're required to define stringification behavior.
-                return ("a", {"data-link-type": "dfn", "for": parentName, "bs-lt": "stringification behavior"})
+                return ("a", {"data-link-type": "dfn", "bs-link-for": parentName, "bs-lt": "stringification behavior"})
             # Otherwise, you *can* point to/dfn stringification behavior if you want.
             return (
                 "idl",

@@ -571,6 +571,84 @@ partial interface Host {
         self.assertEqual(len(partialHostLinks), 1)
         self.assertEqual(partialHostLinks[0].get("data-link-type"), "interface")
 
+        # Bare `stringifier;` emits <a> link to `stringification behavior` for Host (not <idl>)
+        stringifierLinks = [a for a in links if a.textContent() == "stringifier"]
+        self.assertEqual(len(stringifierLinks), 1)
+        self.assertEqual(stringifierLinks[0].get("data-link-type"), "dfn")
+        self.assertEqual(stringifierLinks[0].get("bs-link-for"), "Host")
+        self.assertEqual(stringifierLinks[0].get("bs-lt"), "stringification behavior")
+
+    def test_unnamed_stringifier_requires_dfn_and_variadic_extattr_normalName(self) -> None:
+        # ExtendedAttribute.normalName preserves `...` on variadic constructor/factory arguments
+        parser = IDLParser(
+            """
+            [Constructor(long... nums),
+             LegacyFactoryFunction=Make(DOMString head, long... rest),
+             LegacyFactoryFunction=MakeEmpty()]
+            interface VariadicHost {};
+            """,
+        )
+        iface = parser.constructs[0]
+        assert isinstance(iface, ast.Interface)
+        self.assertEqual(
+            [ctor.normalName for ctor in iface.constructors],
+            ["VariadicHost(...nums)", "Make(head, ...rest)", "MakeEmpty()"],
+        )
+
+        # End-to-end: unnamed `stringifier;` / `stringifier DOMString ();` require a manual
+        # `<dfn for=...>stringification behavior</dfn>` (and don't mangle its `data-lt`),
+        # while named `stringifier attribute` still auto-defines `<dfn id="...-stringification-behavior">`.
+        bsText = """<pre class=metadata>
+Title: Stringifier Behavior Test
+Group: test
+Shortname: stringifier-test
+Level: 1
+Status: LS
+ED: http://example.com/stringifier-test
+Abstract: Testing unnamed vs named stringifier markup.
+Editor: Example Editor
+Date: 1970-01-01
+</pre>
+
+<pre class=idl>
+interface HasDfn {
+  stringifier;
+};
+interface MissingDfn {
+  stringifier;
+};
+interface UnnamedOpMissing {
+  stringifier DOMString ();
+};
+interface NamedAttr {
+  stringifier attribute DOMString label;
+};
+</pre>
+
+The <dfn for=HasDfn>stringification behavior</dfn> returns "ok".
+"""
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            doc = Spec(
+                inputSource=InputSource.StringInputSource(bsText, sourceName="<stringifier-test>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            )
+            doc.preprocess()
+            html = doc.serialize() or ""
+            doc.close()
+        out = buf.getvalue()
+        # MissingDfn and UnnamedOpMissing must fail with broken link errors for `stringification behavior`
+        self.assertIn("No 'dfn' refs found for 'stringification behavior' with for='['MissingDfn']'", out)
+        self.assertIn("No 'dfn' refs found for 'stringification behavior' with for='['UnnamedOpMissing']'", out)
+        self.assertNotIn("HasDfn", out)
+        self.assertNotIn("NamedAttr", out)
+        # HasDfn's manual dfn must not have its data-lt mangled to "stringificationbehavior"
+        self.assertNotIn("stringificationbehavior", html)
+        self.assertIn('href="#hasdfn-stringification-behavior"', html)
+        # NamedAttr still auto-defines its stringification behavior dfn
+        self.assertIn('id="NamedAttr-stringification-behavior"', html)
+
     def test_debug_builder_wraps_constructs_types_keywords_and_preserves_text(self) -> None:
         src = "interface Foo {\n  readonly attribute unsigned long? count;\n  undefined go((DOMString or ArrayBuffer) x);\n};\n"
         parser = IDLParser(src)

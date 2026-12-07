@@ -462,10 +462,10 @@ class ExtendedAttribute(Construct):
                 return f"{parentName}()"
             if self.kind == EXT_ARG_LIST:
                 parentName = self.parent.name if self.parent is not None else ""
-                argStr = ", ".join(a.name for a in self._arguments.arguments if a.name) if self._arguments else ""
+                argStr = self._arguments.argumentNames[0] if self._arguments else ""
                 return f"{parentName}({argStr})"
             if self.kind == EXT_NAMED_ARG_LIST:
-                argStr = ", ".join(a.name for a in self._arguments.arguments if a.name) if self._arguments else ""
+                argStr = self._arguments.argumentNames[0] if self._arguments else ""
                 return f"{self.value}({argStr})"
             return f"{self.value}()"
         return self.attribute
