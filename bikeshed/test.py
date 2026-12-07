@@ -12,7 +12,7 @@ import time
 import unittest
 
 import kdl
-from alive_progress import alive_bar, alive_it
+from alive_progress import alive_bar
 
 from . import config, metadata, retrieve, t
 from . import messages as m
@@ -346,39 +346,39 @@ def run(
     total = 0
     fails = []
     times: list[TestTiming] = []
-    pathProgress = alive_it(paths, dual_line=True, length=20)
-    try:
-        for path in pathProgress:
+    with alive_bar(len(paths), dual_line=True, length=20) as progress:
+        for path in paths:
             testName = testNameForPath(path, testDir)
-            pathProgress.text(testName)  # type: ignore
-            total += 1
-            start = time.perf_counter()
-            consoleFh = io.StringIO()
-            with m.newMessageState(fh=consoleFh, printMode="plain") as _:
-                doc = processTest(path, md)
-                testConsole = consoleFh.getvalue()
-            with doc:
-                testOutput = doc.serialize()
-            times.append(TestTiming(time.perf_counter() - start, testName))
-            if testOutput is None:
-                m.p(m.printColor("Serialization failed.", color="red"))
-                fails.append(testName)
-                continue
-            with open(replaceExtension(path, ".html"), "r", encoding="utf-8") as golden:
-                goldenOutput = golden.read()
-            with open(replaceExtension(path, ".console.txt"), "r", encoding="utf-8") as golden:
-                goldenConsole = golden.read()
-            if compare(testOutput, goldenOutput, path=path) and compare(testConsole, goldenConsole, path=path):
-                numPassed += 1
-            else:
-                fails.append(testName)
-    except UnicodeEncodeError:
-        # On Windows, the alive_it() library throws this error
-        # *sometimes*. Can't figure out wth is going on.
-        pass
-    except Exception as e:
-        print(f"Python threw an error when running '{testName}':\n{e}")  # noqa: T201
-        raise e
+            with contextlib.suppress(UnicodeEncodeError):
+                progress.text(testName)
+            try:
+                total += 1
+                start = time.perf_counter()
+                consoleFh = io.StringIO()
+                with m.newMessageState(fh=consoleFh, printMode="plain") as _:
+                    doc = processTest(path, md)
+                    testConsole = consoleFh.getvalue()
+                with doc:
+                    testOutput = doc.serialize()
+                times.append(TestTiming(time.perf_counter() - start, testName))
+                if testOutput is None:
+                    m.p(m.printColor("Serialization failed.", color="red"))
+                    fails.append(testName)
+                    continue
+                with open(replaceExtension(path, ".html"), "r", encoding="utf-8") as golden:
+                    goldenOutput = golden.read()
+                with open(replaceExtension(path, ".console.txt"), "r", encoding="utf-8") as golden:
+                    goldenConsole = golden.read()
+                if compare(testOutput, goldenOutput, path=path) and compare(testConsole, goldenConsole, path=path):
+                    numPassed += 1
+                else:
+                    fails.append(testName)
+            except Exception as e:
+                print(f"Python threw an error when running '{testName}':\n{e}")  # noqa: T201
+                raise e
+            finally:
+                with contextlib.suppress(UnicodeEncodeError):
+                    progress()  # pylint: disable=not-callable
     if profile:
         printProfile(times)
     if numPassed == total:
@@ -405,20 +405,24 @@ def rebase(
         m.p("No tests were found.")
         return True
     times: list[TestTiming] = []
-    pathProgress = alive_it(paths, dual_line=True, length=20)
-    try:
-        for path in pathProgress:
+    with alive_bar(len(paths), dual_line=True, length=20) as progress:
+        for path in paths:
             testName = testNameForPath(path, testDir)
-            pathProgress.text(testName)  # type: ignore
-            start = time.perf_counter()
-            with m.newMessageState(fh=replaceExtension(path, ".console.txt"), printMode="plain") as _:
-                doc = processTest(path, md)
-            with doc, m.messagesSilent() as _:
-                doc.finish(newline="\n")
-            times.append(TestTiming(time.perf_counter() - start, testName))
-    except Exception as e:
-        print(f"Python threw an error when running '{testName}':\n{e}")  # noqa: T201
-        raise e
+            with contextlib.suppress(UnicodeEncodeError):
+                progress.text(testName)
+            try:
+                start = time.perf_counter()
+                with m.newMessageState(fh=replaceExtension(path, ".console.txt"), printMode="plain") as _:
+                    doc = processTest(path, md)
+                with doc, m.messagesSilent() as _:
+                    doc.finish(newline="\n")
+                times.append(TestTiming(time.perf_counter() - start, testName))
+            except Exception as e:
+                print(f"Python threw an error when running '{testName}':\n{e}")  # noqa: T201
+                raise e
+            finally:
+                with contextlib.suppress(UnicodeEncodeError):
+                    progress()  # pylint: disable=not-callable
     if profile:
         printProfile(times)
     return True

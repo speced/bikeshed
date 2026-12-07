@@ -8,6 +8,7 @@ import os
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 
 from bikeshed import InputSource, Spec, config, dfns, h, railroadparser, retrieve, test
 from bikeshed import messages as m
@@ -217,6 +218,85 @@ class TestTestRunnerHelpers(unittest.TestCase):
         self.assertIsInstance(result, test.TimingTestResult)
         assert isinstance(result, test.TimingTestResult)
         self.assertEqual(len(result.times), 2)
+
+    def test_run_suppresses_progress_unicode_errors_without_skipping_tests(self) -> None:
+        class _FailingProgress:
+            def __init__(self) -> None:
+                self.texts: list[str] = []
+                self.ticks = 0
+
+            def text(self, msg: str) -> None:
+                self.texts.append(msg)
+                enc = "charmap"
+                raise UnicodeEncodeError(enc, msg, 0, 1, "cannot encode")
+
+            def __call__(self) -> None:
+                self.ticks += 1
+                enc = "charmap"
+                raise UnicodeEncodeError(enc, "tick", 0, 1, "cannot encode")
+
+        class _FakeDoc:
+            def __init__(self, output: str) -> None:
+                self._output = output
+
+            def __enter__(self) -> object:
+                return self
+
+            def __exit__(self, *_args: object) -> None:
+                return None
+
+            def serialize(self) -> str:
+                return self._output
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with open(os.path.join(tmpdir, "metadata.kdl"), "w", encoding="utf-8") as fh:
+                fh.write("")
+            manDir = os.path.join(tmpdir, "manual", "case")
+            os.makedirs(manDir)
+            paths: list[str] = []
+            for name in ("a", "b"):
+                bsPath = os.path.join(manDir, f"{name}.bs")
+                with open(bsPath, "w", encoding="utf-8") as fh:
+                    fh.write("x")
+                with open(os.path.join(manDir, f"{name}.html"), "w", encoding="utf-8") as fh:
+                    fh.write(f"<html>{name}</html>")
+                with open(os.path.join(manDir, f"{name}.console.txt"), "w", encoding="utf-8") as fh:
+                    fh.write("")
+                paths.append(bsPath)
+
+            processed: list[str] = []
+
+            def fakeProcessTest(path: str, _md: object) -> _FakeDoc:
+                processed.append(path)
+                stem = os.path.splitext(os.path.basename(path))[0]
+                return _FakeDoc(f"<html>{stem}</html>")
+
+            progress = _FailingProgress()
+            filters = test.TestFilter(groups=test.TestGroup.MANUAL, testDir=tmpdir)
+            with (
+                mock.patch.object(test, "alive_bar", return_value=contextlib.nullcontext(progress)),
+                mock.patch.object(test, "processTest", side_effect=fakeProcessTest),
+                m.newMessageState(fh=io.StringIO(), printMode="plain", silent="infinity"),
+            ):
+                ok = test.run(filters)
+
+            self.assertTrue(ok)
+            self.assertEqual(processed, paths)
+            self.assertEqual(progress.ticks, 2)
+
+            # A UnicodeEncodeError raised by the test itself must propagate, not be silently swallowed.
+            def raisingProcessTest(_path: str, _md: object) -> _FakeDoc:
+                enc = "utf-8"
+                raise UnicodeEncodeError(enc, "bad", 0, 1, "boom")
+
+            with (
+                mock.patch.object(test, "alive_bar", return_value=contextlib.nullcontext(_FailingProgress())),
+                mock.patch.object(test, "processTest", side_effect=raisingProcessTest),
+                contextlib.redirect_stdout(io.StringIO()),
+                m.newMessageState(fh=io.StringIO(), printMode="plain", silent="infinity"),
+                self.assertRaises(UnicodeEncodeError),
+            ):
+                test.run(filters)
 
 
 class TestAccidental2119Lint(unittest.TestCase):
