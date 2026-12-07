@@ -389,7 +389,7 @@ def transformPropdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | No
     if "Name" in parsedAttrs:
         table.set(
             "bs-link-for-hint",
-            h.escapeAttr(_nodesText(parsedAttrs["Name"].val).split(",", maxsplit=1)[0].strip()),
+            _nodesText(parsedAttrs["Name"].val).split(",", maxsplit=1)[0].strip(),
         )
     if table.hasClass("partial") or "New values" in parsedAttrs:
         attrs["Name"] = None
@@ -473,7 +473,7 @@ def transformDescdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | No
     tbody = table.appendChild(h.E.tbody())
 
     if "For" in parsedAttrs:
-        table.set("data-dfn-for", h.escapeAttr(_nodesText(parsedAttrs["For"].val)))
+        table.set("data-dfn-for", _nodesText(parsedAttrs["For"].val))
     if table.hasClass("partial") or "New values" in parsedAttrs:
         requiredKeys = ["Name", "For"]
     elif table.hasClass("mq"):

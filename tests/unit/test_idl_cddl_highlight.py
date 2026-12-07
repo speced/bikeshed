@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bikeshed import InputSource, Spec, h, retrieve
+from bikeshed import InputSource, Spec, datablocks, h, retrieve
 from bikeshed import messages as m
 from bikeshed.highlight.grammarmanager import (
     LANGUAGE_ALIASES,
@@ -921,6 +921,34 @@ f&amp;o: HTML entities allowed
             )
         self.assertIn("<code> element was still open", console)
         self.assertIn("Saw an end tag </code>", console)
+
+    def test_propdef_and_descdef_attrs_are_stored_raw_without_double_escaping(self) -> None:
+        doc, _ = _preprocessSpec("<p>placeholder</p>")
+        with doc:
+            propTable = datablocks.transformPropdef(
+                'Name: foo&amp;"bar"\nValue: auto\nInitial: auto\nInherited: no\nAnimation type: discrete\n',
+                h.E.pre(),
+                doc,
+            )
+            assert propTable is not None
+            self.assertEqual(propTable.get("bs-link-for-hint"), 'foo&"bar"')
+
+            descTable = datablocks.transformDescdef(
+                'Name: baz\nFor: @rule&amp;"x"\'y\nValue: auto\nInitial: auto\n',
+                h.E.pre(),
+                doc,
+            )
+            assert descTable is not None
+            self.assertEqual(descTable.get("data-dfn-for"), '@rule&"x"\'y')
+            serialized = h.outerHTML(descTable)
+            self.assertIn('data-dfn-for="@rule&amp;&quot;x&quot;\'y"', serialized)
+            self.assertNotIn("&amp;amp;", serialized)
+            self.assertNotIn("&amp;quot;", serialized)
+            self.assertNotIn("&amp;apos;", serialized)
+            doc.body.appendChild(descTable)
+            fullHtml = doc.serialize()
+            assert fullHtml is not None
+            self.assertIn('data-dfn-for="@rule&amp;&quot;x&quot;&apos;y"', fullHtml)
 
 
 if __name__ == "__main__":
