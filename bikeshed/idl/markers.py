@@ -316,6 +316,25 @@ def mergeManualDfnLinkingTexts(
                     existingAdded.append(lt)
 
 
+def _resolveDictionaryTypes(
+    idlType: ast.IdlType,
+    symbolTable: dict[str, ast.Construct],
+    _seenTypedefs: set[str] | None = None,
+) -> list[ast.Dictionary]:
+    """Return any top-level or flattened-union `Dictionary` symbols referenced by `idlType` (unwrapping `typedef`s)."""
+    dicts: list[ast.Dictionary] = []
+    for typeName in idlType.typeNames:
+        sym = symbolTable.get(typeName)
+        if isinstance(sym, ast.Dictionary):
+            dicts.append(sym)
+        elif isinstance(sym, ast.Typedef):
+            seen = _seenTypedefs if _seenTypedefs is not None else set()
+            if typeName not in seen:
+                seen.add(typeName)
+                dicts.extend(_resolveDictionaryTypes(sym.type, symbolTable, seen))
+    return dicts
+
+
 def checkDictionaryArguments(
     argList: ast.ArgumentList,
     symbolTable: dict[str, ast.Construct],
@@ -326,14 +345,9 @@ def checkDictionaryArguments(
     if not args:
         return
     for index, argument in enumerate(args):
-        if argument.required:
-            for typeName in argument.type.typeNames:
-                sym = symbolTable.get(typeName)
-                if (
-                    isinstance(sym, ast.Dictionary)
-                    and not sym.hasRequiredMembers(symbolTable)
-                    and not any(arg2.required for arg2 in args[index + 1 :])
-                ):
+        if argument.required and not any(arg2.required for arg2 in args[index + 1 :]):
+            for sym in _resolveDictionaryTypes(argument.type, symbolTable):
+                if not sym.hasRequiredMembers(symbolTable, unknownIsRequired=True):
                     lineOffset = (
                         argList.stream.lineAt(argList.closeParenTok)
                         if argList.closeParenTok >= 0
@@ -344,6 +358,7 @@ def checkDictionaryArguments(
                         f'Dictionary argument "{argument.name}" without required members must be marked optional',
                         lineNum=lineNum,
                     )
+                    break
 
 
 def validateIDLConstructs(

@@ -2031,7 +2031,27 @@ class IDLParser:
                     construct,
                     (ast.Interface, ast.Namespace, ast.Dictionary, ast.Enum, ast.Typedef, ast.Callback),
                 ):
-                    self.symbolTable[cname] = construct
+                    existing = self.symbolTable.get(cname)
+                    if isinstance(construct, ast.Dictionary) and isinstance(existing, ast.Dictionary):
+                        if construct.partial:
+                            existing.partials.append(construct)
+                        elif existing.partial:
+                            construct.partials.append(existing)
+                            if existing.partials:
+                                construct.partials.extend(existing.partials)
+                                existing.partials.clear()
+                            self.symbolTable[cname] = construct
+                        else:
+                            self.symbolTable[cname] = construct
+                    elif (
+                        isinstance(construct, (ast.Interface, ast.Namespace))
+                        and construct.partial
+                        and type(existing) is type(construct)
+                        and not existing.partial
+                    ):
+                        pass
+                    else:
+                        self.symbolTable[cname] = construct
         self._methodsByName = None
         self._typedMembersByFull = None
         self._typedMembersByNoFor = None

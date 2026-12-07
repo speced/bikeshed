@@ -395,6 +395,140 @@ dictionary CycleB : CycleA { long b; };
         # Both badDirect and badCycle should fail; okOptional, okFollowed, okInherited should not
         self.assertEqual(out.count("without required members must be marked optional"), 2)
 
+    def test_partial_dictionary_merging_external_bases_and_typedefs(self) -> None:
+        parser = IDLParser(
+            """
+            dictionary BaseReq { required long a; };
+            partial dictionary BaseReq { long b; };
+
+            dictionary BaseOpt { long a; };
+            partial dictionary BaseOpt { required long b; };
+
+            partial dictionary PartialFirst { long extra; };
+            partial dictionary PartialFirst { long extra2; };
+            dictionary PartialFirst : BaseReq { long baseOnly; };
+
+            partial dictionary PartialOnly { long extMember; };
+            dictionary SubExternal : UnknownExternalBase { long local; };
+
+            dictionary PlainOpt { long x; };
+            typedef PlainOpt PlainOptAlias;
+            typedef BaseReq BaseReqAlias;
+            typedef sequence<PlainOpt> PlainOptSeq;
+            typedef CyclicA CyclicB;
+            typedef CyclicB CyclicA;
+
+            interface Host { undefined a(); };
+            partial interface Host { undefined b(); };
+            namespace Ns { undefined a(); };
+            partial namespace Ns { undefined b(); };
+            """,
+        )
+
+        # Base dictionary stays canonical in symbolTable without mutating base.members
+        baseReq = parser.symbolTable["BaseReq"]
+        assert isinstance(baseReq, ast.Dictionary)
+        self.assertFalse(baseReq.partial)
+        self.assertEqual(len(baseReq.members), 1)
+        self.assertEqual(len(baseReq.partials), 1)
+        self.assertTrue(baseReq.hasRequiredMembers(parser.symbolTable))
+        self.assertEqual(len(parser.findTypedMembers("dict-member", "b", "BaseReq")), 1)
+
+        # Partial adding a required member makes merged dictionary have required members
+        baseOpt = parser.symbolTable["BaseOpt"]
+        assert isinstance(baseOpt, ast.Dictionary)
+        self.assertTrue(baseOpt.hasRequiredMembers(parser.symbolTable))
+
+        # Partials declared before the base dictionary are transferred onto the base
+        partialFirst = parser.symbolTable["PartialFirst"]
+        assert isinstance(partialFirst, ast.Dictionary)
+        self.assertFalse(partialFirst.partial)
+        self.assertEqual(len(partialFirst.partials), 2)
+        self.assertTrue(partialFirst.hasRequiredMembers(parser.symbolTable))
+
+        # Partial-only and external-base dicts don't claim known required members,
+        # but with unknownIsRequired=True they avoid false-positive validation errors.
+        partialOnly = parser.symbolTable["PartialOnly"]
+        subExternal = parser.symbolTable["SubExternal"]
+        assert isinstance(partialOnly, ast.Dictionary) and isinstance(subExternal, ast.Dictionary)
+        self.assertFalse(partialOnly.hasRequiredMembers(parser.symbolTable))
+        self.assertTrue(partialOnly.hasRequiredMembers(parser.symbolTable, unknownIsRequired=True))
+        self.assertFalse(subExternal.hasRequiredMembers(parser.symbolTable))
+        self.assertTrue(subExternal.hasRequiredMembers(parser.symbolTable, unknownIsRequired=True))
+
+        # Partial interface/namespace do not overwrite non-partial base entries
+        host = parser.symbolTable["Host"]
+        ns = parser.symbolTable["Ns"]
+        assert isinstance(host, ast.Interface) and isinstance(ns, ast.Namespace)
+        self.assertFalse(host.partial)
+        self.assertFalse(ns.partial)
+
+        # End-to-end validation: partials, external bases, typedefs, and nested unions
+        bsText = """<pre class=metadata>
+Title: Partial Dict Validation Test
+Group: test
+Shortname: partial-dict-val
+Level: 1
+Status: LS
+ED: http://example.com/partial-dict-val
+Abstract: Testing partial dictionary merging and typedef/union unwrapping.
+Editor: Example Editor
+Date: 1970-01-01
+</pre>
+
+<pre class=idl>
+interface Consumer {
+  undefined okBaseReqWithPartial(BaseReq d);
+  undefined okPartialAddsReq(BaseOpt d);
+  undefined okPartialBeforeBase(PartialFirst d);
+  undefined okPartialOnly(PartialOnly d);
+  undefined okExternalBase(SubExternal d);
+  undefined okReqAlias(BaseReqAlias d);
+  undefined okSeqOfOpt(PlainOptSeq d);
+  undefined okCyclicTypedef(CyclicA d);
+  undefined badOptWithPartial(StillOpt bad1);
+  undefined badTypedef(PlainOptAlias bad2);
+  undefined badNestedUnion(((DOMString or PlainOpt) or long) bad3);
+};
+
+dictionary BaseReq { required long a; };
+partial dictionary BaseReq { long b; };
+
+dictionary BaseOpt { long a; };
+partial dictionary BaseOpt { required long b; };
+
+partial dictionary PartialFirst { long extra; };
+dictionary PartialFirst : BaseReq { long baseOnly; };
+
+partial dictionary PartialOnly { long extMember; };
+dictionary SubExternal : UnknownExternalBase { long local; };
+
+dictionary StillOpt { long a; };
+partial dictionary StillOpt { long b; };
+
+dictionary PlainOpt { long x; };
+typedef PlainOpt PlainOptAlias;
+typedef BaseReq BaseReqAlias;
+typedef sequence<PlainOpt> PlainOptSeq;
+typedef CyclicA CyclicB;
+typedef CyclicB CyclicA;
+</pre>
+"""
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            doc = Spec(
+                inputSource=InputSource.StringInputSource(bsText, sourceName="<partial-dict-test>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            )
+            doc.preprocess()
+            doc.close()
+        out = buf.getvalue()
+        self.assertEqual(out.count("without required members must be marked optional"), 3)
+        self.assertIn('Dictionary argument "bad1"', out)
+        self.assertIn('Dictionary argument "bad2"', out)
+        self.assertIn('Dictionary argument "bad3"', out)
+
 
 class TestIdlBuildersAndProductions(unittest.TestCase):
     def test_idl_builder_putforwards_legacywindowalias_deprecated_ctor_and_comments(self) -> None:

@@ -100,11 +100,14 @@ class IdlType:
 
     @property
     def typeNames(self) -> list[str]:
-        """Return top-level named type identifiers referenced directly by this type (used for dictionary checks)."""
+        """Return top-level and flattened-union named type identifiers referenced directly by this type."""
         if self.kind == TYPE_NAMED:
             return [self.name] if self.name is not None else []
         if self.kind == TYPE_UNION and self.unionMembers is not None:
-            return [m.name for m in self.unionMembers if m.kind == TYPE_NAMED and m.name is not None]
+            names: list[str] = []
+            for member in self.unionMembers:
+                names.extend(member.typeNames)
+            return names
         return []
 
     def __str__(self) -> str:
@@ -1011,7 +1014,7 @@ class Namespace(_ContainerConstruct):
 class Dictionary(Construct):
     """WebIDL `dictionary` construct."""
 
-    __slots__ = ("_name", "dictionaryTok", "inheritance", "members", "partial", "partialTok")
+    __slots__ = ("_name", "dictionaryTok", "inheritance", "members", "partial", "partialTok", "partials")
 
     idlType = "dictionary"
 
@@ -1044,16 +1047,40 @@ class Dictionary(Construct):
         self.partial = partialTok >= 0
         self.inheritance = inheritance
         self.members = members
+        self.partials: list[Dictionary] = []
 
     @property
     def name(self) -> str:
         return self._name
 
-    def hasRequiredMembers(self, symbolTable: t.Mapping[str, Construct], _seen: set[str] | None = None) -> bool:
-        """Return True if this dictionary or any ancestor dictionary has a `required` member."""
+    def hasRequiredMembers(
+        self,
+        symbolTable: t.Mapping[str, Construct],
+        _seen: set[str] | None = None,
+        *,
+        unknownIsRequired: bool = False,
+    ) -> bool:
+        """
+        Return True if this dictionary (including any linked partial dictionaries) or any
+        ancestor dictionary has a `required` member.
+
+        When `unknownIsRequired=True`, also returns True if the base definition is missing
+        (a `partial`-only dictionary or an external inherited base not in `symbolTable`),
+        avoiding false-positive "must be marked optional" errors.
+        """
+        if self.partial:
+            canonical = symbolTable.get(self._name)
+            if isinstance(canonical, Dictionary) and canonical is not self:
+                return canonical.hasRequiredMembers(symbolTable, _seen, unknownIsRequired=unknownIsRequired)
         for member in self.members:
             if isinstance(member, DictionaryMember) and member.required:
                 return True
+        for partialDict in self.partials:
+            for member in partialDict.members:
+                if isinstance(member, DictionaryMember) and member.required:
+                    return True
+        if self.partial:
+            return unknownIsRequired
         if self.inheritance is None:
             return False
         seen = _seen if _seen is not None else {self._name}
@@ -1063,8 +1090,8 @@ class Dictionary(Construct):
         base = symbolTable.get(baseName)
         if isinstance(base, Dictionary):
             seen.add(baseName)
-            return base.hasRequiredMembers(symbolTable, seen)
-        return False
+            return base.hasRequiredMembers(symbolTable, seen, unknownIsRequired=unknownIsRequired)
+        return unknownIsRequired
 
     def __len__(self) -> int:
         return len(self.members)
