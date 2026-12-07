@@ -334,6 +334,16 @@ class TestOuterInnerHtmlAndEscaping(unittest.TestCase):
         parent.appendChild(child)
         self.assertEqual(h.parseLineNumber(parent), 12)
         self.assertIsNone(h.parseLineNumber(child))
+        self.assertEqual(h.contentLineOffset(parent), 11)
+        self.assertIsNone(h.contentLineOffset(child))
+        self.assertEqual(h.formatElementLineNum(parent, 3), "14")
+        self.assertIsNone(h.formatElementLineNum(child, 3))
+        dedented = Element(
+            "pre",
+            {"bs-line-number": "10", "bs-line-number-content-adjustment": "2", "bs-parse-context": "inc.bs"},
+        )
+        self.assertEqual(h.contentLineOffset(dedented), 11)
+        self.assertEqual(h.formatElementLineNum(dedented, 4), "15 of inc.bs")
         self.assertEqual(h.approximateLineNumber(child), "~12:4")
         self.assertEqual(child.lineNumber, "~12:4")
         self.assertEqual(h.sortableLineNumber("~12:4"), SortableLineNumber(12, 4))

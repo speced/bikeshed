@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import re
 
@@ -421,19 +420,11 @@ class IDLUI:
 
     @staticmethod
     def fromEl(el: t.ElementT, *, buffered: bool = False) -> IDLUI:
-        lineNum = h.parseLineNumber(el)
-        if lineNum is not None:
-            # TokenStream line numbers are 1-based, so subtract 1 to convert to an additive base;
-            # `bs-line-number-content-adjustment` records how many leading blank lines were stripped
-            # by `dedentElement()` before IDL parsing.
-            adjStr = el.get("bs-line-number-content-adjustment")
-            if adjStr is not None:
-                with contextlib.suppress(ValueError):
-                    lineNum += int(adjStr) - 1
-            else:
-                lineNum -= 1
-        context = el.get("bs-parse-context", None)
-        return IDLUI(lineStart=lineNum, parseContext=context, buffered=buffered)
+        return IDLUI(
+            lineStart=h.contentLineOffset(el),
+            parseContext=el.get("bs-parse-context", None),
+            buffered=buffered,
+        )
 
     def formatLineNum(self, localNum: int) -> str:
         ret = str((self.lineStart or 0) + localNum)

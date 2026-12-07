@@ -1460,6 +1460,40 @@ def parseLineNumber(el: t.ElementT) -> int | None:
             return None
 
 
+def contentLineOffset(el: t.ElementT) -> int | None:
+    """
+    Return the 0-based document line offset for 1-based line numbers inside `el`'s content,
+    accounting for `bs-line-number-content-adjustment` (leading blank lines stripped by `dedentElement()`).
+    Returns `None` if `el` has no parseable `bs-line-number`.
+    """
+    lineNum = parseLineNumber(el)
+    if lineNum is None:
+        return None
+    adj = 0
+    adjStr = el.get("bs-line-number-content-adjustment")
+    if adjStr is not None:
+        try:
+            adj = int(adjStr)
+        except ValueError:
+            adj = 0
+    return lineNum + adj - 1
+
+
+def formatElementLineNum(el: t.ElementT, localLine: int = 1) -> str | None:
+    """
+    Format a 1-based line number inside `el`'s content into a document line reference
+    (including `bs-parse-context` if present), or `None` if `el` has no line number.
+    """
+    base = contentLineOffset(el)
+    if base is None:
+        return None
+    ret = str(base + localLine)
+    context = el.get("bs-parse-context")
+    if context:
+        ret += f" of {context}"
+    return ret
+
+
 _CIRCLED_DIGITS_TABLE = str.maketrans("0123456789", "⓪①②③④⑤⑥⑦⑧⑨")
 _CIRCLED_DIGITS: tuple[str, ...] = tuple(str(i).translate(_CIRCLED_DIGITS_TABLE) for i in range(256))
 
