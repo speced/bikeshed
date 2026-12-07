@@ -157,10 +157,28 @@ Note: You <span class=allow-2119>must</span> silently allow this.
 <xmp class=idl>
 namespace Bad1 {};
 [Exposed=Window] namespace Good1 {};
+partial namespace Good1 {};
 
 interface Bad2 {};
 [Exposed=Window] interface Good2 {};
 [NoInterfaceObject] interface Good3 {};
+[LegacyNoInterfaceObject] interface GoodLegacy {};
+partial interface Good2 {};
+interface mixin GoodMixin {};
+
+callback GoodCallbackFn = undefined ();
+callback interface GoodCallbackNoConst {
+    undefined handle();
+};
+[Exposed=Window]
+callback interface GoodCallbackConst {
+    const unsigned short OK = 1;
+    undefined handle();
+};
+callback interface BadCallbackConst {
+    const unsigned short NOPE = 1;
+    undefined handle();
+};
 </xmp>
 """
         doc, console = _preprocessSpec(
@@ -175,12 +193,22 @@ interface Bad2 {};
         self.assertEqual(console.count("Example is missing an ID."), 1)
         self.assertIn("The 'Bad1' namespace is missing an [Exposed] extended attribute.", console)
         self.assertIn("The 'Bad2' interface is missing an [Exposed] extended attribute.", console)
-        # Missing-exposed lints must report the exact source lines of Bad1 and Bad2
+        self.assertIn("The 'BadCallbackConst' callback interface has constants, so it needs an [Exposed]", console)
+        # Missing-exposed lints must report exact source lines
         self.assertRegex(console, r"LINE \d+: The 'Bad1' namespace is missing an \[Exposed\]")
         self.assertRegex(console, r"LINE \d+: The 'Bad2' interface is missing an \[Exposed\]")
-        self.assertNotIn("Good1", console)
-        self.assertNotIn("Good2", console)
-        self.assertNotIn("Good3", console)
+        self.assertRegex(console, r"LINE \d+: The 'BadCallbackConst' callback interface has constants")
+        for okName in (
+            "Good1",
+            "Good2",
+            "Good3",
+            "GoodLegacy",
+            "GoodMixin",
+            "GoodCallbackFn",
+            "GoodCallbackNoConst",
+            "GoodCallbackConst",
+        ):
+            self.assertNotIn(okName, console)
 
     def test_mixed_indent_lint_ignores_opaque_and_metadata_blocks(self) -> None:
         tabLines = "\n".join("\tf" for _ in range(60))

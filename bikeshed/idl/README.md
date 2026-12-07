@@ -117,7 +117,7 @@ Called from `Spec.processDocument()` right after manual `<dfn>` elements are ind
 - [`datablocks.py`](../datablocks.py) (`formatArgumentdefTables`) — Resolves methods via `doc.widl.findMethods()`, checks `arg.type.nullable`, and renders parameter types via `idl.nodesFromType(arg.type)`.
 - [`dfns/main.py`](../dfns/main.py) (`classifyDfns`) — Calls `doc.widl.normalizedMethodNames()` for `<dfn method>` and inferred `<dfn argument>` linking texts.
 - [`boilerplate.py`](../boilerplate.py) (`addIDLSection`) — Reuses `doc.normativeIdlBlocks` and clones children detached in a single pass via `Element.cloneChildrenForIDLIndex()`.
-- [`lint/missingExposed.py`](../lint/missingExposed.py) — Inspects `doc.widl.constructs` for `[Exposed]` / `[NoInterfaceObject]` on interfaces and namespaces, emitting exact line numbers via `construct.nameLineNum`.
+- [`lint/missingExposed.py`](../lint/missingExposed.py) — Inspects `doc.widl.constructs` for `[Exposed]` / `[NoInterfaceObject]` / `[LegacyNoInterfaceObject]` on non-partial namespaces, non-mixin interfaces, and callback interfaces with constants, emitting exact line numbers via `construct.nameLineNum`.
 
 ---
 
