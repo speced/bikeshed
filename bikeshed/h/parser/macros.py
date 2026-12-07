@@ -207,11 +207,14 @@ def replaceMacrosInText(text: str, s: Stream, start: int, context: str) -> str:
     if "[" not in text:
         return text
     # Wrap each substitution in sentinel chars (stripped at the end) so adjacent
-    # expansions cannot accidentally fuse into a new `[MACRO]`, and escape failed/escaped
-    # brackets as numeric entities so subsequent passes skip them.
+    # expansions cannot accidentally fuse into a new `[MACRO]`, and temporarily protect
+    # escaped/`[[...]]`/unmatched brackets with private-use sentinels so later loop
+    # iterations skip them without leaking HTML entities into non-HTML contexts.
     macros = s.config.macros
     msc = constants.macroStartChar
     mec = constants.macroEndChar
+    meo = constants.macroEscapedOpenChar
+    mecl = constants.macroEscapedCloseChar
 
     def doRep(match: t.Match) -> str:
         """Expand a single `MACRO_ATTRIBUTE_RE` match, preserving escaped or `[[...]]` brackets."""
@@ -221,9 +224,9 @@ def replaceMacrosInText(text: str, s: Stream, start: int, context: str) -> str:
         optional = match[3] == "?"
         body = match[2] + match[3]
         if escaped:
-            return msc + "&#91;" + body + "&#93;" + mec
+            return msc + meo + body + mecl + mec
         if biblio:
-            return msc + "&#91;&#91;" + body + "&#93;" + mec
+            return msc + meo + meo + body + mecl + mec
         if macroName in macros:
             return msc + macros[macroName] + mec
         if optional:
@@ -232,7 +235,7 @@ def replaceMacrosInText(text: str, s: Stream, start: int, context: str) -> str:
             f"Found unmatched text macro {match[0]} in {context}. Correct the macro, or escape it by replacing the opening [ with &bs[;.",
             lineNum=s.loc(start),
         )
-        return msc + "&#91;" + body + "&#93;" + mec
+        return msc + meo + body + mecl + mec
 
     text, count = MACRO_ATTRIBUTE_RE.subn(doRep, text)
     if count > 0:
@@ -251,4 +254,4 @@ def replaceMacrosInText(text: str, s: Stream, start: int, context: str) -> str:
                 break
             text = newText
             loops += 1
-    return text.replace(msc, "").replace(mec, "")
+    return text.replace(msc, "").replace(mec, "").replace(meo, "[").replace(mecl, "]")

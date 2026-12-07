@@ -730,6 +730,39 @@ Text Macro: CUSTOM-1 value1
             assert out is not None
             self.assertEqual(out.textContent(), "Macro Case / macro-case / value1")
 
+    def test_replaceMacrosInText_does_not_leak_entities_in_raw_or_autolink_contexts(self) -> None:
+        src = textwrap.dedent(
+            r"""
+            <div>
+            <script id=s bs-macros>const a = "\[FOO] [[RFC2119]] [FOO] [NOPE]";</script>
+            <style id=st bs-macros>.a[data-x="\[FOO] [FOO]"] {}</style>
+            <xmp id=x bs-macros>\[FOO] [[RFC2119]] [FOO]</xmp>
+            <div id=d data-val="\[FOO] [[RFC2119]] [FOO] [NOPE]"></div>
+            <p id=al>[=\[FOO]=] [=[FOO]=] [[RFC2119]]</p>
+            </div>
+            """,
+        )
+        body, console = _parseDoc(src, macros={"FOO": "bar"}, macrosInAutolinks=True, css=False)
+        self.assertIn("Found unmatched text macro [NOPE]", console)
+        serialized = h.outerHTML(body)
+        self.assertNotIn("&#91;", serialized)
+        self.assertNotIn("&#93;", serialized)
+
+        script = h.find("#s", body)
+        style = h.find("#st", body)
+        xmp = h.find("#x", body)
+        div = h.find("#d", body)
+        p = h.find("#al", body)
+        assert script is not None and style is not None and xmp is not None and div is not None and p is not None
+
+        self.assertEqual(script.textContent(), 'const a = "[FOO] [[RFC2119]] bar [NOPE]";')
+        self.assertEqual(style.textContent(), '.a[data-x="[FOO] bar"] {}')
+        self.assertEqual(xmp.textContent(), "[FOO] [[RFC2119]] bar")
+        self.assertEqual(div.get("data-val"), "[FOO] [[RFC2119]] bar [NOPE]")
+        links = h.findAll("a", p)
+        self.assertEqual([a.bsLt for a in links], ["[FOO]", "bar", "RFC2119"])
+        self.assertEqual(links[2].textContent(), "[RFC2119]")
+
 
 class TestLinkShorthands(unittest.TestCase):
     """Covers link-shorthands002, 003, 004."""

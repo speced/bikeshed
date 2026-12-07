@@ -12,3 +12,8 @@ executeCode: bool = False
 # can't each accidentally supply half of a macro.
 macroStartChar = "\uebbb"
 macroEndChar = "\uebbc"
+# Temporarily protect literal `[` / `]` inside `replaceMacrosInText()` so escaped,
+# `[[...]]`, or unmatched brackets aren't re-matched by later expansion iterations
+# without leaking HTML entities (`&#91;` / `&#93;`) into non-HTML contexts.
+macroEscapedOpenChar = "\uebbd"
+macroEscapedCloseChar = "\uebbe"
