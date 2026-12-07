@@ -24,7 +24,8 @@ class _TagInfo(t.NamedTuple):
     kind: int
     isBlock: bool
     openTag: str
-    # "" if end tag is always omitted (or wrapper), None for <dt>/<dd> (conditional), else f"</{tag}>"
+    # "" if end tag is always omitted (void, wrapper, or ALWAYS_OMIT_END_TAG_ELEMENTS),
+    # None for <dt>/<dd> (conditional), else f"</{tag}>"
     closeTag: str | None
 
 
@@ -82,7 +83,7 @@ class Serializer:
                 kind = _KIND_NORMAL
             isBlock = (tag not in elements.INLINE_ELEMENTS and "-" not in tag) or tag in blockEls
             openTag = "" if kind == _KIND_WRAPPER else f"<{tag}>"
-            if kind == _KIND_WRAPPER or rawTag in elements.ALWAYS_OMIT_END_TAG_ELEMENTS:
+            if kind in (_KIND_VOID, _KIND_WRAPPER) or rawTag in elements.ALWAYS_OMIT_END_TAG_ELEMENTS:
                 closeTag: str | None = ""
             elif rawTag in ("dt", "dd"):
                 closeTag = None
@@ -205,11 +206,8 @@ class Serializer:
                 write(child)
             write(f"</{tag}>")
 
-        def _writeInline(el: Element, indent_str: str, info: _TagInfo) -> None:
-            """
-            Serialize `el` and its descendants inline without inserting pretty-print newlines.
-            `indent_str` is forwarded only for opaque/void/raw elements invoked from `_writeBlock`.
-            """
+        def _writeInline(el: Element, info: _TagInfo) -> None:
+            """Serialize `el` and its descendants inline without inserting pretty-print newlines or indentation."""
             tag, kind, _, openTag, _ = info
 
             if kind in (_KIND_NORMAL, _KIND_OPAQUE, _KIND_MATH):
@@ -273,13 +271,13 @@ class Serializer:
                                 ctext = ctext.replace("<", "&lt;")
                             write(f"{cstart}{ctext}{cend}")
                             continue
-                    _writeInline(child, indent_str, cinfo)
+                    _writeInline(child, cinfo)
                 write(f"</{tag}>")
             elif kind == _KIND_VOID:
                 attrs = el.attrs
                 classes = el.classes
                 start = _startTag(tag, openTag, attrs, classes) if (attrs or classes is not None) else openTag
-                write(indent_str + start if indent_str else start)
+                write(start)
             elif kind == _KIND_WRAPPER:
                 for child in el.children:
                     if isinstance(child, str):
@@ -294,11 +292,11 @@ class Serializer:
                             cinfo = tagInfo[ctag]
                         except KeyError:
                             cinfo = _getTagInfo(ctag)
-                        _writeInline(child, indent_str, cinfo)
+                        _writeInline(child, cinfo)
             elif kind == _KIND_RAW or (
                 kind == _KIND_TITLE and el.rareBs is not None and el.rareBs.get("bs-title-contents")
             ):
-                _writeRaw(tag, openTag, el, indent_str)
+                _writeRaw(tag, openTag, el, "")
             else:
                 # Only reachable for `<title>` without `bs-title-contents`.
                 attrs = el.attrs
@@ -318,7 +316,7 @@ class Serializer:
                             cinfo = tagInfo[ctag]
                         except KeyError:
                             cinfo = _getTagInfo(ctag)
-                        _writeInline(child, indent_str, cinfo)
+                        _writeInline(child, cinfo)
                 write(f"</{tag}>")
 
         def _writeBlock(el: Element, indent: int, info: _TagInfo) -> str:
@@ -345,7 +343,7 @@ class Serializer:
             if kind == _KIND_OPAQUE or (
                 kind in (_KIND_NORMAL, _KIND_MATH) and el.rareBs is not None and "bs-opaque" in el.rareBs
             ):
-                _writeInline(el, indent_str, info)
+                _writeInline(el, info)
                 return ""
             if kind == _KIND_RAW or (
                 kind == _KIND_TITLE and el.rareBs is not None and el.rareBs.get("bs-title-contents")
@@ -453,7 +451,8 @@ class Serializer:
                                 if (cattrs or cclasses is not None)
                                 else cOpenTag
                             )
-                            write(f"{cstart}{cCloseTag}")
+                            cend = cCloseTag or f"</{cTag}>"
+                            write(cstart + cend)
                             continue
                         if cn == 1 and isinstance(cchildren[0], str):
                             cattrs = item.attrs
@@ -463,14 +462,15 @@ class Serializer:
                                 if (cattrs or cclasses is not None)
                                 else cOpenTag
                             )
+                            cend = cCloseTag or f"</{cTag}>"
                             ctext = cchildren[0]
                             if "&" in ctext:
                                 ctext = ctext.replace("&", "&amp;")
                             if "<" in ctext:
                                 ctext = ctext.replace("<", "&lt;")
-                            write(f"{cstart}{ctext}{cCloseTag}")
+                            write(f"{cstart}{ctext}{cend}")
                             continue
-                    _writeInline(item, "", cinfo)
+                    _writeInline(item, cinfo)
                 else:
                     # Block child
                     if inInlineRun:
