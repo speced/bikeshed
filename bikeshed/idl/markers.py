@@ -1420,12 +1420,15 @@ class IDLBuilder(IDLTreeBuilder):
                 return
         elif construct.idlType == "constructor":
             assert construct.parent is not None and construct.parent.name is not None
-            methodName = construct.normalName
-            assert methodName is not None
+            linkingTexts = construct.methodNames
+            if not linkingTexts:
+                methodName = construct.normalName
+                assert methodName is not None
+                linkingTexts = [methodName]
             parentName = construct.parent.name
             self._emitDirectIdl(
                 "constructor",
-                [methodName],
+                linkingTexts,
                 forList=[parentName],
                 forStr=parentName,
                 startChar=startChar,
@@ -1561,9 +1564,15 @@ class IDLBuilder(IDLTreeBuilder):
         # as the definition of the function.
         if construct.idlType == "constructor":
             assert construct.parent is not None and construct.parent.name is not None
-            methodName = construct.normalName
-            assert methodName is not None
-            return ("idl", {"bs-idl-type": "constructor", "bs-idl-for": construct.parent.name, "bs-lt": methodName})
+            linkingTexts = construct.methodNames
+            if not linkingTexts:
+                methodName = construct.normalName
+                assert methodName is not None
+                linkingTexts = [methodName]
+            return (
+                "idl",
+                {"bs-idl-type": "constructor", "bs-idl-for": construct.parent.name, "bs-lt": "|".join(linkingTexts)},
+            )
 
         return _SPEC_LINK_IDL_NAME
 

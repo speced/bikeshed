@@ -195,14 +195,14 @@ class ArgumentList:
 
     @property
     def argumentNames(self) -> list[str]:
-        """Return all valid normalized argument-name lists (full list plus trailing-optional omissions)."""
+        """Return all valid normalized argument-name lists (full list plus trailing-optional/variadic omissions)."""
         if not self.arguments:
             return [""]
         args = list(self.arguments)
         names: list[str] = []
         full = ", ".join(f"...{arg.name}" if arg.variadic else arg.name for arg in args if arg.name)
         names.append(full)
-        while args and args[-1].optional:
+        while args and (args[-1].optional or args[-1].variadic):
             args.pop()
             names.append(", ".join(arg.name for arg in args if arg.name))
         return names
@@ -211,7 +211,12 @@ class ArgumentList:
         """Check whether `argumentNames` matches this argument list (allowing omitted optional/variadic args)."""
         for name, arg in itertools.zip_longest(argumentNames, self.arguments, fillvalue=None):
             if name:
-                if arg is None or arg.name != name:
+                if arg is None:
+                    return False
+                if arg.variadic and name.startswith("..."):
+                    if arg.name != name[3:]:
+                        return False
+                elif arg.name != name:
                     return False
             elif arg is not None and arg.required:
                 return False
@@ -455,19 +460,37 @@ class ExtendedAttribute(Construct):
         return self.attribute
 
     @property
+    def methodName(self) -> str | None:
+        if self.idlType != "constructor":
+            return None
+        if self.kind == EXT_NO_ARGS:
+            parentName = self.parent.name if self.parent is not None else ""
+            return f"{parentName}()"
+        if self.kind == EXT_ARG_LIST:
+            parentName = self.parent.name if self.parent is not None else ""
+            argStr = self._arguments.argumentNames[0] if self._arguments else ""
+            return f"{parentName}({argStr})"
+        if self.kind == EXT_NAMED_ARG_LIST:
+            argStr = self._arguments.argumentNames[0] if self._arguments else ""
+            return f"{self.value}({argStr})"
+        return f"{self.value}()"
+
+    @property
+    def methodNames(self) -> list[str]:
+        if self.idlType != "constructor":
+            return []
+        if self.kind in (EXT_NO_ARGS, EXT_ARG_LIST):
+            prefix = self.parent.name if self.parent is not None and self.parent.name else ""
+        else:
+            prefix = self.value or ""
+        if self._arguments:
+            return [f"{prefix}({argStr})" for argStr in self._arguments.argumentNames]
+        return [f"{prefix}()"]
+
+    @property
     def normalName(self) -> str | None:
         if self.idlType == "constructor":
-            if self.kind == EXT_NO_ARGS:
-                parentName = self.parent.name if self.parent is not None else ""
-                return f"{parentName}()"
-            if self.kind == EXT_ARG_LIST:
-                parentName = self.parent.name if self.parent is not None else ""
-                argStr = self._arguments.argumentNames[0] if self._arguments else ""
-                return f"{parentName}({argStr})"
-            if self.kind == EXT_NAMED_ARG_LIST:
-                argStr = self._arguments.argumentNames[0] if self._arguments else ""
-                return f"{self.value}({argStr})"
-            return f"{self.value}()"
+            return self.methodName
         return self.attribute
 
     @property

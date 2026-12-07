@@ -291,7 +291,15 @@ class TestIdlQueriesAndNormalization(unittest.TestCase):
         )
         self.assertEqual(
             parser.normalizedMethodNames("varop(first, rest)", "Foo"),
-            ["varop(first, ...rest)"],
+            ["varop(first, ...rest)", "varop(first)"],
+        )
+        self.assertEqual(
+            parser.normalizedMethodNames("varop(first, ...rest)", "Foo"),
+            ["varop(first, ...rest)", "varop(first)"],
+        )
+        self.assertEqual(
+            parser.normalizedMethodNames("varop(long first, DOMString... rest)"),
+            ["varop(first, ...rest)", "varop(first)"],
         )
         # Unknown method fallback normalizes whitespace
         self.assertEqual(parser.normalizedMethodNames("missing( a , b )", "NoSuch"), ["missing(a, b)"])
@@ -300,6 +308,9 @@ class TestIdlQueriesAndNormalization(unittest.TestCase):
         found = parser.findMethods("Foo/op(long a, DOMString b)")
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0].fullName, "Foo/op(a, b, c)")
+        # findMethods matches variadic signatures both with `...` and with typed args
+        self.assertEqual(len(parser.findMethods("Foo/varop(first, ...rest)")), 1)
+        self.assertEqual(len(parser.findMethods("Foo/varop(long first, DOMString... rest)")), 1)
 
 
 class TestIdlErrorRecoveryAndValidation(unittest.TestCase):
@@ -579,11 +590,12 @@ partial interface Host {
         self.assertEqual(stringifierLinks[0].get("bs-lt"), "stringification behavior")
 
     def test_unnamed_stringifier_requires_dfn_and_variadic_extattr_normalName(self) -> None:
-        # ExtendedAttribute.normalName preserves `...` on variadic constructor/factory arguments
+        # ExtendedAttribute.normalName & methodNames preserve `...` and emit optional/variadic arity variants
         parser = IDLParser(
             """
             [Constructor(long... nums),
              LegacyFactoryFunction=Make(DOMString head, long... rest),
+             LegacyFactoryFunction=Audio(optional DOMString src),
              LegacyFactoryFunction=MakeEmpty()]
             interface VariadicHost {};
             """,
@@ -592,12 +604,35 @@ partial interface Host {
         assert isinstance(iface, ast.Interface)
         self.assertEqual(
             [ctor.normalName for ctor in iface.constructors],
-            ["VariadicHost(...nums)", "Make(head, ...rest)", "MakeEmpty()"],
+            ["VariadicHost(...nums)", "Make(head, ...rest)", "Audio(src)", "MakeEmpty()"],
         )
+        self.assertEqual(
+            [ctor.methodNames for ctor in iface.constructors],
+            [
+                ["VariadicHost(...nums)", "VariadicHost()"],
+                ["Make(head, ...rest)", "Make(head)"],
+                ["Audio(src)", "Audio()"],
+                ["MakeEmpty()"],
+            ],
+        )
+
+        # Indirect builder emits all constructor linking texts on `<idl>` for LegacyFactoryFunction
+        indirectPre = h.Element("pre")
+        indirectBuilder = IDLBuilder()
+        indirectBuilder.buildInto(indirectPre, parser)
+        ctorSpecs = {
+            el.textContent(): el.get("bs-lt")
+            for el in indirectBuilder.idlElements
+            if el.get("bs-idl-type") == "constructor"
+        }
+        self.assertEqual(ctorSpecs["Make"], "Make(head, ...rest)|Make(head)")
+        self.assertEqual(ctorSpecs["Audio"], "Audio(src)|Audio()")
+        self.assertEqual(ctorSpecs["MakeEmpty"], "MakeEmpty()")
 
         # End-to-end: unnamed `stringifier;` / `stringifier DOMString ();` require a manual
         # `<dfn for=...>stringification behavior</dfn>` (and don't mangle its `data-lt`),
-        # while named `stringifier attribute` still auto-defines `<dfn id="...-stringification-behavior">`.
+        # named `stringifier attribute` still auto-defines `<dfn id="...-stringification-behavior">`,
+        # and `[LegacyFactoryFunction]` exposes optional/variadic arity linking texts.
         bsText = """<pre class=metadata>
 Title: Stringifier Behavior Test
 Group: test
@@ -605,12 +640,14 @@ Shortname: stringifier-test
 Level: 1
 Status: LS
 ED: http://example.com/stringifier-test
-Abstract: Testing unnamed vs named stringifier markup.
+Abstract: Testing unnamed vs named stringifier markup and LegacyFactoryFunction variants.
 Editor: Example Editor
 Date: 1970-01-01
 </pre>
 
 <pre class=idl>
+[LegacyFactoryFunction=Audio(optional DOMString src),
+ LegacyFactoryFunction=Make(DOMString head, long... rest)]
 interface HasDfn {
   stringifier;
 };
@@ -626,6 +663,7 @@ interface NamedAttr {
 </pre>
 
 The <dfn for=HasDfn>stringification behavior</dfn> returns "ok".
+Call {{Audio()}}, {{Audio(src)}}, {{Make(head)}}, or {{Make(head, ...rest)}}.
 """
         buf = io.StringIO()
         with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
@@ -643,11 +681,17 @@ The <dfn for=HasDfn>stringification behavior</dfn> returns "ok".
         self.assertIn("No 'dfn' refs found for 'stringification behavior' with for='['UnnamedOpMissing']'", out)
         self.assertNotIn("HasDfn", out)
         self.assertNotIn("NamedAttr", out)
+        self.assertNotIn("Audio", out)
+        self.assertNotIn("Make", out)
         # HasDfn's manual dfn must not have its data-lt mangled to "stringificationbehavior"
         self.assertNotIn("stringificationbehavior", html)
         self.assertIn('href="#hasdfn-stringification-behavior"', html)
         # NamedAttr still auto-defines its stringification behavior dfn
         self.assertIn('id="NamedAttr-stringification-behavior"', html)
+        # LegacyFactoryFunction optional/variadic arity variants all link cleanly
+        self.assertIn('href="#dom-hasdfn-audio">Audio()</a>', html)
+        self.assertIn('href="#dom-hasdfn-make">Make(head)</a>', html)
+        self.assertIn('href="#dom-hasdfn-make">Make(head, ...rest)</a>', html)
 
     def test_debug_builder_wraps_constructs_types_keywords_and_preserves_text(self) -> None:
         src = "interface Foo {\n  readonly attribute unsigned long? count;\n  undefined go((DOMString or ArrayBuffer) x);\n};\n"
