@@ -1086,6 +1086,72 @@ Editor: Example Editor
             self.assertEqual(orderChildren[1].get("data-fill-with"), "ordered-slot")
             self.assertEqual(orderChildren[1].textContent().strip(), "")
 
+    def test_explicit_index_invalid_types_property_index_misc_descriptors_and_toc_jump(self) -> None:
+        # 1. Unknown <index type=...> entries report errors cleanly without mutating the set during iteration.
+        bsIdx = """<pre class='metadata'>
+Title: Explicit Index Invalid Types
+Shortname: idx-invalid
+Level: 1
+Status: DREAM
+Abstract: Test
+Editor: Example Editor
+</pre>
+<p><dfn>local term</dfn></p>
+<index type="zeta-bogus, dfn, alpha-bogus"></index>
+"""
+        docIdx, consoleIdx = _preprocessSpec(bsIdx)
+        with docIdx:
+            self.assertIn("Unknown type value 'alpha-bogus'", consoleIdx)
+            self.assertIn("Unknown type value 'zeta-bogus'", consoleIdx)
+            self.assertLess(consoleIdx.index("alpha-bogus"), consoleIdx.index("zeta-bogus"))
+
+        # 2. A descdef without a For: value groups under plain "Miscellaneous Descriptors" without a broken at-rule link.
+        bsDesc = """<pre class='metadata'>
+Title: Misc Descriptors
+Shortname: misc-desc
+Level: 1
+Status: DREAM
+Abstract: Test
+Editor: Example Editor
+</pre>
+<table class="def descdef">
+  <tbody>
+    <tr><th>Name:</th><td><dfn descriptor>orphan-desc</dfn></td></tr>
+    <tr><th>Value:</th><td>auto</td></tr>
+    <tr><th>Initial:</th><td>auto</td></tr>
+  </tbody>
+</table>
+"""
+        docDesc, consoleDesc = _preprocessSpec(bsDesc)
+        with docDesc:
+            self.assertNotIn("No 'at-rule' refs found for 'Miscellaneous'", consoleDesc)
+            self.assertNotIn("Miscellaneous", consoleDesc)
+            h3 = h.find("#miscellaneous-descriptor-table", docDesc)
+            assert h3 is not None
+            self.assertEqual(h3.textContent().strip(), "Miscellaneous Descriptors")
+            self.assertEqual(h.findAll("a", h3), [])
+            tblDiv = h3.nextSiblingElement()
+            assert tblDiv is not None
+            descTh = h.find("tbody th", tblDiv)
+            assert descTh is not None
+            self.assertEqual(descTh.textContent().strip(), "orphan-desc")
+
+        # 3. Jumping heading levels reports a clean heading-jump error in TOC generation.
+        bsToc = """<pre class='metadata'>
+Title: Skipped Heading Level
+Shortname: skipped-heading
+Level: 1
+Status: DREAM
+Abstract: Test
+Editor: Example Editor
+</pre>
+<h2 id=intro>Intro</h2>
+<h4 id=skipped>Skipped h3</h4>
+"""
+        docToc, consoleToc = _preprocessSpec(bsToc)
+        with docToc:
+            self.assertIn("Heading level jumps more than one level, from h2 to h4", consoleToc)
+
 
 if __name__ == "__main__":
     unittest.main()

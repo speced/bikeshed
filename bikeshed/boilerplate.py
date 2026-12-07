@@ -379,7 +379,7 @@ def addExplicitIndexes(doc: t.SpecT) -> None:
 
         if el.get("type"):
             elTypes = {x.strip() for x in el.get("type", "").split(",")}
-            for elType in elTypes:
+            for elType in sorted(elTypes):
                 if elType not in config.dfnTypes:
                     m.die(
                         f"Unknown type value '{elType}' on {h.outerHTML(el)}",
@@ -711,14 +711,12 @@ def addPropertyIndex(doc: t.SpecT) -> None:
         atRuleNames = sorted(atRules.keys())
         for atRuleName in atRuleNames:
             descs = atRules[atRuleName]
-            if atRuleName == "":
-                atRuleName = "Miscellaneous"
             columns = ["Name", "Value", "Initial"]
             allKeys = set()
             for desc in descs:
                 allKeys |= set(desc.keys())
             columns.extend(sorted(allKeys - set(columns)))
-            id = config.simplifyText(atRuleName) + "-descriptor-table"
+            id = config.simplifyText(atRuleName or "Miscellaneous") + "-descriptor-table"
             if atRuleName:
                 html.appendChild(
                     h.E.h3(
@@ -740,7 +738,7 @@ def addPropertyIndex(doc: t.SpecT) -> None:
                     h.E.table(
                         {"class": "index"},
                         h.E.thead(h.E.tr(*[h.E.th({"scope": "col"}, column) for column in columns])),
-                        h.E.tbody(*[createRow(desc, "descriptor", for_=atRuleName) for desc in descs]),
+                        h.E.tbody(*[createRow(desc, "descriptor", for_=atRuleName or None) for desc in descs]),
                     ),
                 ),
             )
@@ -859,22 +857,13 @@ def addTOCSection(doc: t.SpecT) -> None:
     )
 
     # containers[n] holds the current <ol> for inserting each heading's <li> into.
-    # containers[1] is initialized with something arbitrary
-    # (anything non-int and non-None will do, to avoid tripping error-handling),
-    # and containers[2] is initialized with the top-level <ol>
-    # (because <h2>s and below are all that should show up in your doc)
-    # and whenever we hit a heading of level N,
-    # we append an <li> for it to containers[N],
-    # and create a new <ol> at containers[N+1] to hold its child sections
-    # (nested inside the <li>).
+    # containers[1] holds the outer `toc` container, and containers[2] holds the top-level <ol>
+    # (because <h2>s and below are all that should show up in your doc).
+    # Whenever we hit a heading of level N, we append an <li> for it to containers[N],
+    # and create a new <ol> at containers[N+1] to hold its child sections (nested inside the <li>).
     # We'll clean up empty subsections at the end.
-    # There's a containers[0] just to make the levels map directly to indexes,
-    # and a containers[7] just to avoid IndexErrors when dealing with <h6>s.
-    # Aside from the above initialization,
-    # containers[N] is initialized to an int,
-    # arbitrarily set to the index just for readability.
-    # If a heading specifies it shouldn't be in the ToC,
-    # it sets containers[N+1] to None
+    # containers[0] makes levels map directly to indexes, and containers[7] avoids IndexErrors for <h6>s.
+    # If a heading specifies it shouldn't be in the ToC, it sets containers[N+1] to None
     # to indicate that no children should go there.
     previousLevel = 1
     containers: list[t.ElementT | None] = [None, None, None, None, None, None, None, None]
@@ -883,13 +872,6 @@ def addTOCSection(doc: t.SpecT) -> None:
     for header in h.findHeadings(doc):
         level = int(header.tag[-1])
         container = containers[level]
-        if isinstance(container, int):
-            # Saw a low-level heading without first seeing a higher heading.
-            m.die(
-                f"Saw an <h{level}> without seeing an <h{level-1}> first. Please order your headings properly.\n{h.outerHTML(header)}",
-                el=header,
-            )
-            return
         if level > previousLevel + 1:
             # Jumping two levels is a no-no.
             m.die(
