@@ -239,17 +239,36 @@ Shortname: real-spec
         self.assertTrue(any("tabs after spaces" in msg for _, msg in checker.issues))
         self.assertTrue(any("starts with tabs" in msg for _, msg in checker.issues))
 
-        # Opaque elements are skipped by checkNodes
+        # Opaque elements (both tag-based and `bs-opaque` attribute) are skipped by checkNodes.
         checker2 = IndentChecker(indentChar=" ", opaqueTags=frozenset({"pre"}))
+        opaqueDiv = StartTag(tag="div")
+        opaqueDiv.setAttr("bs-opaque", "")
+        opaqueP = StartTag(tag="p")
+        opaqueP.setAttr("bs-opaque", "")
         checker2.checkNodes(
             [
                 StartTag(tag="pre"),
                 RawText(text="\tignored inside pre\n"),
                 EndTag(tag="pre"),
-                RawText(text="\n\tflagged outside pre"),
+                RawText(text="\n\tflagged outside pre\n"),
+                opaqueDiv,
+                RawText(text="\n\tignored inside bs-opaque\n"),
+                StartTag(tag="div"),
+                RawText(text="\n\tignored inside nested same-tag div\n"),
+                EndTag(tag="div"),
+                RawText(text="\n\tstill ignored inside outer bs-opaque\n"),
+                StartTag(tag="p"),
+                RawText(text="\n\tignored inside unclosed p\n"),
+                EndTag(tag="div"),
+                RawText(text="\n\tflagged after bs-opaque closes\n"),
+                opaqueP,
+                RawText(text="\n\tignored inside bs-opaque p\n"),
+                StartTag(tag="div"),
+                RawText(text="\n\tflagged after div auto-closes bs-opaque p\n"),
+                EndTag(tag="div"),
             ],
         )
-        self.assertEqual(len(checker2.issues), 1)
+        self.assertEqual(len(checker2.issues), 3)
 
 
 class TestInlineAndBlockParsing(unittest.TestCase):

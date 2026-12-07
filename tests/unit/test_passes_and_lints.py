@@ -211,6 +211,54 @@ interface Bad2 {};
             pass
         self.assertEqual(console, "")
 
+    def test_mixed_indent_lint_ignores_bs_opaque_in_non_markdown_and_macros(self) -> None:
+        tabLines = "\n".join("\tf" for _ in range(60))
+        body = """
+<div bs-opaque>
+  ignored inside bs-opaque
+  <div>
+    ignored inside nested div
+  </div>
+  still ignored after inner div
+</div>
+
+<div data-opaque>
+  ignored inside data-opaque
+</div>
+
+  flagged outside opaque
+
+""" + tabLines
+        # Both block-markdown (checkLine) and non-block-markdown (checkNodes) ignore bs-opaque/data-opaque.
+        for extraMeta in ("", "Markup Shorthands: markdown no"):
+            doc, console = _preprocessSpec(body, extraMeta=extraMeta)
+            with doc:
+                pass
+            self.assertEqual(console.count("Line starts with spaces, but document is tab-indented"), 1, extraMeta)
+
+        # Multi-line macro expansion also routes through IndentChecker.checkNodes().
+        macroVal = "\n".join(
+            [
+                "<div bs-opaque>",
+                "  ignored in macro",
+                "  <div>",
+                "    nested",
+                "  </div>",
+                "  still ignored",
+                "</div>",
+                "  flagged in macro",
+            ],
+        )
+        checker = h.IndentChecker(indentChar="\t", opaqueTags=h.DEFAULT_OPAQUE_ELEMENTS)
+        cfg = h.ParseConfig(
+            markdownBlock=True,
+            markdownInline=True,
+            macros={"OPAQUE-MACRO": macroVal},
+        )
+        h.initialDocumentParse("[OPAQUE-MACRO]\n", cfg, indentChecker=checker)
+        self.assertEqual(len(checker.issues), 1)
+        self.assertIn("Line starts with spaces", checker.issues[0].message)
+
     def test_broken_links_lint_with_mocked_http(self) -> None:
         body = """
 <pre class=anchors>
