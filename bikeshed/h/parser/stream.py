@@ -286,7 +286,7 @@ class Stream:
     def lineIndex(self, index: int) -> int:
         """Return the zero-based line number containing `index` (newlines belong to the line they end)."""
         # Sequential fast-path (same line, +1 line, +2 lines) handles monotonic parsing in O(1),
-        # falling back to bisect_left (O(log N)). Keep in sync with `treebuilder.consumeNodes()`.
+        # falling back to bisect_left (O(log N)).
         # bisect_left places a "\n" index on the line it terminates, while the char after "\n" starts the next line.
         if self._locLineStart <= index <= self._locLineEnd:
             return self._locLineIdx

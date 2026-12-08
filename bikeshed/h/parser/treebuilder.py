@@ -1,8 +1,6 @@
 # pylint: disable=protected-access
 from __future__ import annotations
 
-from bisect import bisect_left
-
 from ... import t
 from .. import elements
 from ..index import DocumentIndex
@@ -39,7 +37,6 @@ _SPECIAL_START_TAGS: frozenset[str] = (
     | elements.AUTO_CLOSE_P_SCOPED_START_ELEMENTS.keys()
     | elements.AUTO_CLOSE_START_RULES.keys()
 )
-_EMPTY_INT_LIST: list[int] = []
 _EMPTY_BY_TAG: dict[str, dict[Element, None]] = {}
 
 
@@ -104,21 +101,11 @@ def consumeNodes(nodes: t.Iterable[ParserNode], builder: TreeBuilder) -> None:
     index = builder._index
     byTag: dict[str, dict[Element, None]] = index.byTag if index is not None else _EMPTY_BY_TAG
 
-    # Per-Stream sequential line:col cache for pre-built StartTags (inlined from `Stream.lineIndex()`/
-    # `Stream.loc()` with +1/+2 line steps to avoid per-tag method overhead; keep in sync with `stream.py`).
+    # Cache per-Stream config and bound `s.loc` across consecutive StartTags from the same Stream.
     lastS = None
     lastRawHtml = False
     lastCtx: str | None = None
-    lastColOffsets: list[int] | None = None
-    lastLineBreaks = _EMPTY_INT_LIST
-    lastNumBreaks = 0
-    lastStartLine = 0
-    lastLen = 0
-    lastCtxSuffix = ""
-    lastLineIdx = -1
-    lastLineStart = 0
-    lastLineEnd = -1
-    lastLinePrefix = ""
+    lastLoc: t.Callable[[int], str] | None = None
 
     for node in nodes:
         nodeType = type(node)
@@ -150,53 +137,11 @@ def consumeNodes(nodes: t.Iterable[ParserNode], builder: TreeBuilder) -> None:
                         cfg = s.config
                         lastRawHtml = cfg.rawHtml
                         lastCtx = cfg.context
-                        lastColOffsets = s._colOffsets
-                        lastLineBreaks = s._lineBreaks
-                        lastNumBreaks = len(lastLineBreaks)
-                        lastStartLine = s.startLine
-                        lastLen = s.length
-                        lastCtxSuffix = s._locCtxSuffix
-                        lastLineIdx = -1
-                        lastLineStart = 0
-                        lastLineEnd = -1
-                        lastLinePrefix = ""
+                        lastLoc = s.loc
                     if not lastRawHtml:
                         if el.lineNumber is None:
-                            idx = node.start
-                            if lastLineStart <= idx <= lastLineEnd:
-                                pass
-                            elif 0 <= lastLineEnd < idx:
-                                nxt = lastLineIdx + 1
-                                if nxt < lastNumBreaks and idx <= lastLineBreaks[nxt]:
-                                    lastLineIdx = nxt
-                                    lastLineStart = lastLineEnd + 1
-                                    lastLineEnd = lastLineBreaks[nxt]
-                                    lastLinePrefix = f"{nxt + lastStartLine}:"
-                                elif nxt + 1 < lastNumBreaks and idx <= lastLineBreaks[nxt + 1]:
-                                    nxt += 1
-                                    lastLineIdx = nxt
-                                    lastLineStart = lastLineBreaks[nxt - 1] + 1
-                                    lastLineEnd = lastLineBreaks[nxt]
-                                    lastLinePrefix = f"{nxt + lastStartLine}:"
-                                else:
-                                    lo = nxt + 2 if nxt + 1 < lastNumBreaks else lastNumBreaks
-                                    li = bisect_left(lastLineBreaks, idx, lo)
-                                    lastLineIdx = li
-                                    lastLineStart = 0 if li == 0 else lastLineBreaks[li - 1] + 1
-                                    lastLineEnd = lastLineBreaks[li] if li < lastNumBreaks else lastLen
-                                    lastLinePrefix = f"{li + lastStartLine}:"
-                            else:
-                                li = bisect_left(lastLineBreaks, idx)
-                                lastLineIdx = li
-                                lastLineStart = 0 if li == 0 else lastLineBreaks[li - 1] + 1
-                                lastLineEnd = lastLineBreaks[li] if li < lastNumBreaks else lastLen
-                                lastLinePrefix = f"{li + lastStartLine}:"
-                            col = idx - lastLineStart + 1
-                            if lastColOffsets is not None:
-                                col += lastColOffsets[lastLineIdx]
-                            el.lineNumber = (
-                                f"{lastLinePrefix}{col}{lastCtxSuffix}" if lastCtxSuffix else f"{lastLinePrefix}{col}"
-                            )
+                            assert lastLoc is not None
+                            el.lineNumber = lastLoc(node.start)
                         if el.parseContext is None:
                             el.parseContext = lastCtx
             else:
