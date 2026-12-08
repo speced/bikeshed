@@ -366,7 +366,7 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
                 fh.write(rawSpecial)
 
             dataPath = os.path.join(tmpdir, "anchors.data")
-            idxPath = os.path.join(tmpdir, "anchors.idx")
+            idxPath = os.path.join(tmpdir, "anchors.data.idx")
             numKeys, numEntries = refIndex.mergeAnchorDirToIndexed(anchorsDir, dataPath, idxPath)
             self.assertEqual((numKeys, numEntries), (3, 4))
 
@@ -397,7 +397,7 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
             finally:
                 emptyStore.close()
 
-        # Verify RefSource works end-to-end against readonly anchors.data + anchors.idx
+        # Verify RefSource works end-to-end against readonly anchors.data + anchors.data.idx
         roReq = retrieve.DataFileRequester(fileType="readonly")
         rs = refSource.RefSource("foreign", fileRequester=roReq)
         try:
@@ -421,7 +421,7 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             # Pretty-printed JSON with non-ASCII keys, escaped quotes, and empty value
             forsPath = os.path.join(tmpdir, "fors.json")
-            forsIdx = os.path.join(tmpdir, "fors.idx")
+            forsIdx = f"{forsPath}.idx"
             forsData = {
                 "Document": ["createElement", "body"],
                 "café": ["espresso"],
@@ -465,9 +465,9 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
             finally:
                 dupStore.close()
 
-            # Stale index (size mismatch after editing JSON) falls back cleanly in RefSource
+            # Stale index (size mismatch after editing JSON) auto-rebuilds in place in RefSource
             methodsPath = os.path.join(tmpdir, "methods.json")
-            methodsIdx = os.path.join(tmpdir, "methods.idx")
+            methodsIdx = f"{methodsPath}.idx"
             methodsData = {
                 "foo()": {
                     "foo(bar)": {"args": ["bar"], "for": ["Interface"], "shortname": "spec"},
@@ -497,25 +497,88 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
                 self.assertIsNotNone(mv)
                 assert mv is not None
                 self.assertEqual(sorted(mv.variants.keys()), ["foo(bar)", "foo(bar, baz)"])
+                # Both stores were rebuilt in place rather than falling back to eager JSON loading
+                self.assertIsNotNone(staleRs._forsStore)  # pylint: disable=protected-access
+                self.assertIsNotNone(staleRs._methodsStore)  # pylint: disable=protected-access
             finally:
                 staleRs.close()
 
-            # Unindexed higher-priority directory must not fall through to an indexed fallback
+            # Same-size edit with newer mtime raises StaleIndexMtimeError and triggers auto-rebuild
+            sameSizePath = os.path.join(tmpdir, "same.json")
+            sameSizeIdx = os.path.join(tmpdir, "same.idx")
+            with open(sameSizePath, "w", encoding="utf-8") as fh:
+                fh.write('{"k": ["aaa"]}')
+            self.assertEqual(refIndex.buildJsonObjectIndex(sameSizePath, sameSizeIdx), 1)
+            with open(sameSizePath, "w", encoding="utf-8") as fh:
+                fh.write('{"k": ["bbb"]}')
+            # Ensure data file mtime is strictly newer than the index file
+            idxMtime = os.stat(sameSizeIdx).st_mtime_ns
+            os.utime(sameSizePath, ns=(idxMtime + 10_000_000_000, idxMtime + 10_000_000_000))
+            with self.assertRaises(refIndex.StaleIndexMtimeError):
+                refIndex.IndexedJsonStore(sameSizePath, sameSizeIdx)
+            # Rebuilding handles future source mtimes cleanly so reopening succeeds
+            self.assertEqual(refIndex.buildJsonObjectIndex(sameSizePath, sameSizeIdx), 1)
+            rebuiltSame = refIndex.IndexedJsonStore(sameSizePath, sameSizeIdx)
+            try:
+                self.assertEqual(rebuiltSame.get("k"), ["bbb"])
+            finally:
+                rebuiltSame.close()
+
+            # Higher-priority directory without *.idx auto-builds local *.idx and must not fall through to fallback
             overrideDir = os.path.join(tmpdir, "override")
             os.makedirs(overrideDir)
-            with open(os.path.join(overrideDir, "fors.json"), "w", encoding="utf-8") as fh:
+            overrideFors = os.path.join(overrideDir, "fors.json")
+            overrideForsIdx = f"{overrideFors}.idx"
+            overrideMethods = os.path.join(overrideDir, "methods.json")
+            overrideMethodsIdx = f"{overrideMethods}.idx"
+            with open(overrideFors, "w", encoding="utf-8") as fh:
                 fh.write('{"Override": ["x"]}')
-            with open(os.path.join(overrideDir, "methods.json"), "w", encoding="utf-8") as fh:
+            with open(overrideMethods, "w", encoding="utf-8") as fh:
                 fh.write("{}")
             roReq = retrieve.DataFileRequester(fileType="readonly")
             shadowRs = refSource.RefSource("foreign", fileRequester=DirRequester(overrideDir, fallback=roReq))
             try:
-                self.assertFalse(shadowRs.initIndexedFors())
-                self.assertFalse(shadowRs.initIndexedMethods())
+                self.assertTrue(shadowRs.initIndexedFors())
+                self.assertTrue(shadowRs.initIndexedMethods())
+                # Lazy: *.idx files are not built until first lookup
+                self.assertFalse(os.path.exists(overrideForsIdx))
+                self.assertFalse(os.path.exists(overrideMethodsIdx))
+                self.assertEqual(shadowRs.fetchFors("Override"), ["x"])
+                self.assertEqual(shadowRs.fetchFors("Document"), [])
+                self.assertIsNone(shadowRs.fetchMethod("appendChild()"))
+                self.assertTrue(os.path.isfile(overrideForsIdx))
+                self.assertTrue(os.path.isfile(overrideMethodsIdx))
             finally:
                 shadowRs.close()
 
-        # Verify RefSource works end-to-end against readonly fors.idx and methods.idx
+            # Unwritable directory: missing *.idx falls back to full JSON; readonly mtime-only mismatch still uses mmap
+            from unittest import mock  # noqa: PLC0415
+
+            os.remove(overrideForsIdx)
+            fallbackRs = refSource.RefSource("foreign", fileRequester=DirRequester(overrideDir, fallback=roReq))
+            try:
+                self.assertTrue(fallbackRs.initIndexedFors())
+                with mock.patch.object(refSource, "buildJsonObjectIndex", side_effect=PermissionError("ro")):
+                    self.assertEqual(fallbackRs.fetchFors("Override"), ["x"])
+                self.assertIsNone(fallbackRs._forsStore)  # pylint: disable=protected-access
+            finally:
+                fallbackRs.close()
+
+            # Rebuild overrideForsIdx, then make its mtime older than overrideFors (same size)
+            self.assertEqual(refIndex.buildJsonObjectIndex(overrideFors, overrideForsIdx), 1)
+            dataMtime = os.stat(overrideFors).st_mtime_ns
+            os.utime(overrideForsIdx, ns=(dataMtime - 10_000_000_000, dataMtime - 10_000_000_000))
+            roMtimeRs = refSource.RefSource("foreign", fileRequester=DirRequester(overrideDir))
+            try:
+                self.assertTrue(roMtimeRs.initIndexedFors())
+                with mock.patch.object(refSource, "buildJsonObjectIndex", side_effect=PermissionError("ro")):
+                    self.assertEqual(roMtimeRs.fetchFors("Override"), ["x"])
+                # Under readonly requester, valid size+header index is retained despite mtime drift
+                self.assertIsNotNone(roMtimeRs._forsStore)  # pylint: disable=protected-access
+            finally:
+                roMtimeRs.close()
+
+        # Verify RefSource works end-to-end against readonly fors.json.idx and methods.json.idx
         roReq = retrieve.DataFileRequester(fileType="readonly")
         rs = refSource.RefSource("foreign", fileRequester=roReq)
         try:
@@ -611,10 +674,10 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
             )
             written = updateCrossRefs.writeAnchorsFile(sampleAnchors, tmpdir)
             dataPath = os.path.join(tmpdir, "anchors.data")
-            idxPath = os.path.join(tmpdir, "anchors.idx")
+            idxPath = os.path.join(tmpdir, "anchors.data.idx")
             self.assertEqual(written, {dataPath, idxPath})
 
-            # Rebuilding anchors.idx from anchors.data produces byte-identical output
+            # Rebuilding anchors.data.idx from anchors.data produces byte-identical output
             with open(idxPath, "rb") as fh:
                 origIdxBytes = fh.read()
             rebuiltIdxPath = os.path.join(tmpdir, "rebuilt.idx")
@@ -643,7 +706,7 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
                 refIndex.buildAnchorIndex(badAnchors, os.path.join(tmpdir, "bad.idx"))
             os.remove(badAnchors)
 
-            # Missing anchors.idx next to anchors.data is rebuilt transparently by RefSource
+            # Missing anchors.data.idx next to anchors.data is rebuilt transparently by RefSource
             os.remove(idxPath)
             autoRs = refSource.RefSource("foreign", fileRequester=DirRequester(tmpdir))
             try:
@@ -666,8 +729,8 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
                 fh.write("legacy\n")
 
             updateManifest.ensureLocalIndices(tmpdir, updatedRelPaths={"fors.json", "methods.json"})
-            self.assertTrue(os.path.isfile(os.path.join(tmpdir, "fors.idx")))
-            self.assertTrue(os.path.isfile(os.path.join(tmpdir, "methods.idx")))
+            self.assertTrue(os.path.isfile(os.path.join(tmpdir, "fors.json.idx")))
+            self.assertTrue(os.path.isfile(os.path.join(tmpdir, "methods.json.idx")))
 
             mf = updateManifest.createManifest(tmpdir)
             self.assertEqual(set(mf.entries.keys()), {"anchors.data", "fors.json", "methods.json"})
@@ -678,9 +741,9 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
                     dataPath,
                     idxPath,
                     forsPath,
-                    os.path.join(tmpdir, "fors.idx"),
+                    os.path.join(tmpdir, "fors.json.idx"),
                     methodsPath,
-                    os.path.join(tmpdir, "methods.idx"),
+                    os.path.join(tmpdir, "methods.json.idx"),
                 },
                 "biblio": None,
                 "caniuse": None,
@@ -691,8 +754,8 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
             self.assertFalse(os.path.exists(legacyFile))
             self.assertFalse(os.path.exists(legacyDir))
             self.assertTrue(os.path.isfile(idxPath))
-            self.assertTrue(os.path.isfile(os.path.join(tmpdir, "fors.idx")))
-            self.assertTrue(os.path.isfile(os.path.join(tmpdir, "methods.idx")))
+            self.assertTrue(os.path.isfile(os.path.join(tmpdir, "fors.json.idx")))
+            self.assertTrue(os.path.isfile(os.path.join(tmpdir, "methods.json.idx")))
 
             # updateByManifest migrates from legacy anchors/ to anchors.data and builds local *.idx files
             migDir = os.path.join(tmpdir, "migrate")
@@ -738,9 +801,9 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
             self.assertIsNotNone(resManifest)
             self.assertFalse(os.path.exists(oldAnchorFile))
             self.assertFalse(os.path.exists(os.path.join(migDir, "anchors")))
-            self.assertTrue(os.path.isfile(os.path.join(migDir, "anchors.idx")))
-            self.assertTrue(os.path.isfile(os.path.join(migDir, "fors.idx")))
-            self.assertTrue(os.path.isfile(os.path.join(migDir, "methods.idx")))
+            self.assertTrue(os.path.isfile(os.path.join(migDir, "anchors.data.idx")))
+            self.assertTrue(os.path.isfile(os.path.join(migDir, "fors.json.idx")))
+            self.assertTrue(os.path.isfile(os.path.join(migDir, "methods.json.idx")))
 
             migRs = refSource.RefSource("foreign", fileRequester=DirRequester(migDir))
             try:
@@ -755,7 +818,7 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
     def test_build_anchor_index_crlf(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             dataPath = os.path.join(tmpdir, "anchors.data")
-            idxPath = os.path.join(tmpdir, "anchors.idx")
+            idxPath = os.path.join(tmpdir, "anchors.data.idx")
             crlfPayload = "".join(
                 [
                     "foobar\r\nFooBar\r\ndfn\r\nspec-1\r\nspec\r\n1\r\ncurrent\r\nhttps://example.com/#1\r\n1\r\n1\r\nCtx\r\n-\r\n",

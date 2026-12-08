@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
@@ -9,7 +10,14 @@ from collections import defaultdict
 from .. import config, constants, retrieve, t
 from .. import messages as m
 from . import utils
-from .index import IndexedAnchorStore, IndexedJsonStore, buildAnchorIndex, decodeAnchors
+from .index import (
+    IndexedAnchorStore,
+    IndexedJsonStore,
+    StaleIndexMtimeError,
+    buildAnchorIndex,
+    buildJsonObjectIndex,
+    decodeAnchors,
+)
 from .ref import Ref
 from .utils import LinkFailure
 
@@ -20,6 +28,42 @@ LAZY_LOADED_SOURCES: list[str] = ["foreign"]
 class IndexedPaths(t.NamedTuple):
     dataPath: str
     idxPath: str
+    isReadonly: bool = False
+
+
+def _openOrRebuildStore[StoreT: (IndexedAnchorStore, IndexedJsonStore)](
+    dataPath: str,
+    idxPath: str,
+    *,
+    storeCls: type[StoreT],
+    buildFn: t.Callable[[str, str], t.Any],
+    isReadonly: bool,
+) -> StoreT | None:
+    """
+    Open an mmap index store, auto-rebuilding `idxPath` in place when missing, corrupt,
+    size-mismatched, or older than `dataPath`.
+
+    If rebuilding fails (e.g. a read-only installed package directory) and the existing
+    index only failed the mtime check under a `readonly` requester (such as parallel
+    checkout or unordered archive extraction), accept the header- and size-validated
+    index rather than loading the entire data file on every run.
+    """
+    mtimeStaleOnly = False
+    if os.path.isfile(idxPath):
+        try:
+            return storeCls(dataPath, idxPath)
+        except StaleIndexMtimeError:
+            mtimeStaleOnly = True
+        except (ValueError, OSError):
+            pass
+    try:
+        buildFn(dataPath, idxPath)
+        return storeCls(dataPath, idxPath)
+    except (ValueError, OSError):
+        if mtimeStaleOnly and isReadonly:
+            with contextlib.suppress(ValueError, OSError):
+                return storeCls(dataPath, idxPath, checkMtime=False)
+        return None
 
 
 class RefSource:
@@ -84,7 +128,7 @@ class RefSource:
         # Dict of {group name => AnchorGroup} (legacy per-prefix files fallback)
         self._loadedAnchorGroups: dict[str, AnchorGroup] = {}
 
-        # Optional single-file mmap-indexed anchor store (anchors.data + anchors.idx)
+        # Optional single-file mmap-indexed anchor store (anchors.data + anchors.data.idx)
         self._anchorStore: IndexedAnchorStore | None = None
         self._anchorStoreChecked: bool = False
         self._allRefsLoaded: bool = False
@@ -103,25 +147,23 @@ class RefSource:
         requester: retrieve.DataFileRequester | None = self.dataFile
         while requester is not None:
             dataPath = requester.path("anchors.data")
-            idxPath = requester.path("anchors.idx")
             if os.path.isfile(dataPath):
-                if os.path.isfile(idxPath):
-                    try:
-                        self._anchorStore = IndexedAnchorStore(dataPath, idxPath)
-                        return self._anchorStore
-                    except (ValueError, OSError):
-                        pass
-                # Missing or stale anchors.idx next to anchors.data: try rebuilding in place,
-                # otherwise fall back to decoding anchors.data directly (never shadow with older fallback).
-                try:
-                    buildAnchorIndex(dataPath, idxPath)
-                    self._anchorStore = IndexedAnchorStore(dataPath, idxPath)
-                    return self._anchorStore
-                except (ValueError, OSError):
-                    with open(dataPath, encoding="utf-8") as fh:
-                        self.refs.update(decodeAnchors(fh))
-                    self._allRefsLoaded = True
-                    return None
+                idxPath = f"{dataPath}.idx"
+                store = _openOrRebuildStore(
+                    dataPath,
+                    idxPath,
+                    storeCls=IndexedAnchorStore,
+                    buildFn=buildAnchorIndex,
+                    isReadonly=requester.fileType == "readonly",
+                )
+                if store is not None:
+                    self._anchorStore = store
+                    return store
+                # Unwritable or invalid index: decode anchors.data directly (never shadow with older fallback).
+                with open(dataPath, encoding="utf-8") as fh:
+                    self.refs.update(decodeAnchors(fh))
+                self._allRefsLoaded = True
+                return None
             if _dirHasFiles(requester.path("anchors")):
                 # Legacy per-prefix anchor directory is present at this requester level;
                 # don't skip past it to an older fallback store.
@@ -129,31 +171,26 @@ class RefSource:
             requester = requester.fallback
         return None
 
-    def _resolveIndexedJsonPaths(self, jsonName: str, idxName: str) -> IndexedPaths | None:
+    def _resolveIndexedJsonPaths(self, jsonName: str) -> IndexedPaths | None:
         requester: retrieve.DataFileRequester | None = self.dataFile
         while requester is not None:
             dataPath = requester.path(jsonName)
-            idxPath = requester.path(idxName)
             if os.path.isfile(dataPath):
-                if os.path.isfile(idxPath):
-                    return IndexedPaths(dataPath, idxPath)
-                # Unindexed JSON exists at this requester level; do not skip past it
-                # to an older indexed fallback.
-                return None
+                return IndexedPaths(dataPath, f"{dataPath}.idx", requester.fileType == "readonly")
             requester = requester.fallback
         return None
 
     def initIndexedFors(self) -> bool:
-        """Enable lazy mmap-indexed lookup for `fors.json` when a companion `fors.idx` exists."""
-        paths = self._resolveIndexedJsonPaths("fors.json", "fors.idx")
+        """Enable lazy mmap-indexed lookup for `fors.json`, auto-building `fors.json.idx` on first read if needed."""
+        paths = self._resolveIndexedJsonPaths("fors.json")
         if paths is None:
             return False
         self._forsPaths = paths
         return True
 
     def initIndexedMethods(self) -> bool:
-        """Enable lazy mmap-indexed lookup for `methods.json` when a companion `methods.idx` exists."""
-        paths = self._resolveIndexedJsonPaths("methods.json", "methods.idx")
+        """Enable lazy mmap-indexed lookup for `methods.json`, auto-building `methods.json.idx` on first read if needed."""
+        paths = self._resolveIndexedJsonPaths("methods.json")
         if paths is None:
             return False
         self._methodsPaths = paths
@@ -164,34 +201,46 @@ class RefSource:
             return self._forsStore
         if self._forsPaths is None:
             return None
-        dataPath, idxPath = self._forsPaths
-        try:
-            self._forsStore = IndexedJsonStore(dataPath, idxPath)
-        except (ValueError, OSError):
-            self._forsPaths = None
-            with open(dataPath, encoding="utf-8") as fh:
-                self.fors.update(json.loads(fh.read()))
-            return None
-        return self._forsStore
+        dataPath, idxPath, isReadonly = self._forsPaths
+        store = _openOrRebuildStore(
+            dataPath,
+            idxPath,
+            storeCls=IndexedJsonStore,
+            buildFn=buildJsonObjectIndex,
+            isReadonly=isReadonly,
+        )
+        if store is not None:
+            self._forsStore = store
+            return store
+        self._forsPaths = None
+        with open(dataPath, encoding="utf-8") as fh:
+            self.fors.update(json.loads(fh.read()))
+        return None
 
     def _getMethodsStore(self) -> IndexedJsonStore | None:
         if self._methodsStore is not None:
             return self._methodsStore
         if self._methodsPaths is None:
             return None
-        dataPath, idxPath = self._methodsPaths
-        try:
-            self._methodsStore = IndexedJsonStore(dataPath, idxPath)
-        except (ValueError, OSError):
-            self._methodsPaths = None
-            with open(dataPath, encoding="utf-8") as fh:
-                for arglessSig, argfulls in json.loads(fh.read()).items():
-                    self.methods[arglessSig] = decodeMethodVariants(arglessSig, argfulls)
-            return None
-        return self._methodsStore
+        dataPath, idxPath, isReadonly = self._methodsPaths
+        store = _openOrRebuildStore(
+            dataPath,
+            idxPath,
+            storeCls=IndexedJsonStore,
+            buildFn=buildJsonObjectIndex,
+            isReadonly=isReadonly,
+        )
+        if store is not None:
+            self._methodsStore = store
+            return store
+        self._methodsPaths = None
+        with open(dataPath, encoding="utf-8") as fh:
+            for arglessSig, argfulls in json.loads(fh.read()).items():
+                self.methods[arglessSig] = decodeMethodVariants(arglessSig, argfulls)
+        return None
 
     def fetchFors(self, key: str) -> list[str]:
-        """Return anchor texts associated with `key`, lazily loading from `fors.idx` when enabled."""
+        """Return anchor texts associated with `key`, lazily loading from `fors.json.idx` when enabled."""
         if (cached := self.fors.get(key)) is not None:
             return cached
         if self._forsPaths is None:
@@ -206,7 +255,7 @@ class RefSource:
         return res
 
     def fetchMethod(self, key: str) -> MethodVariants | None:
-        """Return method overload info for `key`, lazily loading from `methods.idx` when enabled."""
+        """Return method overload info for `key`, lazily loading from `methods.json.idx` when enabled."""
         if (cached := self.methods.get(key)) is not None:
             return cached
         if self._methodsPaths is None or key in self._missingMethods:

@@ -166,7 +166,18 @@ def cleanupFiles(root: str, touchedPaths: dict[str, set[str] | None], dryRun: bo
     deletableFolders = []
     if touchedPaths["anchors"] is not None:
         deletableFiles.extend(
-            ["specs.json", "methods.json", "methods.idx", "fors.json", "fors.idx", "anchors.data", "anchors.idx"],
+            [
+                "specs.json",
+                "methods.json",
+                "methods.json.idx",
+                "methods.idx",
+                "fors.json",
+                "fors.json.idx",
+                "fors.idx",
+                "anchors.data",
+                "anchors.data.idx",
+                "anchors.idx",
+            ],
         )
         deletableFolders.extend(["headings", "anchors"])
         paths.update(touchedPaths["anchors"])

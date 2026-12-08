@@ -194,7 +194,7 @@ def ensureLocalIndices(path: str, updatedRelPaths: t.Collection[str] = ()) -> No
     updated = set(updatedRelPaths)
 
     anchorsData = os.path.join(path, "anchors.data")
-    anchorsIdx = os.path.join(path, "anchors.idx")
+    anchorsIdx = f"{anchorsData}.idx"
     if os.path.isfile(anchorsData):
         if "anchors.data" in updated or not _isIndexCurrent(anchorsData, anchorsIdx, isAnchor=True):
             m.say("Indexing anchors.data...")
@@ -207,10 +207,9 @@ def ensureLocalIndices(path: str, updatedRelPaths: t.Collection[str] = ()) -> No
     elif os.path.isfile(anchorsIdx):
         os.remove(anchorsIdx)
 
-    for name in ("fors", "methods"):
-        jsonRel = f"{name}.json"
+    for jsonRel in ("fors.json", "methods.json"):
         jsonPath = os.path.join(path, jsonRel)
-        idxPath = os.path.join(path, f"{name}.idx")
+        idxPath = f"{jsonPath}.idx"
         if os.path.isfile(jsonPath):
             if jsonRel in updated or not _isIndexCurrent(jsonPath, idxPath, isAnchor=False):
                 m.say(f"Indexing {jsonRel}...")
@@ -232,8 +231,6 @@ def _isIndexCurrent(dataPath: str, idxPath: str, *, isAnchor: bool) -> bool:
     if not os.path.isfile(idxPath):
         return False
     try:
-        if os.path.getmtime(idxPath) < os.path.getmtime(dataPath):
-            return False
         store: refIndex.IndexedAnchorStore | refIndex.IndexedJsonStore = (
             refIndex.IndexedAnchorStore(dataPath, idxPath) if isAnchor else refIndex.IndexedJsonStore(dataPath, idxPath)
         )

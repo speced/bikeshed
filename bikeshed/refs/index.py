@@ -11,9 +11,6 @@ from collections import defaultdict
 from .. import t
 from .ref import Ref
 
-if t.TYPE_CHECKING:
-    from typing import ClassVar
-
 ANCHOR_INDEX_MAGIC = b"BSAI"
 ANCHOR_INDEX_VERSION = 1
 JSON_INDEX_MAGIC = b"BSJI"
@@ -34,12 +31,18 @@ class IndexBuildCounts(t.NamedTuple):
     numEntries: int
 
 
-def _writeAtomicBinary(path: str, writeFn: t.Callable[[t.BinaryIO], None]) -> None:
+class StaleIndexMtimeError(ValueError):
+    """Raised when a binary index file has an older mtime than its source data file."""
+
+
+def _writeAtomicBinary(path: str, writeFn: t.Callable[[t.BinaryIO], None], *, minMtimeNs: int = 0) -> None:
     """Write a binary index file via a sibling temporary file and atomic `os.replace`."""
     tmpPath = f"{path}.{os.getpid()}.{id(writeFn)}.tmp"
     try:
         with open(tmpPath, "wb") as fh:
             writeFn(fh)
+        if minMtimeNs > 0 and os.stat(tmpPath).st_mtime_ns < minMtimeNs:
+            os.utime(tmpPath, ns=(minMtimeNs, minMtimeNs))
         os.replace(tmpPath, path)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -56,6 +59,7 @@ def _writeAnchorIndexFile(
     dataOffsets: list[int],
     keyOffsets: list[int],
     keyChunks: list[bytes],
+    minMtimeNs: int = 0,
 ) -> None:
     def _write(idxf: t.BinaryIO) -> None:
         idxf.write(_HEADER_STRUCT.pack(ANCHOR_INDEX_MAGIC, ANCHOR_INDEX_VERSION, numKeys, tableSize))
@@ -64,7 +68,7 @@ def _writeAnchorIndexFile(
         idxf.write(struct.pack(f"<{numKeys + 1}I", *keyOffsets))
         idxf.write(b"".join(keyChunks))
 
-    _writeAtomicBinary(idxPath, _write)
+    _writeAtomicBinary(idxPath, _write, minMtimeNs=minMtimeNs)
 
 
 def _buildHashTable(keyChunks: list[bytes]) -> tuple[int, list[int]]:
@@ -115,16 +119,17 @@ def _probeHashTable(
 class _MmapIndexBase:
     """Shared mmap lifecycle, header/table validation, and key probing for binary hash index stores."""
 
-    _MAGIC: ClassVar[bytes] = b""
-    _VERSION: ClassVar[int] = 0
-    _HEADER_SIZE: ClassVar[int] = 0
-    _LABEL: ClassVar[str] = ""
+    _MAGIC: t.ClassVar[bytes] = b""
+    _VERSION: t.ClassVar[int] = 0
+    _HEADER_SIZE: t.ClassVar[int] = 0
+    _LABEL: t.ClassVar[str] = ""
 
     __slots__ = [
         "_closed",
         "_dataMmap",
         "_hashTableBase",
         "_idxMmap",
+        "_idxMtimeNs",
         "_keyBlobBase",
         "_keyOffsetsBase",
         "_numKeys",
@@ -134,6 +139,7 @@ class _MmapIndexBase:
     def __init__(self) -> None:
         self._closed = False
         self._idxMmap: mmap.mmap | None = None
+        self._idxMtimeNs = 0
         self._dataMmap: mmap.mmap | None = None
         self._numKeys = 0
         self._tableMask = 0
@@ -143,9 +149,11 @@ class _MmapIndexBase:
 
     def _openIdxMmap(self, idxPath: str) -> mmap.mmap:
         with open(idxPath, "rb") as idxFile:
-            if os.fstat(idxFile.fileno()).st_size < self._HEADER_SIZE:
+            st = os.fstat(idxFile.fileno())
+            if st.st_size < self._HEADER_SIZE:
                 msg = f"Truncated {self._LABEL} index header in {idxPath}"
                 raise ValueError(msg)
+            self._idxMtimeNs = st.st_mtime_ns
             self._idxMmap = mmap.mmap(idxFile.fileno(), 0, access=mmap.ACCESS_READ)
         return self._idxMmap
 
@@ -183,13 +191,18 @@ class _MmapIndexBase:
             raise ValueError(msg)
         return payloadTableBase
 
-    def _openDataMmap(self, dataPath: str, expectedDataSize: int) -> None:
+    def _openDataMmap(self, dataPath: str, expectedDataSize: int, *, checkMtime: bool = True) -> None:
         with open(dataPath, "rb") as dataFile:
-            actualDataSize = os.fstat(dataFile.fileno()).st_size
+            st = os.fstat(dataFile.fileno())
+            actualDataSize = st.st_size
             if actualDataSize != expectedDataSize:
                 capLabel = self._LABEL[0].upper() + self._LABEL[1:]
                 msg = f"{capLabel} index size mismatch for {dataPath}: expected {expectedDataSize} bytes, found {actualDataSize}"
                 raise ValueError(msg)
+            if checkMtime and self._idxMtimeNs < st.st_mtime_ns:
+                capLabel = self._LABEL[0].upper() + self._LABEL[1:]
+                msg = f"{capLabel} index is older than {dataPath}"
+                raise StaleIndexMtimeError(msg)
             # Guard `actualDataSize > 0` because `mmap.mmap(fd, 0)` raises `ValueError` on empty files.
             if self._numKeys > 0 and actualDataSize > 0:
                 self._dataMmap = mmap.mmap(dataFile.fileno(), 0, access=mmap.ACCESS_READ)
@@ -225,7 +238,7 @@ class _MmapIndexBase:
 class IndexedAnchorStore(_MmapIndexBase):
     """
     O(1) memory-mapped reader for a single `anchors.data` file paired with its
-    precomputed binary hash index (`anchors.idx`).
+    precomputed binary hash index (`anchors.data.idx`).
 
     Index layout (little-endian):
       - Header (16 bytes): magic `b"BSAI"`, version `uint32` (1), `numKeys` `uint32`, `tableSize` `uint32` (power of 2)
@@ -242,7 +255,7 @@ class IndexedAnchorStore(_MmapIndexBase):
 
     __slots__ = ["_dataOffsetsBase"]
 
-    def __init__(self, dataPath: str, idxPath: str) -> None:
+    def __init__(self, dataPath: str, idxPath: str, *, checkMtime: bool = True) -> None:
         super().__init__()
         try:
             idxMmap = self._openIdxMmap(idxPath)
@@ -257,7 +270,7 @@ class IndexedAnchorStore(_MmapIndexBase):
                 payloadTableBytes=(numKeys + 1) * 4,
             )
             expectedDataSize: int = _U32_STRUCT.unpack_from(idxMmap, self._dataOffsetsBase + numKeys * 4)[0]
-            self._openDataMmap(dataPath, expectedDataSize)
+            self._openDataMmap(dataPath, expectedDataSize, checkMtime=checkMtime)
         except Exception:
             self.close()
             raise
@@ -353,7 +366,7 @@ def decodeAnchors(linesIter: t.Iterator[str] | str) -> defaultdict[str, list[t.R
 def writeIndexedAnchors(anchorsByKey: t.Mapping[str, list[str]], dataPath: str, idxPath: str) -> IndexBuildCounts:
     """
     Write grouped anchor entries to a single `anchors.data` file and its companion
-    precomputed hash index `anchors.idx`.
+    precomputed hash index `anchors.data.idx`.
 
     Each value in `anchorsByKey` is a list of complete formatted entry blocks (ending with `-\\n`).
     Returns `IndexBuildCounts(numKeys, numEntries)`.
@@ -384,6 +397,7 @@ def writeIndexedAnchors(anchorsByKey: t.Mapping[str, list[str]], dataPath: str, 
     dataOffsets.append(dataPos)
     keyOffsets.append(keyPos)
 
+    dataMtimeNs = os.stat(dataPath).st_mtime_ns
     tableSize, hashTable = _buildHashTable(keyChunks)
     _writeAnchorIndexFile(
         idxPath,
@@ -393,6 +407,7 @@ def writeIndexedAnchors(anchorsByKey: t.Mapping[str, list[str]], dataPath: str, 
         dataOffsets=dataOffsets,
         keyOffsets=keyOffsets,
         keyChunks=keyChunks,
+        minMtimeNs=dataMtimeNs,
     )
 
     return IndexBuildCounts(numKeys, numEntries)
@@ -407,6 +422,7 @@ def buildAnchorIndex(dataPath: str, idxPath: str) -> IndexBuildCounts:
     Returns `IndexBuildCounts(numKeys, numEntries)`.
     """
     with open(dataPath, "rb") as df:
+        dataMtimeNs = os.fstat(df.fileno()).st_mtime_ns
         raw = df.read()
 
     dataOffsets: list[int] = []
@@ -477,13 +493,14 @@ def buildAnchorIndex(dataPath: str, idxPath: str) -> IndexBuildCounts:
         dataOffsets=dataOffsets,
         keyOffsets=keyOffsets,
         keyChunks=keyChunks,
+        minMtimeNs=dataMtimeNs,
     )
 
     return IndexBuildCounts(numKeys, numEntries)
 
 
 def mergeAnchorDirToIndexed(anchorsDir: str, dataPath: str, idxPath: str) -> IndexBuildCounts:
-    """Merge legacy `anchors-*.data` files in `anchorsDir` into indexed `anchors.data` + `anchors.idx`."""
+    """Merge legacy `anchors-*.data` files in `anchorsDir` into indexed `anchors.data` + `anchors.data.idx`."""
     anchorsByKey: defaultdict[str, list[str]] = defaultdict(list)
     for filename in sorted(os.listdir(anchorsDir)):
         if not filename.startswith("anchors-") or not filename.endswith(".data"):
@@ -526,7 +543,7 @@ class IndexedJsonStore(_MmapIndexBase):
 
     __slots__ = ["_valueSpansBase"]
 
-    def __init__(self, jsonPath: str, idxPath: str) -> None:
+    def __init__(self, jsonPath: str, idxPath: str, *, checkMtime: bool = True) -> None:
         super().__init__()
         try:
             idxMmap = self._openIdxMmap(idxPath)
@@ -540,7 +557,7 @@ class IndexedJsonStore(_MmapIndexBase):
                 tableSize=tableSize,
                 payloadTableBytes=numKeys * 8,
             )
-            self._openDataMmap(jsonPath, expectedDataSize)
+            self._openDataMmap(jsonPath, expectedDataSize, checkMtime=checkMtime)
         except Exception:
             self.close()
             raise
@@ -561,6 +578,7 @@ def buildJsonObjectIndex(jsonPath: str, idxPath: str) -> int:
     Returns the number of indexed unique keys.
     """
     with open(jsonPath, "rb") as fh:
+        dataMtimeNs = os.fstat(fh.fileno()).st_mtime_ns
         rawBytes = fh.read()
     text = rawBytes.decode("utf-8")
     n = len(text)
@@ -644,6 +662,6 @@ def buildJsonObjectIndex(jsonPath: str, idxPath: str) -> int:
         idxf.write(struct.pack(f"<{numKeys + 1}I", *keyOffsets))
         idxf.write(b"".join(keyChunks))
 
-    _writeAtomicBinary(idxPath, _writeJsonIdx)
+    _writeAtomicBinary(idxPath, _writeJsonIdx, minMtimeNs=dataMtimeNs)
 
     return numKeys

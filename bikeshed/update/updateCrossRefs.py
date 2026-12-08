@@ -136,7 +136,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
             writtenPaths.add(p)
             with open(p, "w", encoding="utf-8", newline="\n") as f:
                 f.write(json.dumps(methods, ensure_ascii=False, indent=2, sort_keys=True))
-            idxPath = os.path.join(path, "methods.idx")
+            idxPath = f"{p}.idx"
             refIndex.buildJsonObjectIndex(p, idxPath)
             writtenPaths.add(idxPath)
         except Exception as e:
@@ -147,7 +147,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
             writtenPaths.add(p)
             with open(p, "w", encoding="utf-8", newline="\n") as f:
                 f.write(json.dumps(fors, ensure_ascii=False, indent=2, sort_keys=True))
-            idxPath = os.path.join(path, "fors.idx")
+            idxPath = f"{p}.idx"
             refIndex.buildJsonObjectIndex(p, idxPath)
             writtenPaths.add(idxPath)
         except Exception as e:
@@ -446,7 +446,7 @@ def extractForsData(anchors: AnchorsT) -> ForsT:
 def writeAnchorsFile(anchors: AnchorsT, path: str) -> set[str]:
     """
     Write all anchor entries to a single grouped `anchors.data` file paired with
-    its precomputed binary index `anchors.idx`.
+    its precomputed binary index `anchors.data.idx`.
 
     Entry format (keys may have multiple contiguous entries):
     key
@@ -478,6 +478,6 @@ def writeAnchorsFile(anchors: AnchorsT, path: str) -> set[str]:
             ]
             anchorsByKey[refKey].append("\n".join(lines))
     dataPath = os.path.join(path, "anchors.data")
-    idxPath = os.path.join(path, "anchors.idx")
+    idxPath = f"{dataPath}.idx"
     refIndex.writeIndexedAnchors(anchorsByKey, dataPath, idxPath)
     return {dataPath, idxPath}
