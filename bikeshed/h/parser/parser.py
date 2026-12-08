@@ -268,7 +268,7 @@ def parseNode(
         nextCh = chars[start + 1] if start + 1 < length else ""
         if nextCh == "<":
             if cfg.css:
-                if s.openEls._tagCounts.get("a", 0):
+                if s.openEls.inTagContext("a"):
                     m.die(
                         "Parsed a CSS production autolink (<<foo>>) inside of an <a> or another autolink. Either close the <a> properly, or escape the autolink.",
                         lineNum=s.loc(start),
@@ -281,7 +281,7 @@ def parseNode(
             if cfg.idl and start + 2 < length and chars[start + 2] == "{":
                 # Catch things like `{{Promise}}<{{Foo}}>` from being parsed as element links
                 return Ok(SafeText.fromStream(s, start, start + 1), start + 1)
-            inA = s.openEls._tagCounts.get("a", 0) > 0
+            inA = s.openEls.inTagContext("a")
             elementRes = autolinks.parseAutolinkElement(s, start, generateResults)
             if isOk(elementRes):
                 if inA:
@@ -290,7 +290,7 @@ def parseNode(
         return Ok(SafeText.fromStream(s, start, start + 1), start + 1)
 
     if first1 == "&":
-        if inProd and not s.openEls._tagCounts.get("a", 0):
+        if inProd and not s.openEls.inTagContext("a"):
             grammarRes = css.parseCSSProductionGrammar(s, start)
             if isOk(grammarRes):
                 return grammarRes
@@ -313,13 +313,13 @@ def parseNode(
                 if isOk(maybeRes):
                     return maybeRes
                 return Err(start)
-            inA = s.openEls._tagCounts.get("a", 0) > 0
+            inA = s.openEls.inTagContext("a")
             propdescRes = css.parseCSSPropdesc(s, start)
             if isOk(propdescRes):
                 if inA:
                     _dieAutolinkInA("a CSS property autolink ('foo')", s, start)
                 return propdescRes
-        if inProd and not s.openEls._tagCounts.get("a", 0):
+        if inProd and not s.openEls.inTagContext("a"):
             litRes = css.parseCSSProductionLiteral(s, start)
             if isOk(litRes):
                 return litRes
@@ -329,28 +329,28 @@ def parseNode(
         if not inOpaque:
             nextCh = chars[start + 1] if start + 1 < length else ""
             if nextCh == "=" and cfg.dfn:
-                inA = s.openEls._tagCounts.get("a", 0) > 0
+                inA = s.openEls.inTagContext("a")
                 dfnRes = autolinks.parseAutolinkDfn(s, start, generateResults)
                 if isOk(dfnRes):
                     if inA:
                         _dieAutolinkInA("a dfn autolink ([=...=])", s, start)
                     return dfnRes
             elif nextCh == "$" and cfg.dfn:
-                inA = s.openEls._tagCounts.get("a", 0) > 0
+                inA = s.openEls.inTagContext("a")
                 abstractRes = autolinks.parseAutolinkAbstract(s, start, generateResults)
                 if isOk(abstractRes):
                     if inA:
                         _dieAutolinkInA("an abstract-op autolink ([$...$])", s, start)
                     return abstractRes
             elif nextCh == ":" and cfg.header:
-                inA = s.openEls._tagCounts.get("a", 0) > 0
+                inA = s.openEls.inTagContext("a")
                 headerRes = autolinks.parseAutolinkHeader(s, start, generateResults)
                 if isOk(headerRes):
                     if inA:
                         _dieAutolinkInA("an http-header autolink ([:...:])", s, start)
                     return headerRes
             elif nextCh == "[" and cfg.biblio:
-                if not (s.openEls._tagCounts.get("a", 0) or s.openEls._tagCounts.get("dfn", 0)):
+                if not (s.openEls.inTagContext("a") or s.openEls.inTagContext("dfn")):
                     # The WebIDL "private slot" syntax overlaps with biblio autolinks,
                     # but biblios don't belong in links or dfns *anyway*. So I'll just
                     # not parse biblios *at all* in those contexts, rather than throw
@@ -369,21 +369,21 @@ def parseNode(
         return Err(start)
 
     if first1 == "{":
-        if inProd and not s.openEls._tagCounts.get("a", 0):
+        if inProd and not s.openEls.inTagContext("a"):
             grammarRes = css.parseCSSProductionGrammar(s, start)
             if isOk(grammarRes):
                 return grammarRes
         if not inOpaque:
             nextCh = chars[start + 1] if start + 1 < length else ""
             if nextCh == "{" and cfg.idl:
-                inA = s.openEls._tagCounts.get("a", 0) > 0
+                inA = s.openEls.inTagContext("a")
                 idlRes = autolinks.parseAutolinkIdl(s, start, generateResults)
                 if isOk(idlRes):
                     if inA:
                         _dieAutolinkInA("an IDL autolink ({{...}})", s, start)
                     return idlRes
             elif nextCh == "^" and cfg.cddl:
-                inA = s.openEls._tagCounts.get("a", 0) > 0
+                inA = s.openEls.inTagContext("a")
                 cddlRes = autolinks.parseAutolinkCddl(s, start, generateResults)
                 if isOk(cddlRes):
                     if inA:
@@ -392,7 +392,7 @@ def parseNode(
         return Err(start)
 
     if first1 == "|":
-        if inProd and not s.openEls._tagCounts.get("a", 0):
+        if inProd and not s.openEls.inTagContext("a"):
             grammarRes = css.parseCSSProductionGrammar(s, start)
             if isOk(grammarRes):
                 return grammarRes
@@ -403,7 +403,7 @@ def parseNode(
         return Err(start)
 
     if first1 == "*":
-        if inProd and not s.openEls._tagCounts.get("a", 0):
+        if inProd and not s.openEls.inTagContext("a"):
             grammarRes = css.parseCSSProductionGrammar(s, start)
             if isOk(grammarRes):
                 return grammarRes
@@ -475,7 +475,7 @@ def parseNode(
             return Ok(RawText.fromStream(s, start, start + 2, f"&#{ord(chars[start + 1])};"), start + 2)
         return Err(start)
 
-    if inProd and not s.openEls._tagCounts.get("a", 0) and first1 in css.PROD_GRAMMAR_START_SET:
+    if inProd and not s.openEls.inTagContext("a") and first1 in css.PROD_GRAMMAR_START_SET:
         grammarRes = css.parseCSSProductionGrammar(s, start)
         if isOk(grammarRes):
             return grammarRes

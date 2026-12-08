@@ -81,8 +81,7 @@ class TagStack:
     # O(1) counters avoiding linear stack scans on hot paths:
     # - `_containerCount`: open `_DIRECT_PARENT_CONTAINERS` (`ol`/`ul`/`dl`/`div`), skipping `verifyDirectParent`.
     # - `_pCount`: open `<p>` tags, skipping `AUTO_CLOSE_P_*` checks.
-    # NOTE: Counter updates are inlined in `pushEntry()`, `popEntry()`, `update()`, and `inline.parseInlineNodes()`;
-    # any new counter must be kept in sync across all four sites.
+    # All counter updates flow through `pushEntry()` and `popEntry()`.
     _opaqueCount: int = 0
     _prodCount: int = 0
     _containerCount: int = 0
@@ -196,97 +195,90 @@ class TagStack:
             grandparentTag = None
         return ParentContext(parentTag, grandparentTag)
 
-    def update(self, node: ParserNode) -> None:
-        """Update the open-element stack for `node`, applying HTML auto-closing and logging nesting errors."""
+    def checkDirectParent(self, tag: str, node: ParserNode) -> None:
+        """If the immediate open element is an HTML list/dl/div container (not shadowed by a Markdown block), verify `tag`."""
+        if (
+            self._containerCount
+            and self.tags
+            and self.tags[-1].startTag.tag in _DIRECT_PARENT_CONTAINERS
+            and not (self._blockParents and self._blockParents[-1][0] >= len(self.tags))
+        ):
+            self.verifyDirectParent(tag, node)
+
+    def updateStartTag(self, node: StartTag) -> bool:
+        """Update the open-element stack for a `StartTag` and return True if opacity or prod state changed."""
+        prevOpaque = self._opaqueCount
+        prevProd = self._prodCount
+        tag = node.tag
+        if self.tags and tag in _AUTO_CLOSE_START_TAGS and (tag in elements.AUTO_CLOSE_START_RULES or self._pCount):
+            self.autoCloseStart(tag, node)
+        if self._containerCount:
+            self.checkDirectParent(tag, node)
+        entry = object.__new__(TagStackEntry)
+        entry.startTag = node
+        el = node._el
+        entry.isOpaque = tag in self.opaqueTags or (el.rareBs is not None and "bs-opaque" in el.rareBs)
+        entry.isProd = tag == "pre" and el.classes is not None and "prod" in el.classes
+        self.pushEntry(entry)
+        if tag in _TAG_CONTEXT_REQS:
+            self.verifyTagContext(node)
+        return self._opaqueCount != prevOpaque or self._prodCount != prevProd
+
+    def updateEndTag(self, node: EndTag) -> bool:
+        """Update the open-element stack for an `EndTag` and return True if opacity or prod state changed."""
+        prevOpaque = self._opaqueCount
+        prevProd = self._prodCount
+        tag = node.tag
+        if self.tags and tag in _AUTO_CLOSE_END_TAGS and (tag in elements.AUTO_CLOSE_END_RULES or self._pCount):
+            self.autoCloseEnd(tag, node)
+        if self.tags and self.tags[-1].matchesEndTag(node):
+            self.popEntry()
+            return self._opaqueCount != prevOpaque or self._prodCount != prevProd
+        if tag in ("html", "head", "body", "main"):
+            # If your boilerplate closes these for safety,
+            # but they're not actually open,
+            # that's fine
+            return self._opaqueCount != prevOpaque or self._prodCount != prevProd
+        if tag in elements.HEADING_ELEMENTS:
+            # People put the wrong closing tag on headings all the time.
+            # Auto-close the nearest heading, whatever it is,
+            # and report it as an error.
+            headingStart = self.nearestHeading()
+            if headingStart and headingStart.startTag.tag != tag:
+                self.virtualCloseUntil(elements.HEADING_ELEMENTS, node)
+                m.die(
+                    f"Saw a heading end tag {node}, but the current open heading is <{headingStart.startTag.tag}> (at {headingStart.startTag.loc}).",
+                    lineNum=node.loc,
+                )
+                return self._opaqueCount != prevOpaque or self._prodCount != prevProd
+        for entry in reversed(self.tags):
+            # If the corresponding start tag exists on the stack, just further
+            # away, close everything between you and the start tag.
+            if entry.matchesEndTag(node):
+                m.die(
+                    f"Saw an end tag {node}, but there were unclosed elements remaining before the nearest matching start tag (at {entry.startTag.loc}).\nOpen tags: {', '.join(self.printOpenTags())}",
+                    lineNum=node.loc,
+                )
+                self.virtualCloseUntil([tag], node)
+                break
+        else:
+            # Didn't encounter the corresponding start tag, so this is just
+            # a markup error to report.
+            openTags = self.printOpenTags()
+            openTagsMsg = f"\nOpen tags: {', '.join(openTags)}" if openTags else ""
+            m.die(
+                f"Saw an end tag {node}, but there's no open element corresponding to it.{openTagsMsg}",
+                lineNum=node.loc,
+            )
+        return self._opaqueCount != prevOpaque or self._prodCount != prevProd
+
+    def update(self, node: ParserNode) -> bool:
+        """Update the open-element stack for `node` and return True if opacity or prod state changed."""
         # pylint: disable=unidiomatic-typecheck  # Exact concrete-node checks avoid isinstance() overhead on the hot path.
         if type(node) is StartTag:
-            tag = node.tag
-            tags = self.tags
-            tagCounts = self._tagCounts
-            if tags and tag in _AUTO_CLOSE_START_TAGS and (tag in elements.AUTO_CLOSE_START_RULES or self._pCount):
-                self.autoCloseStart(tag, node)
-            if (
-                self._containerCount
-                and tags
-                and tags[-1].startTag.tag in _DIRECT_PARENT_CONTAINERS
-                and not (self._blockParents and self._blockParents[-1][0] >= len(tags))
-            ):
-                self.verifyDirectParent(tag, node)
-            entry = object.__new__(TagStackEntry)
-            entry.startTag = node
-            el = node._el
-            isOp = tag in self.opaqueTags or (el.rareBs is not None and "bs-opaque" in el.rareBs)
-            isPr = tag == "pre" and el.classes is not None and "prod" in el.classes
-            entry.isOpaque = isOp
-            entry.isProd = isPr
-            tags.append(entry)
-            if isOp:
-                self._opaqueCount += 1
-            if isPr:
-                self._prodCount += 1
-            if tag in _DIRECT_PARENT_CONTAINERS:
-                self._containerCount += 1
-            elif tag == "p":
-                self._pCount += 1
-            tagCounts[tag] = tagCounts.get(tag, 0) + 1
-            if tag in _TAG_CONTEXT_REQS:
-                self.verifyTagContext(node)
-            return
+            return self.updateStartTag(node)
         if type(node) is EndTag:
-            tag = node.tag
-            tags = self.tags
-            tagCounts = self._tagCounts
-            if tags and tag in _AUTO_CLOSE_END_TAGS and (tag in elements.AUTO_CLOSE_END_RULES or self._pCount):
-                self.autoCloseEnd(tag, node)
-            if tags and tags[-1].matchesEndTag(node):
-                entry = tags.pop()
-                if entry.isOpaque:
-                    self._opaqueCount -= 1
-                if entry.isProd:
-                    self._prodCount -= 1
-                if tag in _DIRECT_PARENT_CONTAINERS:
-                    self._containerCount -= 1
-                elif tag == "p":
-                    self._pCount -= 1
-                tagCounts[tag] -= 1
-            else:
-                if tag in ("html", "head", "body", "main"):
-                    # If your boilerplate closes these for safety,
-                    # but they're not actually open,
-                    # that's fine
-                    return
-                if tag in elements.HEADING_ELEMENTS:
-                    # People put the wrong closing tag on headings all the time.
-                    # Auto-close the nearest heading, whatever it is,
-                    # and report it as an error.
-                    headingStart = self.nearestHeading()
-                    if headingStart and headingStart.startTag.tag != tag:
-                        self.virtualCloseUntil(elements.HEADING_ELEMENTS, node)
-                        m.die(
-                            f"Saw a heading end tag {node}, but the current open heading is <{headingStart.startTag.tag}> (at {headingStart.startTag.loc}).",
-                            lineNum=node.loc,
-                        )
-                        return
-                for entry in reversed(self.tags):
-                    # If the corresponding start tag exists on the stack, just further
-                    # away, close everything between you and the start tag.
-                    if entry.matchesEndTag(node):
-                        m.die(
-                            f"Saw an end tag {node}, but there were unclosed elements remaining before the nearest matching start tag (at {entry.startTag.loc}).\nOpen tags: {', '.join(self.printOpenTags())}",
-                            lineNum=node.loc,
-                        )
-                        self.virtualCloseUntil([tag], node)
-                        break
-                else:
-                    # Didn't encounter the corresponding start tag, so this is just
-                    # a markup error to report.
-                    openTags = self.printOpenTags()
-                    openTagsMsg = f"\nOpen tags: {', '.join(openTags)}" if openTags else ""
-                    m.die(
-                        f"Saw an end tag {node}, but there's no open element corresponding to it.{openTagsMsg}",
-                        lineNum=node.loc,
-                    )
-            return
+            return self.updateEndTag(node)
         if (
             type(node) is RawText
             or type(node) is SafeText
@@ -294,37 +286,28 @@ class TagStack:
             or type(node) is Comment
             or type(node) is Doctype
         ):
-            return
+            return False
         if type(node) is SelfClosedTag:
+            prevOpaque = self._opaqueCount
+            prevProd = self._prodCount
             tag = node.tag
-            tags = self.tags
-            if tags and tag in _AUTO_CLOSE_START_TAGS and (tag in elements.AUTO_CLOSE_START_RULES or self._pCount):
+            if self.tags and tag in _AUTO_CLOSE_START_TAGS and (tag in elements.AUTO_CLOSE_START_RULES or self._pCount):
                 self.autoCloseStart(tag, node)
-            if (
-                self._containerCount
-                and tags
-                and tags[-1].startTag.tag in _DIRECT_PARENT_CONTAINERS
-                and not (self._blockParents and self._blockParents[-1][0] >= len(tags))
-            ):
-                self.verifyDirectParent(tag, node)
-            return
+            if self._containerCount:
+                self.checkDirectParent(tag, node)
+            return self._opaqueCount != prevOpaque or self._prodCount != prevProd
         if type(node) is RawElement or type(node) is SafeElement:
+            prevOpaque = self._opaqueCount
+            prevProd = self._prodCount
             tag = node.tag
-            tags = self.tags
-            if tags and tag in _AUTO_CLOSE_START_TAGS and (tag in elements.AUTO_CLOSE_START_RULES or self._pCount):
+            if self.tags and tag in _AUTO_CLOSE_START_TAGS and (tag in elements.AUTO_CLOSE_START_RULES or self._pCount):
                 self.autoCloseStart(tag, node)
-            if (
-                self._containerCount
-                and tags
-                and tags[-1].startTag.tag in _DIRECT_PARENT_CONTAINERS
-                and not (self._blockParents and self._blockParents[-1][0] >= len(tags))
-                # `<pre class=include>` is replaced in-place with included `<li>`/`<dt>`/`<dd>` content later.
-                and node.startTag.getAttr("bs-datablock-type") != "include"
-            ):
-                self.verifyDirectParent(tag, node)
-            return
+            # `<pre class=include>` is replaced in-place with included `<li>`/`<dt>`/`<dd>` content later.
+            if self._containerCount and node.startTag.getAttr("bs-datablock-type") != "include":
+                self.checkDirectParent(tag, node)
+            return self._opaqueCount != prevOpaque or self._prodCount != prevProd
         if isinstance(node, (Text, Comment, Doctype)):
-            return
+            return False
         msg = f"Unexpected ParserNode subtype: {type(node).__name__}"
         raise TypeError(msg)
 
@@ -342,14 +325,8 @@ class TagStack:
         if not localTags:
             if self.tags and tag in _AUTO_CLOSE_START_TAGS and (tag in elements.AUTO_CLOSE_START_RULES or self._pCount):
                 self.autoCloseStart(tag, node)
-            if (
-                checkContainer
-                and self._containerCount
-                and self.tags
-                and self.tags[-1].startTag.tag in _DIRECT_PARENT_CONTAINERS
-                and not (self._blockParents and self._blockParents[-1][0] >= len(self.tags))
-            ):
-                self.verifyDirectParent(tag, node)
+            if checkContainer:
+                self.checkDirectParent(tag, node)
             if not self.tags:
                 return False
         return True

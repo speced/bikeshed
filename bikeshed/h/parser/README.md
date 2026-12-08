@@ -90,7 +90,7 @@ Both `parseBlocks()` (with `stopAtNewline=True`) and `nodesFromStream()` (whole 
 
 - Contiguous plain text is accumulated via `textStart`, dedented after newlines when `minIndent > 0` (`_stripIndentAfterNewlines()`), curlified (`RawText.curlifyApostrophes()`), and merged into adjacent `RawText` nodes whenever their emitted newlines match their source line span.
 - At each candidate start character, it invokes **`parseNode()`**:
-  - `openEls.update()` / `s.observeNodes()` (and inlined fast-path updates in `parseInlineNodes()`) update `s.openEls` (`TagStack` in `tagstack.py`) for every emitted node, maintaining O(1) counters (`_opaqueCount`, `_prodCount`, `_containerCount`, `_pCount`, `_tagCounts`) and `_blockParents`, checking required ancestor contexts (`verifyTagContext()`), and applying HTML auto-closing rules (`autoCloseStart()` / `autoCloseEnd()`).
+  - `openEls.update()` / `updateStartTag()` / `updateEndTag()` / `s.observeNodes()` update `s.openEls` (`TagStack` in `tagstack.py`) for every emitted node, maintaining O(1) counters (`_opaqueCount`, `_prodCount`, `_containerCount`, `_pCount`, `_tagCounts`) through `pushEntry()`/`popEntry()`, checking required ancestor/direct-parent contexts (`verifyTagContext()`/`checkDirectParent()`), and applying HTML auto-closing rules (`autoCloseStart()`/`autoCloseEnd()`).
   - Macro expansions (identified because their nodes belong to a child `Stream`) are forwarded to `onMacroNodes` (`IndentChecker.checkMacroNodes()`).
 
 ### 4. Syntax Dispatch from `parseNode()`
