@@ -56,7 +56,7 @@ def accidental2119(doc: t.SpecT) -> None:
                         f"RFC2119 keyword in non-normative section (use: might, can, has to, or override with <span class=allow-2119>): {child}",
                         el=el,
                     )
-        for childEl in el.childElements():
+        for childEl in el.iterChildElements():
             searchFor2119(childEl)
 
     for root in nonNormRoots:

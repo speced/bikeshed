@@ -997,19 +997,19 @@ Editor: Example Editor
             self.assertEqual(console, "")
             dl = h.find("#involved-list", doc)
             assert dl is not None
-            childTags = [el.tag for el in dl.childElements()]
+            childTags = [el.tag for el in dl.iterChildElements()]
             self.assertEqual(childTags, ["dt", "dd", "dt", "dd", "dd"])
             self.assertIsNone(h.find("[data-replace-with]", doc))
 
             # Empty unfilled `data-replace-with` wrapper is removed entirely.
             emptyWrap = h.find("#empty-wrap", doc)
             assert emptyWrap is not None
-            self.assertEqual(list(emptyWrap.childElements()), [])
+            self.assertEqual(list(emptyWrap.iterChildElements()), [])
 
             # Unfilled wrapper with fallback content unwraps to leave only the fallback children.
             fallbackWrap = h.find("#fallback-wrap", doc)
             assert fallbackWrap is not None
-            self.assertEqual([el.tag for el in fallbackWrap.childElements()], ["p"])
+            self.assertEqual([el.tag for el in fallbackWrap.iterChildElements()], ["p"])
             self.assertEqual(fallbackWrap.textContent().strip(), "Default text")
 
     def test_suppressed_boilerplate_and_slim_build_artifact(self) -> None:
@@ -1036,7 +1036,7 @@ Slim Build Artifact: yes
             host = h.find("#host", doc)
             assert host is not None
             # Suppressed container and its content are gone; kept container unwrapped even with slim build artifact.
-            self.assertEqual([el.tag for el in host.childElements()], ["p"])
+            self.assertEqual([el.tag for el in host.iterChildElements()], ["p"])
             self.assertEqual(host.textContent().strip(), "Should remain")
 
     def test_nested_replace_with_document_order_and_conflict_warning(self) -> None:
@@ -1075,14 +1075,14 @@ Editor: Example Editor
             # Nested `data-replace-with` containers both unwrap cleanly.
             nestedHost = h.find("#nested-host", doc)
             assert nestedHost is not None
-            self.assertEqual([el.tag for el in nestedHost.childElements()], ["p"])
+            self.assertEqual([el.tag for el in nestedHost.iterChildElements()], ["p"])
             self.assertEqual(nestedHost.textContent().strip(), "Inner content")
 
             # Document order is preserved across `data-replace-with` and `data-fill-with`:
             # `ordered-slot` fills the earlier `data-replace-with` container, which then unwraps.
             orderHost = h.find("#order-host", doc)
             assert orderHost is not None
-            orderChildren = list(orderHost.childElements())
+            orderChildren = list(orderHost.iterChildElements())
             self.assertEqual([el.tag for el in orderChildren], ["p", "div"])
             self.assertEqual(orderChildren[0].textContent().strip(), "First wins")
             self.assertEqual(orderChildren[1].get("data-fill-with"), "ordered-slot")

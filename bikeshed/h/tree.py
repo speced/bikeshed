@@ -1096,7 +1096,7 @@ class Element:
             return self.clearChildren()
         return list(self.children)
 
-    def childElements(self) -> t.Iterator[Element]:
+    def iterChildElements(self) -> t.Iterator[Element]:
         """Lazy iterator over direct Element children (do not mutate siblings while iterating)."""
         cur = self._firstChildEl
         while cur is not None:
