@@ -699,11 +699,12 @@ def parseBsMacro(s: Stream, startTag: StartTag, bodyStart: int) -> ResultT[list[
     fallbackText, endI, _ = macros.parseBsMacroToEnd(s, bodyStart, startTag)
     if fallbackText is None:
         return Ok([], s.length)
-    resolved = macros.resolveBsMacro(s, startTag, fallbackText, bodyStart)
-    if resolved.nodes is not None:
-        return Ok(resolved.nodes, endI)
-    if resolved.stream is None:
-        return Ok([], endI)
-    if s.config.markdownBlock and s.blockParser is not None:
-        return Ok(s.blockParser(resolved.stream), endI)
-    return Ok(list(nodesFromStream(resolved.stream, 0)), endI)
+    match macros.resolveBsMacro(s, startTag, fallbackText, bodyStart):
+        case None:
+            return Ok([], endI)
+        case macros.BsMacroNodes(nodes):
+            return Ok(nodes, endI)
+        case macros.BsMacroStream(stream):
+            if s.config.markdownBlock and s.blockParser is not None:
+                return Ok(s.blockParser(stream), endI)
+            return Ok(list(nodesFromStream(stream, 0)), endI)

@@ -642,32 +642,34 @@ def parseBlockBsMacro(
     if fallbackText is None:
         return [], s.length, False
 
-    resolved = macros.resolveBsMacro(s, startTag, fallbackText, afterStart, openEls=s.openEls)
     expandedNodes: list[ParserNode] = []
-    if resolved.nodes is not None:
-        expandedNodes = resolved.nodes
-        if s.openEls.tags:
-            s.openEls.applyPreparsedFragment(expandedNodes)
-        if state.onMacroNodes is not None and expandedNodes:
-            state.onMacroNodes(expandedNodes, True)
-    elif resolved.stream is not None:
-        # Save/reset/restore `hasEmphDelim` across the shared `TagStack` so emphasis inside the macro
-        # resolves locally without leaking across macro boundaries or clobbering the outer flag.
-        prevHasEmph = resolved.stream.openEls.hasEmphDelim
-        resolved.stream.openEls.hasEmphDelim = False
-        expandedNodes, _ = parseBlocks(
-            resolved.stream,
-            0,
-            state,
-            minTagDepth=minTagDepth,
-            inheritedPrevNodes=prevNodes,
-            checkIndents=checkIndents and resolved.kind == "fallback",
-        )
-        if resolved.stream.config.markdownInline and resolved.stream.openEls.hasEmphDelim and expandedNodes:
-            expandedNodes = markdown.resolveEmphasis(expandedNodes, state.blockElements)
-        resolved.stream.openEls.hasEmphDelim = prevHasEmph
-        if resolved.kind == "macro" and state.onMacroNodes is not None and expandedNodes:
-            state.onMacroNodes(expandedNodes, True)
+    match macros.resolveBsMacro(s, startTag, fallbackText, afterStart, openEls=s.openEls):
+        case None:
+            pass
+        case macros.BsMacroNodes(nodes):
+            expandedNodes = nodes
+            if s.openEls.tags:
+                s.openEls.applyPreparsedFragment(expandedNodes)
+            if state.onMacroNodes is not None and expandedNodes:
+                state.onMacroNodes(expandedNodes, True)
+        case macros.BsMacroStream(stream, isFallback):
+            # Save/reset/restore `hasEmphDelim` across the shared `TagStack` so emphasis inside the macro
+            # resolves locally without leaking across macro boundaries or clobbering the outer flag.
+            prevHasEmph = stream.openEls.hasEmphDelim
+            stream.openEls.hasEmphDelim = False
+            expandedNodes, _ = parseBlocks(
+                stream,
+                0,
+                state,
+                minTagDepth=minTagDepth,
+                inheritedPrevNodes=prevNodes,
+                checkIndents=checkIndents and isFallback,
+            )
+            if stream.config.markdownInline and stream.openEls.hasEmphDelim and expandedNodes:
+                expandedNodes = markdown.resolveEmphasis(expandedNodes, state.blockElements)
+            stream.openEls.hasEmphDelim = prevHasEmph
+            if not isFallback and state.onMacroNodes is not None and expandedNodes:
+                state.onMacroNodes(expandedNodes, True)
 
     afterLineEnd = findLineEnd(s, afterClose)
     if skipHws(s.chars, afterClose, afterLineEnd) == afterLineEnd:

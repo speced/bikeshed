@@ -36,26 +36,59 @@ _BS_MACRO_OPAQUE_SCAN_RES: dict[str, t.Pattern] = {}
 
 
 @dataclass(slots=True)
-class _ResolvedMacro:
-    """Resolved macro expansion metadata returned by `_resolveMacro()`."""
+class _MacroMissingOptional:
+    """An optional `[MACRO?]` whose name was not defined."""
 
-    status: t.Literal["ok", "missing-optional", "error"]
     end: int
-    display: str = ""
-    text: str = ""
-    streamContext: str = ""
-    stream: Stream | None = None
-    nodes: list[ParserNode] | None = None
-    preExpanded: bool = False
 
 
 @dataclass(slots=True)
-class ResolvedBsMacro:
-    """Resolved `<bs-macro>` expansion target (`macro`, `fallback`, or `empty`)."""
+class _MacroError:
+    """An unmatched required `[MACRO]` or recursion-overflow macro (error already reported)."""
 
-    kind: t.Literal["macro", "fallback", "empty"]
-    stream: Stream | None = None
-    nodes: list[ParserNode] | None = None
+    end: int
+
+
+@dataclass(slots=True)
+class _MacroNodes:
+    """A `[MACRO]` resolved directly to cloned pre-parsed `ParserNode`s."""
+
+    end: int
+    nodes: list[ParserNode]
+
+
+@dataclass(slots=True)
+class _MacroStream:
+    """A `[MACRO]` resolved to a child `Stream` for further parsing/expansion."""
+
+    end: int
+    display: str
+    text: str
+    streamContext: str
+    stream: Stream
+    preExpanded: bool = False
+
+
+type _ResolvedTextMacro = _MacroMissingOptional | _MacroError | _MacroStream
+type _ResolvedMacro = _ResolvedTextMacro | _MacroNodes
+
+
+@dataclass(slots=True)
+class BsMacroNodes:
+    """A `<bs-macro>` resolved directly to cloned pre-parsed `ParserNode`s."""
+
+    nodes: list[ParserNode]
+
+
+@dataclass(slots=True)
+class BsMacroStream:
+    """A `<bs-macro>` resolved to a child `Stream` (either the macro value or its fallback body)."""
+
+    stream: Stream
+    isFallback: bool = False
+
+
+type ResolvedBsMacro = BsMacroNodes | BsMacroStream | None
 
 
 def resolveBsMacro(
@@ -66,18 +99,18 @@ def resolveBsMacro(
     *,
     openEls: TagStack | None = None,
 ) -> ResolvedBsMacro:
-    """Resolve `<bs-macro>` attributes and body into a child `Stream` for the macro value or fallback."""
+    """Resolve `<bs-macro>` attributes and body into pre-parsed nodes, a child `Stream`, or `None` if empty."""
     rawNameAttr = startTag.getAttr("name")
     rawName = rawNameAttr.strip() if rawNameAttr is not None else ""
     if not rawName:
         m.die("<bs-macro> element requires a 'name' attribute.", lineNum=startTag.loc)
-        return ResolvedBsMacro(kind="empty")
+        return None
 
     macroName = rawName.upper()
     if macroName in s.config.nodeMacros:
         preparsed = s.config.nodeMacros[macroName]
         if preparsed:
-            return ResolvedBsMacro(kind="macro", nodes=cloneParserNodes(preparsed))
+            return BsMacroNodes(nodes=cloneParserNodes(preparsed))
         macroText: str | None = ""
     else:
         macroText = s.config.macros.get(macroName)
@@ -90,8 +123,8 @@ def resolveBsMacro(
                     f'Macro replacement for <bs-macro name="{rawName}"> recursed more than {s.depth} levels deep; probably your text macros are accidentally recursive.',
                     lineNum=startTag.loc,
                 )
-                return ResolvedBsMacro(kind="empty")
-            return ResolvedBsMacro(kind="macro", stream=sub)
+                return None
+            return BsMacroStream(stream=sub)
 
     if fallbackText.strip():
         # Preserve original document column numbers across the `<bs-macro ...>` opener and any outer
@@ -111,19 +144,27 @@ def resolveBsMacro(
             openEls=openEls,
             depth=s.depth,
         )
-        return ResolvedBsMacro(kind="fallback", stream=sub)
+        return BsMacroStream(stream=sub, isFallback=True)
 
     if macroText is None and not startTag.hasAttr("optional"):
         m.die(
             f'Found unmatched <bs-macro name="{rawName}">. Correct the macro name, add fallback content, or add an `optional` attribute.',
             lineNum=startTag.loc,
         )
-    return ResolvedBsMacro(kind="empty")
+    return None
 
 
 def isMacroStart(s: Stream, start: int) -> bool:
     """Fast pre-check returning True if `s[start]` could begin a `[MACRO]` name."""
     return s[start] in _MACRO_START_CHARS
+
+
+@t.overload
+def _resolveMacro(s: Stream, start: int, *, allowNodes: t.Literal[False] = False) -> _ResolvedTextMacro | None: ...
+
+
+@t.overload
+def _resolveMacro(s: Stream, start: int, *, allowNodes: t.Literal[True]) -> _ResolvedMacro | None: ...
 
 
 def _resolveMacro(s: Stream, start: int, *, allowNodes: bool = False) -> _ResolvedMacro | None:
@@ -137,18 +178,16 @@ def _resolveMacro(s: Stream, start: int, *, allowNodes: bool = False) -> _Resolv
     optional = match[2] == "?"
     if macroName not in s.config.macros and macroName not in s.config.nodeMacros:
         if optional:
-            return _ResolvedMacro(status="missing-optional", end=i)
+            return _MacroMissingOptional(end=i)
         m.die(
             f"Found unmatched text macro {s.slice(start, i)}. Correct the macro, or escape it by replacing the opening [ with &bs[;",
             lineNum=s.loc(i),
         )
-        return _ResolvedMacro(status="error", end=i)
+        return _MacroError(end=i)
     macroDisplay = s.slice(start, i)
     if allowNodes and macroName in s.config.nodeMacros:
-        return _ResolvedMacro(
-            status="ok",
+        return _MacroNodes(
             end=i,
-            display=macroDisplay,
             nodes=cloneParserNodes(s.config.nodeMacros[macroName]),
         )
     macroText = s.config.macros[macroName]
@@ -160,9 +199,8 @@ def _resolveMacro(s: Stream, start: int, *, allowNodes: bool = False) -> _Resolv
             f"Macro replacement for {macroDisplay} recursed more than {s.depth} levels deep; probably your text macros are accidentally recursive.",
             lineNum=s.loc(start),
         )
-        return _ResolvedMacro(status="error", end=i)
-    return _ResolvedMacro(
-        status="ok",
+        return _MacroError(end=i)
+    return _MacroStream(
         end=i,
         display=macroDisplay,
         text=macroText,
@@ -178,17 +216,17 @@ def parseMacroToNodes(
     parseStream: t.Callable[[Stream, int], t.Iterable[ParserNode]],
 ) -> ResultT[ParserNode | list[ParserNode]]:
     """Parse a `[MACRO]` at `start` and expand its replacement text into `ParserNode`s."""
-    res = _resolveMacro(s, start, allowNodes=True)
-    if res is None:
-        return Err(start)
-    if res.status == "missing-optional":
-        return Ok([], res.end)
-    if res.status == "error":
-        return Ok(RawText.fromStream(s, start, res.end), res.end)
-    if res.nodes is not None:
-        return Ok(res.nodes, res.end)
-    assert res.stream is not None
-    return Ok(list(parseStream(res.stream, 0)), res.end)
+    match _resolveMacro(s, start, allowNodes=True):
+        case None:
+            return Err(start)
+        case _MacroMissingOptional(end):
+            return Ok([], end)
+        case _MacroError(end):
+            return Ok(RawText.fromStream(s, start, end), end)
+        case _MacroNodes(end, nodes):
+            return Ok(nodes, end)
+        case _MacroStream(end=end, stream=stream):
+            return Ok(list(parseStream(stream, 0)), end)
 
 
 def parseMacroToAttrs(
@@ -197,40 +235,40 @@ def parseMacroToAttrs(
     parseAttrList: t.Callable[[Stream, int], ResultT[dict[str, str]]],
 ) -> ResultT[dict[str, str]]:
     """Parse a `[MACRO]` at `start` and expand its replacement text into a dict of HTML attributes."""
-    res = _resolveMacro(s, start)
-    if res is None:
-        return Err(start)
-    if res.status != "ok":
-        return Ok({}, res.end)
-    assert res.stream is not None
-    attrs, attrsEnd, _ = parseAttrList(res.stream, 0)
-    wsEnd = attrsEnd
-    subChars = res.stream.chars
-    subLen = res.stream.length
-    while wsEnd < subLen and subChars[wsEnd] in WHITESPACE_CHARS:
-        wsEnd += 1
-    if wsEnd < subLen:
-        m.die(
-            f"While parsing {res.display} (on {s.loc(start)}) as an attribute list, found non-attribute content: {res.stream.slice(attrsEnd, attrsEnd+10)}...",
-            lineNum=res.stream.loc(attrsEnd),
-        )
-    return Ok(attrs or {}, res.end)
+    match _resolveMacro(s, start):
+        case None:
+            return Err(start)
+        case _MacroMissingOptional(end) | _MacroError(end):
+            return Ok({}, end)
+        case _MacroStream(end=end, display=display, stream=stream):
+            attrs, attrsEnd, _ = parseAttrList(stream, 0)
+            wsEnd = attrsEnd
+            subChars = stream.chars
+            subLen = stream.length
+            while wsEnd < subLen and subChars[wsEnd] in WHITESPACE_CHARS:
+                wsEnd += 1
+            if wsEnd < subLen:
+                m.die(
+                    f"While parsing {display} (on {s.loc(start)}) as an attribute list, found non-attribute content: {stream.slice(attrsEnd, attrsEnd+10)}...",
+                    lineNum=stream.loc(attrsEnd),
+                )
+            return Ok(attrs or {}, end)
 
 
 def parseMacroToText(s: Stream, start: int) -> ResultT[str]:
     """Parse a `[MACRO]` at `start` and expand its replacement text recursively as a string."""
-    res = _resolveMacro(s, start)
-    if res is None:
-        return Err(start)
-    if res.status == "missing-optional":
-        return Ok("", res.end)
-    if res.status == "error":
-        return Ok(s.slice(start, res.end), res.end)
-    if res.preExpanded:
-        return Ok(res.text, res.end)
-    assert res.stream is not None
-    macroText = replaceMacrosInText(res.text, res.stream, 0, res.streamContext)
-    return Ok(macroText, res.end)
+    match _resolveMacro(s, start):
+        case None:
+            return Err(start)
+        case _MacroMissingOptional(end):
+            return Ok("", end)
+        case _MacroError(end):
+            return Ok(s.slice(start, end), end)
+        case _MacroStream(end=end, text=text, preExpanded=True):
+            return Ok(text, end)
+        case _MacroStream(end=end, text=text, streamContext=streamContext, stream=stream):
+            macroText = replaceMacrosInText(text, stream, 0, streamContext)
+            return Ok(macroText, end)
 
 
 def replaceMacrosInText(text: str, s: Stream, start: int, context: str) -> str:
