@@ -11,6 +11,7 @@ from .analysis import (
     CalleeInfo,
     CallerInfo,
     CallTreeNode,
+    FunctionCategory,
     FunctionKey,
     FunctionStat,
     ProfileAnalysis,
@@ -28,12 +29,14 @@ from .collector import (
     profileTest,
 )
 from .render_html import generateHtmlReport
-from .render_text import formatBar, formatDuration, generateSvgFlamegraph, printTerminalReport
+from .render_text import FlamegraphFrame, formatBar, formatDuration, generateSvgFlamegraph, printTerminalReport
 
 __all__ = [
     "CallTreeNode",
     "CalleeInfo",
     "CallerInfo",
+    "FlamegraphFrame",
+    "FunctionCategory",
     "FunctionKey",
     "FunctionStat",
     "ProfileAnalysis",

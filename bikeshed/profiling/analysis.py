@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import cProfile
 import dataclasses
+import enum
 import os
 import pstats
 import re
@@ -13,6 +14,15 @@ from .. import t
 
 if t.TYPE_CHECKING:
     from ..Spec import PhaseRecord
+
+
+class FunctionCategory(enum.StrEnum):
+    """Source origin category for a profiled function."""
+
+    BIKESHED = "bikeshed"
+    DEPENDENCY = "dependency"
+    STDLIB = "stdlib"
+    BUILTIN = "built-in"
 
 
 class FunctionKey(t.NamedTuple):
@@ -30,7 +40,7 @@ class CallerInfo:
     key: FunctionKey
     name: str
     location: str
-    category: str
+    category: FunctionCategory
     ncalls: int
     cumtime: float
     percentOfCallee: float
@@ -43,7 +53,7 @@ class CalleeInfo:
     key: FunctionKey
     name: str
     location: str
-    category: str
+    category: FunctionCategory
     ncalls: int
     cumtime: float
     percentOfCaller: float
@@ -58,7 +68,7 @@ class FunctionStat:
     filename: str
     line: int
     location: str
-    category: str  # "bikeshed", "dependency", "stdlib", "built-in"
+    category: FunctionCategory
     ncalls: int
     pcalls: int  # primitive calls
     tottime: float
@@ -77,7 +87,7 @@ class CallTreeNode:
 
     name: str
     location: str
-    category: str
+    category: FunctionCategory
     cumtime: float
     tottime: float
     ncalls: int
@@ -120,36 +130,36 @@ def getBikeshedRoot() -> str:
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def categorizeFunction(filename: str, bikeshedRoot: str) -> tuple[str, str]:
+def categorizeFunction(filename: str, bikeshedRoot: str) -> tuple[FunctionCategory, str]:
     """Classify a source filename into (category, displayLocation)."""
     if filename.startswith("<") or filename == "~":
-        return "built-in", filename
+        return FunctionCategory.BUILTIN, filename
 
     normPath = os.path.normpath(filename)
     if normPath.startswith(bikeshedRoot):
         rel = os.path.relpath(normPath, bikeshedRoot)
-        return "bikeshed", rel
+        return FunctionCategory.BIKESHED, rel
 
     if "site-packages" in normPath or "dist-packages" in normPath:
         parts = normPath.replace("\\", "/").split("/")
         if "site-packages" in parts:
             idx = parts.index("site-packages")
             rel = "/".join(parts[idx + 1 :])
-            return "dependency", rel
+            return FunctionCategory.DEPENDENCY, rel
         if "dist-packages" in parts:
             idx = parts.index("dist-packages")
             rel = "/".join(parts[idx + 1 :])
-            return "dependency", rel
-        return "dependency", os.path.basename(normPath)
+            return FunctionCategory.DEPENDENCY, rel
+        return FunctionCategory.DEPENDENCY, os.path.basename(normPath)
 
     # Standard library or local python
     if "/lib/python" in normPath or "\\lib\\python" in normPath:
         parts = re.split(r"[/\\]lib[/\\]python\d+\.\d+[/\\]?", normPath)
         if len(parts) > 1:
-            return "stdlib", parts[-1]
-        return "stdlib", os.path.basename(normPath)
+            return FunctionCategory.STDLIB, parts[-1]
+        return FunctionCategory.STDLIB, os.path.basename(normPath)
 
-    return "stdlib", os.path.basename(normPath)
+    return FunctionCategory.STDLIB, os.path.basename(normPath)
 
 
 def analyzeProfile(
@@ -244,7 +254,7 @@ def analyzeProfile(
         stat.callees.sort(key=lambda c: c.cumtime, reverse=True)
 
     # Build sorted lists
-    bikeshedList = [s for s in fnStats.values() if s.category == "bikeshed"]
+    bikeshedList = [s for s in fnStats.values() if s.category == FunctionCategory.BIKESHED]
     bikeshedList.sort(key=lambda s: s.cumtime, reverse=True)
 
     allList = list(fnStats.values())
@@ -377,7 +387,7 @@ def buildCallTree(
     topNode = CallTreeNode(
         name="total",
         location="bikeshed",
-        category="bikeshed",
+        category=FunctionCategory.BIKESHED,
         cumtime=totalTime,
         tottime=0.0,
         ncalls=1,

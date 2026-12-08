@@ -2,11 +2,41 @@
 
 from __future__ import annotations
 
+import dataclasses
 import html
 
 from .. import messages as m
-from .. import t
-from .analysis import CallTreeNode, FunctionStat, ProfileAnalysis
+from .analysis import CallTreeNode, FunctionCategory, FunctionStat, ProfileAnalysis
+
+
+@dataclasses.dataclass(slots=True)
+class FlamegraphFrame:
+    """Flattened SVG flamegraph frame with normalized horizontal bounds and stack depth."""
+
+    node: CallTreeNode
+    depth: int
+    xFrac: float
+    wFrac: float
+
+
+_BIKESHED_COLORS = ("#e67e22", "#d35400", "#e74c3c", "#f39c12", "#c0392b")
+_DEPENDENCY_COLORS = ("#8e44ad", "#9b59b6", "#5c6bc0", "#3f51b5", "#673ab7")
+_STDLIB_COLORS = ("#0097a7", "#00838f", "#0288d1", "#0277bd", "#00695c")
+_BUILTIN_COLORS = ("#78909c", "#607d8b", "#90a4ae", "#546e7a", "#b0bec5")
+
+
+def _pickFlamegraphColor(category: FunctionCategory, name: str) -> str:
+    """Pick a deterministic fill color for a flamegraph frame by category and name."""
+    hVal = abs(hash(name)) % 5
+    match category:
+        case FunctionCategory.BIKESHED:
+            return _BIKESHED_COLORS[hVal]
+        case FunctionCategory.DEPENDENCY:
+            return _DEPENDENCY_COLORS[hVal]
+        case FunctionCategory.STDLIB:
+            return _STDLIB_COLORS[hVal]
+        case FunctionCategory.BUILTIN:
+            return _BUILTIN_COLORS[hVal]
 
 
 def formatDuration(seconds: float) -> str:
@@ -120,7 +150,9 @@ def printTerminalReport(
 
     # 3. If Bikeshed functions were shown, also show top overall non-bikeshed bottlenecks if any
     if not showAll:
-        nonBikeshed = [s for s in analysis.topOverallFunctions if s.category != "bikeshed" and s.cumtime >= 0.005]
+        nonBikeshed = [
+            s for s in analysis.topOverallFunctions if s.category != FunctionCategory.BIKESHED and s.cumtime >= 0.005
+        ]
         if nonBikeshed:
             m.say("")
             m.say("── Top External & Runtime Bottlenecks " + (subDivider * 42))
@@ -217,7 +249,7 @@ def generateSvgFlamegraph(
     #   built-in: neutral gray (#78909c)
 
     # Flatten nodes with coordinates (depth, xFrac, wFrac)
-    nodesLayout: list[dict[str, t.Any]] = []
+    frames: list[FlamegraphFrame] = []
     maxDepth = 0
 
     def layoutNode(node: CallTreeNode, depth: int, xFrac: float, wFrac: float) -> None:
@@ -225,14 +257,7 @@ def generateSvgFlamegraph(
         nonlocal maxDepth
         maxDepth = max(maxDepth, depth)
 
-        nodesLayout.append(
-            {
-                "node": node,
-                "depth": depth,
-                "xFrac": xFrac,
-                "wFrac": wFrac,
-            },
-        )
+        frames.append(FlamegraphFrame(node=node, depth=depth, xFrac=xFrac, wFrac=wFrac))
 
         currX = xFrac
         sumChildTime = sum(c.cumtime for c in node.children)
@@ -250,33 +275,16 @@ def generateSvgFlamegraph(
     chartHeight = (maxDepth + 2) * rowHeight
     totalHeight = headerHeight + chartHeight
 
-    def pickColor(category: str, name: str) -> str:
-        """Pick a deterministic fill color for a flamegraph frame by category and name."""
-        # Stable hash for variation
-        hVal = abs(hash(name)) % 5
-        if category == "bikeshed":
-            colors = ["#e67e22", "#d35400", "#e74c3c", "#f39c12", "#c0392b"]
-            return colors[hVal]
-        if category == "dependency":
-            colors = ["#8e44ad", "#9b59b6", "#5c6bc0", "#3f51b5", "#673ab7"]
-            return colors[hVal]
-        if category == "stdlib":
-            colors = ["#0097a7", "#00838f", "#0288d1", "#0277bd", "#00695c"]
-            return colors[hVal]
-        # built-in
-        colors = ["#78909c", "#607d8b", "#90a4ae", "#546e7a", "#b0bec5"]
-        return colors[hVal]
-
     elements: list[str] = []
     # Build frames
-    for item in nodesLayout:
-        node: CallTreeNode = item["node"]
-        depth: int = item["depth"]
-        xFrac: float = item["xFrac"]
-        wFrac: float = item["wFrac"]
+    for frame in frames:
+        node = frame.node
+        depth = frame.depth
+        xFrac = frame.xFrac
+        wFrac = frame.wFrac
 
         y = totalHeight - ((depth + 1) * rowHeight) - 10
-        fill = pickColor(node.category, node.name)
+        fill = _pickFlamegraphColor(node.category, node.name)
         durStr = formatDuration(node.cumtime)
         tip = f"{node.name} | {node.location} | {durStr} ({node.percent:.1f}%) | {node.ncalls:,} calls"
         safeName = html.escape(node.name)
