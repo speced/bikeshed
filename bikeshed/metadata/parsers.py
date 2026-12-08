@@ -477,13 +477,13 @@ def parseRepository(key: str, val: str, lineNum: str | int | None) -> repository
         return repository.Repository(url=pieces[0], name=pieces[1])
     if len(pieces) == 1:
         # Try to recognize a GitHub url
-        match = re.match(r"https://github\.([\w.-]+)/([\w-]+)/([\w-]+)/?$", val)
-        if match:
-            return repository.GithubRepository(*match.groups())
+        ghRepo = repository.parseGithubRepositoryUrl(val)
+        if ghRepo is not None:
+            return ghRepo
         # If you just provide a user/repo pair, assume it's a github.com repo.
         # Will provide ways to opt into other repos when people care.
-        match = re.match(r"([\w-]+)/([\w-]+)$", val)
-        if match:
+        match = re.match(r"([\w-]+)/([\w.-]+)$", val)
+        if match and match.group(2) not in (".", ".."):
             return repository.GithubRepository("com", *match.groups())
         # Otherwise just use the url as the shortname
         return repository.Repository(url=val)

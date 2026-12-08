@@ -14,7 +14,7 @@ from unittest import mock
 
 from result import Err, Ok
 
-from bikeshed import bsresult, conditional, config, doctypes, h, repository, retrieve, t
+from bikeshed import bsresult, conditional, config, doctypes, h, metadata, repository, retrieve, t
 from bikeshed import messages as m
 from bikeshed.config.BoolSet import BoolSet
 from bikeshed.h.dom import E
@@ -561,6 +561,28 @@ class TestVcsHelpers(unittest.TestCase):
                 fh.write(innerSha + "\n")
             with mock.patch("subprocess.check_output", side_effect=AssertionError("should not spawn subprocess")):
                 self.assertEqual(repository.getVcsRevision(innerGitRoot), innerSha)
+
+    def test_github_dotted_repo_names(self) -> None:
+        for url, expectedName in (
+            ("git@github.com:w3c/w3c.github.io.git", "w3c/w3c.github.io"),
+            ("git@github.com:w3c/w3c.github.io", "w3c/w3c.github.io"),
+            ("https://github.com/w3c/w3c.github.io", "w3c/w3c.github.io"),
+            ("https://github.com/w3c/w3c.github.io/", "w3c/w3c.github.io"),
+            ("https://github.com/w3c/spec.bs.git", "w3c/spec.bs"),
+            ("https://github.com/w3c/spec.bs", "w3c/spec.bs"),
+        ):
+            repo = repository.parseGithubRepositoryUrl(url)
+            self.assertIsNotNone(repo, msg=url)
+            assert repo is not None
+            self.assertEqual(repo.name, expectedName)
+
+        self.assertIsNone(repository.parseGithubRepositoryUrl("https://github.com/w3c/."))
+        self.assertIsNone(repository.parseGithubRepositoryUrl("https://github.com/w3c/.."))
+
+        parsedShorthand = metadata.parsers.parseRepository("Repository", "w3c/w3c.github.io", None)
+        self.assertIsInstance(parsedShorthand, repository.GithubRepository)
+        assert isinstance(parsedShorthand, repository.GithubRepository)
+        self.assertEqual(parsedShorthand.name, "w3c/w3c.github.io")
 
 
 if __name__ == "__main__":

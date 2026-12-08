@@ -11,9 +11,8 @@ from . import t
 _HEX_OID_RE = re.compile(r"^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$")
 _REMOTE_SECTION_RE = re.compile(r'^\[remote\s+"([^"]+)"\](?:\s*[#;].*)?$', re.IGNORECASE)
 _GITHUB_URL_PATTERNS = (
-    re.compile(r"^git@github\.([\w.-]+):([\w-]+)/([\w-]+)(?:\.git)?$"),
-    re.compile(r"^https://github\.([\w.-]+)/([\w-]+)/([\w-]+)(?:\.git)?$"),
-    re.compile(r"^https://github\.([\w.-]+)/([\w-]+)/([\w-]+)/?$"),
+    re.compile(r"^git@github\.([\w.-]+):([\w-]+)/([\w.-]+?)(?:\.git)?$"),
+    re.compile(r"^https://github\.([\w.-]+)/([\w-]+)/([\w.-]+?)(?:\.git|/)?$"),
 )
 _KNOWN_URL_SCHEMES = ("https://", "http://", "git@", "ssh://", "git://", "file://", "/", ".")
 
@@ -271,7 +270,10 @@ def parseGithubRepositoryUrl(url: str) -> GithubRepository | None:
     for pattern in _GITHUB_URL_PATTERNS:
         match = pattern.match(url)
         if match:
-            return GithubRepository(*match.groups())
+            ns, user, repo = match.groups()
+            if repo in (".", ".."):
+                return None
+            return GithubRepository(ns, user, repo)
     return None
 
 
