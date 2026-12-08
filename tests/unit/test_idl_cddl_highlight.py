@@ -375,6 +375,41 @@ The <dfn method for=FooNamed>item(index)</dfn> uses |index|.
 class TestCddlProcessing(unittest.TestCase):
     """Covers cddl002, cddl003, cddl004, cddl005."""
 
+    def test_cddl_builder_covers_all_cddlparser_ast_subclasses(self) -> None:
+        import ast as pyAst  # noqa: PLC0415
+        import inspect  # noqa: PLC0415
+        import textwrap  # noqa: PLC0415
+
+        import cddlparser  # noqa: PLC0415
+
+        from bikeshed.cddl import CDDLBuilder  # noqa: PLC0415
+
+        # Extract the exact `cddlparser.ast.<Class>` types matched in `CDDLBuilder._visit`.
+        tree = pyAst.parse(textwrap.dedent(inspect.getsource(CDDLBuilder._visit)))  # pylint: disable=protected-access
+        matchedTypes: list[type[cddlparser.ast.CDDLNode]] = []
+        for stmt in pyAst.walk(tree):
+            if isinstance(stmt, pyAst.Match):
+                for case in stmt.cases:
+                    if isinstance(case.pattern, pyAst.MatchClass) and isinstance(case.pattern.cls, pyAst.Attribute):
+                        clsObj = getattr(cddlparser.ast, case.pattern.cls.attr)
+                        matchedTypes.append(clsObj)
+        self.assertTrue(matchedTypes)
+
+        # Every concrete `CDDLNode` subclass must be handled by one of the `match` cases.
+        abstractBases = {cddlparser.ast.CDDLNode, cddlparser.ast.WrappedNode, cddlparser.ast.TokenNode}
+        allSubclasses: list[type[cddlparser.ast.CDDLNode]] = []
+        stack = list(cddlparser.ast.CDDLNode.__subclasses__())
+        while stack:
+            sub = stack.pop()
+            allSubclasses.append(sub)
+            stack.extend(sub.__subclasses__())
+
+        handledTuple = tuple(matchedTypes)
+        unhandled = [
+            sub.__name__ for sub in allSubclasses if sub not in abstractBases and not issubclass(sub, handledTuple)
+        ]
+        self.assertEqual(unhandled, [], f"Unhandled cddlparser.ast.CDDLNode subclasses: {unhandled}")
+
     def test_cddl_integer_keys_modules_paths_and_warnings(self) -> None:
         # Covers cddl002 and cddl003
         body = """

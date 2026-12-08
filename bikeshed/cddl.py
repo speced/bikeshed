@@ -263,93 +263,94 @@ class CDDLBuilder:
         elif isinstance(node, cddlparser.ast.WrappedNode):
             self._emitToken(node.openToken)
 
-        if isinstance(node, cddlparser.ast.CDDLTree):
-            for rule in node.rules:
-                self._visit(rule, node, None)
-        elif isinstance(node, cddlparser.ast.Rule):
-            self.currentRule = node
-            self.currentParameters.clear()
-            if node.name.parameters is not None:
-                assert isinstance(node.name.parameters, cddlparser.ast.GenericParameters)
-                self.currentParameters.update(p.name for p in node.name.parameters.parameters)
-            ruleFor = node.name.name
-            self._visit(node.name, node, ruleFor)
-            self._emitToken(node.assign)
-            self._visit(node.type, node, ruleFor)
-        elif isinstance(node, cddlparser.ast.Typename):
-            self._emitTypename(node, parent, forName, genericOwner)
-            if node.parameters is not None:
-                if isinstance(node.parameters, cddlparser.ast.GenericParameters):
-                    self._visit(node.parameters, node, forName, genericOwner=node.name)
-                else:
-                    # Generic arguments inside a member key (e.g. `foo<"bar"> => baz`) scope their
-                    # literal values under `parentRule/keyName` rather than `parentRule`.
-                    argFor = (
-                        f"{forName}/{node.name}"
-                        if (isinstance(parent, cddlparser.ast.Memberkey) and forName is not None)
-                        else forName
-                    )
-                    self._visit(node.parameters, node, argFor)
-        elif isinstance(node, cddlparser.ast.Value):
-            self._emitValue(node, parent, forName)
-        elif isinstance(node, cddlparser.ast.Type):
-            for item in node.types:
-                self._visit(item, node, forName)
-        elif isinstance(node, cddlparser.ast.GroupEntry):
-            if node.occurrence is not None:
-                self._visit(node.occurrence, node, forName)
-            entryFor = forName
-            if node.key is not None:
-                keyType = node.key.type
-                keyFor: str | None = None
-                if isinstance(keyType, cddlparser.ast.Value) and keyType.type == "text":
-                    keyFor = forName
-                    entryFor = f"{forName}/{keyType.value}" if forName is not None else None
-                elif isinstance(keyType, cddlparser.ast.Typename):
-                    keyFor = forName
-                    entryFor = f"{forName}/{keyType.name}" if forName is not None else None
-                else:
-                    entryFor = None
-                self._visit(node.key, node, keyFor)
-            self._visit(node.type, node, entryFor)
-        elif isinstance(node, cddlparser.ast.Memberkey):
-            self._visit(node.type, node, forName)
-            for tok in node.tokens:
-                self._emitToken(tok)
-        elif isinstance(node, cddlparser.ast.Group):
-            for choice in node.groupChoices:
-                self._visit(choice, node, forName)
-        elif isinstance(node, cddlparser.ast.GroupChoice):
-            for entry in node.groupEntries:
-                self._visit(entry, node, forName)
-        elif isinstance(node, cddlparser.ast.Operator):
-            self._visit(node.type, node, forName)
-            self._emitToken(node.name)
-            self._visit(node.controller, node, forName)
-        elif isinstance(node, cddlparser.ast.Range):
-            self._visit(node.min, node, forName)
-            self._emitToken(node.rangeop)
-            self._visit(node.max, node, forName)
-        elif isinstance(node, cddlparser.ast.Tag):
-            self._textBuf.append("#")
-            self._emitToken(node.numericPart)
-            if node.typePart is not None:
-                self._visit(node.typePart, node, forName)
-        elif isinstance(node, cddlparser.ast.ChoiceFrom):
-            self._textBuf.append("&")
-            self._visit(node.target, node, forName)
-        elif isinstance(node, cddlparser.ast.Occurrence):
-            for tok in node.tokens:
-                self._emitToken(tok)
-        elif isinstance(node, cddlparser.ast.GenericParameters):
-            for param in node.parameters:
-                self._visit(param, node, forName, genericOwner=genericOwner)
-        elif isinstance(node, cddlparser.ast.GenericArguments):
-            for arg in node.parameters:
-                self._visit(arg, node, forName)
-        else:
-            msg = f"Unexpected CDDL AST node: {type(node).__name__}"
-            raise TypeError(msg)
+        match node:
+            case cddlparser.ast.CDDLTree():
+                for rule in node.rules:
+                    self._visit(rule, node, None)
+            case cddlparser.ast.Rule():
+                self.currentRule = node
+                self.currentParameters.clear()
+                if node.name.parameters is not None:
+                    assert isinstance(node.name.parameters, cddlparser.ast.GenericParameters)
+                    self.currentParameters.update(p.name for p in node.name.parameters.parameters)
+                ruleFor = node.name.name
+                self._visit(node.name, node, ruleFor)
+                self._emitToken(node.assign)
+                self._visit(node.type, node, ruleFor)
+            case cddlparser.ast.Typename():
+                self._emitTypename(node, parent, forName, genericOwner)
+                if node.parameters is not None:
+                    if isinstance(node.parameters, cddlparser.ast.GenericParameters):
+                        self._visit(node.parameters, node, forName, genericOwner=node.name)
+                    else:
+                        # Generic arguments inside a member key (e.g. `foo<"bar"> => baz`) scope their
+                        # literal values under `parentRule/keyName` rather than `parentRule`.
+                        argFor = (
+                            f"{forName}/{node.name}"
+                            if (isinstance(parent, cddlparser.ast.Memberkey) and forName is not None)
+                            else forName
+                        )
+                        self._visit(node.parameters, node, argFor)
+            case cddlparser.ast.Value():
+                self._emitValue(node, parent, forName)
+            case cddlparser.ast.Type():
+                for item in node.types:
+                    self._visit(item, node, forName)
+            case cddlparser.ast.GroupEntry():
+                if node.occurrence is not None:
+                    self._visit(node.occurrence, node, forName)
+                entryFor = forName
+                if node.key is not None:
+                    keyType = node.key.type
+                    keyFor: str | None = None
+                    if isinstance(keyType, cddlparser.ast.Value) and keyType.type == "text":
+                        keyFor = forName
+                        entryFor = f"{forName}/{keyType.value}" if forName is not None else None
+                    elif isinstance(keyType, cddlparser.ast.Typename):
+                        keyFor = forName
+                        entryFor = f"{forName}/{keyType.name}" if forName is not None else None
+                    else:
+                        entryFor = None
+                    self._visit(node.key, node, keyFor)
+                self._visit(node.type, node, entryFor)
+            case cddlparser.ast.Memberkey():
+                self._visit(node.type, node, forName)
+                for tok in node.tokens:
+                    self._emitToken(tok)
+            case cddlparser.ast.Group():
+                for choice in node.groupChoices:
+                    self._visit(choice, node, forName)
+            case cddlparser.ast.GroupChoice():
+                for entry in node.groupEntries:
+                    self._visit(entry, node, forName)
+            case cddlparser.ast.Operator():
+                self._visit(node.type, node, forName)
+                self._emitToken(node.name)
+                self._visit(node.controller, node, forName)
+            case cddlparser.ast.Range():
+                self._visit(node.min, node, forName)
+                self._emitToken(node.rangeop)
+                self._visit(node.max, node, forName)
+            case cddlparser.ast.Tag():
+                self._textBuf.append("#")
+                self._emitToken(node.numericPart)
+                if node.typePart is not None:
+                    self._visit(node.typePart, node, forName)
+            case cddlparser.ast.ChoiceFrom():
+                self._textBuf.append("&")
+                self._visit(node.target, node, forName)
+            case cddlparser.ast.Occurrence():
+                for tok in node.tokens:
+                    self._emitToken(tok)
+            case cddlparser.ast.GenericParameters():
+                for param in node.parameters:
+                    self._visit(param, node, forName, genericOwner=genericOwner)
+            case cddlparser.ast.GenericArguments():
+                for arg in node.parameters:
+                    self._visit(arg, node, forName)
+            case _:
+                msg = f"Unexpected CDDL AST node: {type(node).__name__}"
+                raise TypeError(msg)
 
         if isinstance(node, cddlparser.ast.WrappedNode):
             self._emitToken(node.closeToken)
