@@ -4,7 +4,7 @@ import contextlib
 import errno
 import os
 
-from .. import config
+from .. import config, retrieve
 from .. import messages as m
 from . import manifest
 from .mode import UpdateMode
@@ -122,7 +122,7 @@ def fixupDataFiles(updateMode: UpdateMode = UpdateMode.NONE) -> None:
         um = updateMode
 
     if um:
-        if not probablyHaveInternet():
+        if not retrieve.probablyHaveInternet():
             m.warn(
                 "Can't immediately see the internet, so stopping automatic update. Run `bikeshed update` to update manually, if you think you do have internet.",
             )
@@ -237,16 +237,3 @@ def livePath(*segs: str) -> str:
 
 def readonlyPath(*segs: str) -> str:
     return config.scriptPath("spec-data", "readonly", *segs)
-
-
-def probablyHaveInternet() -> bool:
-    import http.client  # noqa: PLC0415
-
-    conn = http.client.HTTPSConnection("8.8.8.8", timeout=1)
-    try:
-        conn.request("HEAD", "/")
-        return True
-    except Exception:
-        return False
-    finally:
-        conn.close()

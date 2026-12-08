@@ -203,3 +203,16 @@ def retrieveBoilerplateFile(
             msg += "."
         m.die(msg)
     return ""
+
+
+def probablyHaveInternet() -> bool:
+    import http.client  # noqa: PLC0415
+
+    conn = http.client.HTTPSConnection("8.8.8.8", timeout=1)
+    try:
+        conn.request("HEAD", "/")
+        return True
+    except Exception:
+        return False
+    finally:
+        conn.close()

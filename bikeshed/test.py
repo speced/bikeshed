@@ -3,7 +3,6 @@ from __future__ import annotations
 import dataclasses
 import difflib
 import enum
-import http.client
 import io
 import os
 import re
@@ -122,7 +121,7 @@ def testPaths(filters: TestFilter) -> list[str]:
     testMd = TestMetadata.fromTestDir(testDir)
     tests = list(sortTests(findTestFiles(filters), testDir=testDir))
     if any(testMd.isNetworkTest(testNameForPath(p, testDir)) for p in tests):
-        if not probablyHaveInternet():
+        if not retrieve.probablyHaveInternet():
             m.warn("Can't immediately see the internet, so skipping network-tests.")
             tests = [p for p in tests if not testMd.isNetworkTest(testNameForPath(p, testDir))]
     return tests
@@ -477,14 +476,3 @@ def replaceExtension(path: str, newExt: str) -> str:
     assert newExt[0] == "."
     trunk = os.path.splitext(path)[0]
     return f"{trunk}{newExt}"
-
-
-def probablyHaveInternet() -> bool:
-    conn = http.client.HTTPSConnection("8.8.8.8", timeout=1)
-    try:
-        conn.request("HEAD", "/")
-        return True
-    except Exception:
-        return False
-    finally:
-        conn.close()
