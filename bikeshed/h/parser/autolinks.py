@@ -245,7 +245,6 @@ def _parseSimpleAutolink(
     allowedType: str,
     generateResults: ResultGeneratorFn,
     infoRe: t.Pattern | None = None,
-    startTagEndOffset: int = 1,
     wrapCode: bool = False,
     wrapTicks: bool = False,
 ) -> ResultT[list[ParserNode]]:
@@ -266,13 +265,15 @@ def _parseSimpleAutolink(
             lineNum=s.loc(start),
         )
 
-    el = Element.newEmpty("a")
-    el.attrs = {"data-link-type": allowedType}
-    el.bsLt = lt
-    el.bsAutolinkSyntax = startSigil + innerText + endSigil
-    if linkFor is not None:
-        el.bsLinkFor = linkFor
-    startTag = StartTag.fromElement(el, s, start, start + startTagEndOffset)
+    startTag = _buildAutolinkStartTag(
+        s,
+        start,
+        innerStart,
+        linkType=allowedType,
+        lt=lt,
+        linkFor=linkFor,
+        autolinkSyntax=startSigil + innerText + endSigil,
+    )
     codeTag = StartTag.fromElement(Element.newEmpty("code"), s, start, start) if wrapCode else None
     return _finishAutolink(
         s,
@@ -335,7 +336,6 @@ def parseAutolinkHeader(
         infoRe=AUTOLINK_HEADER_RE,
         allowedType="http-header",
         generateResults=generateResults,
-        startTagEndOffset=2,
         wrapCode=True,
         wrapTicks=True,
     )
@@ -380,17 +380,19 @@ def parseAutolinkIdl(
     else:
         visibleText = lt
 
-    el = Element.newEmpty("a")
-    el.attrs = {"data-link-type": linkType}
-    el.bsLt = lt
-    el.bsAutolinkSyntax = "{{" + innerText + "}}"
-    if linkFor is not None:
-        el.bsLinkFor = linkFor
-    startTag = StartTag.fromElement(el, s, start, start + 1)
+    startTag = _buildAutolinkStartTag(
+        s,
+        start,
+        innerStart,
+        linkType=linkType,
+        lt=lt,
+        linkFor=linkFor,
+        autolinkSyntax="{{" + innerText + "}}",
+    )
     codeEl = Element.newEmpty("code")
     codeEl.classes = {"idl"}
     codeEl.bsNohighlight = True
-    startCode = StartTag.fromElement(codeEl, s, start + 1, start + 1)
+    startCode = StartTag.fromElement(codeEl, s, start, start)
     return _finishAutolink(
         s,
         innerStart,
@@ -431,7 +433,7 @@ def parseAutolinkCddl(
     startTag = _buildAutolinkStartTag(
         s,
         start,
-        start + 1,
+        innerStart,
         linkType=linkType,
         lt=lt,
         linkFor=linkFor,
@@ -440,7 +442,7 @@ def parseAutolinkCddl(
     codeEl = Element.newEmpty("code")
     codeEl.classes = {"cddl"}
     codeEl.bsNohighlight = True
-    startCode = StartTag.fromElement(codeEl, s, start + 1, start + 1)
+    startCode = StartTag.fromElement(codeEl, s, start, start)
     return _finishAutolink(
         s,
         innerStart,
@@ -487,7 +489,7 @@ def parseAutolinkElement(
     startTag = _buildAutolinkStartTag(
         s,
         start,
-        start + 2,
+        innerStart,
         linkType=linkType,
         lt=lt,
         linkFor=linkFor,
