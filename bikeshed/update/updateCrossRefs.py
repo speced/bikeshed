@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from collections import defaultdict
 
 import requests
@@ -162,7 +163,7 @@ def gatherWebrefData(specs: SpecsT, anchors: AnchorsT, headings: AllHeadingsT) -
     currentWebrefData = [x for x in specsFromWebref("current") if "dfns" in x or "headings" in x]
     snapshotWebrefData = specsFromWebref("snapshot")
 
-    progress = alive_it(currentWebrefData, dual_line=True)
+    progress = alive_it(currentWebrefData, dual_line=True, file=sys.stdout, theme=m.progressTheme())
     for rawWSpec in progress:
         spec = canonSpecFromWebref(rawWSpec)
         currentUrl = spec["current_url"]

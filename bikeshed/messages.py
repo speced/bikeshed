@@ -113,6 +113,25 @@ def wrappedOutput() -> bool:
     return state.printMode in ("json", "markup")
 
 
+_SMOOTH_PROGRESS_CHARS = "▏▎▍▌▋▊▉█▁▂▃▄▅▆▇⚠✗"
+
+
+def progressTheme(stream: t.Any = None) -> str:
+    """Return `'smooth'` if `stream` (default `sys.stdout`) can encode its Unicode glyphs, else ASCII `'classic'`."""
+    if state.asciiOnly:
+        return "classic"
+    if stream is None:
+        stream = sys.stdout
+    encoding = getattr(stream, "encoding", None)
+    if not encoding:
+        return "smooth" if isinstance(stream, io.StringIO) else "classic"
+    try:
+        _SMOOTH_PROGRESS_CHARS.encode(encoding)
+    except (UnicodeEncodeError, LookupError):
+        return "classic"
+    return "smooth"
+
+
 def p(msg: str | tuple[str, str]) -> None:
     if isinstance(msg, tuple):
         msg, ascii = msg

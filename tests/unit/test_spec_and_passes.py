@@ -5,6 +5,7 @@ import contextlib
 import dataclasses
 import io
 import os
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -219,21 +220,13 @@ class TestTestRunnerHelpers(unittest.TestCase):
         assert isinstance(result, test.TimingTestResult)
         self.assertEqual(len(result.times), 2)
 
-    def test_run_suppresses_progress_unicode_errors_without_skipping_tests(self) -> None:
-        class _FailingProgress:
-            def __init__(self) -> None:
-                self.texts: list[str] = []
-                self.ticks = 0
-
-            def text(self, msg: str) -> None:
-                self.texts.append(msg)
-                enc = "charmap"
-                raise UnicodeEncodeError(enc, msg, 0, 1, "cannot encode")
-
-            def __call__(self) -> None:
-                self.ticks += 1
-                enc = "charmap"
-                raise UnicodeEncodeError(enc, "tick", 0, 1, "cannot encode")
+    def test_run_progress_uses_ascii_theme_on_cp1252_and_propagates_errors(self) -> None:
+        self.assertEqual(m.progressTheme(io.TextIOWrapper(io.BytesIO(), encoding="utf-8")), "smooth")
+        self.assertEqual(m.progressTheme(io.StringIO()), "smooth")
+        self.assertEqual(m.progressTheme(io.TextIOWrapper(io.BytesIO(), encoding="cp1252")), "classic")
+        self.assertEqual(m.progressTheme(io.TextIOWrapper(io.BytesIO(), encoding="ascii")), "classic")
+        with m.newMessageState(fh=io.StringIO(), asciiOnly=True):
+            self.assertEqual(m.progressTheme(io.TextIOWrapper(io.BytesIO(), encoding="utf-8")), "classic")
 
         class _FakeDoc:
             def __init__(self, output: str) -> None:
@@ -271,18 +264,22 @@ class TestTestRunnerHelpers(unittest.TestCase):
                 stem = os.path.splitext(os.path.basename(path))[0]
                 return _FakeDoc(f"<html>{stem}</html>")
 
-            progress = _FailingProgress()
             filters = test.TestFilter(groups=test.TestGroup.MANUAL, testDir=tmpdir)
+
+            # End-to-end with the real alive_bar on a Windows-like cp1252 stdout:
+            # progressTheme() selects the ASCII "classic" theme so alive_bar never raises UnicodeEncodeError.
+            cp1252Raw = io.BytesIO()
+            cp1252Out = io.TextIOWrapper(cp1252Raw, encoding="cp1252")
             with (
-                mock.patch.object(test, "alive_bar", return_value=contextlib.nullcontext(progress)),
+                mock.patch.object(sys, "stdout", cp1252Out),
                 mock.patch.object(test, "processTest", side_effect=fakeProcessTest),
                 m.newMessageState(fh=io.StringIO(), printMode="plain", silent="infinity"),
             ):
                 ok = test.run(filters)
-
+            cp1252Out.flush()
             self.assertTrue(ok)
             self.assertEqual(processed, paths)
-            self.assertEqual(progress.ticks, 2)
+            self.assertIn("[====================] 2/2 [100%]", cp1252Raw.getvalue().decode("cp1252"))
 
             # A UnicodeEncodeError raised by the test itself must propagate, not be silently swallowed.
             def raisingProcessTest(_path: str, _md: object) -> _FakeDoc:
@@ -290,9 +287,8 @@ class TestTestRunnerHelpers(unittest.TestCase):
                 raise UnicodeEncodeError(enc, "bad", 0, 1, "boom")
 
             with (
-                mock.patch.object(test, "alive_bar", return_value=contextlib.nullcontext(_FailingProgress())),
+                mock.patch.object(sys, "stdout", io.StringIO()),
                 mock.patch.object(test, "processTest", side_effect=raisingProcessTest),
-                contextlib.redirect_stdout(io.StringIO()),
                 m.newMessageState(fh=io.StringIO(), printMode="plain", silent="infinity"),
                 self.assertRaises(UnicodeEncodeError),
             ):

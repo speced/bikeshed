@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import difflib
 import enum
@@ -8,6 +7,7 @@ import http.client
 import io
 import os
 import re
+import sys
 import time
 import unittest
 
@@ -283,15 +283,13 @@ def runUnitTests(filters: TestFilter, profile: bool = False) -> UnitTestResult:
     suite = unittest.TestSuite(tests)
     buf = io.StringIO()
     start = time.perf_counter()
-    with alive_bar(len(tests), dual_line=True, length=20) as progress:
+    with alive_bar(len(tests), dual_line=True, length=20, file=sys.stdout, theme=m.progressTheme()) as progress:
 
         def onStart(test: unittest.TestCase) -> None:
-            with contextlib.suppress(UnicodeEncodeError):
-                progress.text(test.id())
+            progress.text(test.id())
 
         def onStop(_test: unittest.TestCase) -> None:
-            with contextlib.suppress(UnicodeEncodeError):
-                progress()  # pylint: disable=not-callable
+            progress()
 
         runner = ProgressTestRunner(stream=buf, verbosity=1, onStart=onStart, onStop=onStop)
         with m.newMessageState(
@@ -346,11 +344,10 @@ def run(
     total = 0
     fails = []
     times: list[TestTiming] = []
-    with alive_bar(len(paths), dual_line=True, length=20) as progress:
+    with alive_bar(len(paths), dual_line=True, length=20, file=sys.stdout, theme=m.progressTheme()) as progress:
         for path in paths:
             testName = testNameForPath(path, testDir)
-            with contextlib.suppress(UnicodeEncodeError):
-                progress.text(testName)
+            progress.text(testName)
             try:
                 total += 1
                 start = time.perf_counter()
@@ -377,8 +374,7 @@ def run(
                 print(f"Python threw an error when running '{testName}':\n{e}")  # noqa: T201
                 raise e
             finally:
-                with contextlib.suppress(UnicodeEncodeError):
-                    progress()  # pylint: disable=not-callable
+                progress()
     if profile:
         printProfile(times)
     if numPassed == total:
@@ -405,11 +401,10 @@ def rebase(
         m.p("No tests were found.")
         return True
     times: list[TestTiming] = []
-    with alive_bar(len(paths), dual_line=True, length=20) as progress:
+    with alive_bar(len(paths), dual_line=True, length=20, file=sys.stdout, theme=m.progressTheme()) as progress:
         for path in paths:
             testName = testNameForPath(path, testDir)
-            with contextlib.suppress(UnicodeEncodeError):
-                progress.text(testName)
+            progress.text(testName)
             try:
                 start = time.perf_counter()
                 with m.newMessageState(fh=replaceExtension(path, ".console.txt"), printMode="plain") as _:
@@ -421,8 +416,7 @@ def rebase(
                 print(f"Python threw an error when running '{testName}':\n{e}")  # noqa: T201
                 raise e
             finally:
-                with contextlib.suppress(UnicodeEncodeError):
-                    progress()  # pylint: disable=not-callable
+                progress()
     if profile:
         printProfile(times)
     return True
