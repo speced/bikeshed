@@ -10,7 +10,6 @@ This package implements Bikeshed's bespoke Python HTML DOM, live document index,
 - [`selectors.py`](selectors.py) — Pure-Python CSS selector compiler, matcher, and index-backed evaluator (`findAll`, `find`, `escapeCSSIdent`) for `bs-extensions.include` and uncommon queries.
 - [`serializer.py`](serializer.py) — Pretty-printing HTML5 `Serializer` that streams directly from `Element.children`, `attrs`, and `classes`.
 - [`elements.py`](elements.py) — HTML/Bikeshed element classification sets (`VOID_ELEMENTS`, `RAW_ELEMENTS`, `INLINE_ELEMENTS`, `HEAD_ELEMENTS`, auto-closing rules, etc.). (SVG camelCase tag/attribute fixups live in [`serializer.py`](serializer.py).)
-- [`merge.py`](merge.py) — Unused WIP markup-merging prototype (active IDL markup merging lives in `bikeshed/idl/merge.py`).
 - [`parser/`](parser/README.md) — Unified Markdown/HTML/shorthand parser and direct `TreeBuilder` (`buildDocument`, `buildFragment`).
 - [`__init__.py`](__init__.py) — Public re-exports exposed as `from bikeshed import h`.
 
