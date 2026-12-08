@@ -457,7 +457,10 @@ warn = [ (dupl: "val"), "dupl" ]
             assert cddlIndex is not None
             self.assertNotIn("all =", cddlIndex.textContent())
 
-        self.assertIn('CDDL value dupl defined in type "warn" creates a duplicate with a CDDL key.', console)
+        self.assertRegex(
+            console,
+            r'LINE \d+:\d+: CDDL value dupl defined in type "warn" creates a duplicate with a CDDL key\.',
+        )
         self.assertIn("No 'cddl' refs found for '\"unique\"'.", console)
         self.assertIn("No 'cddl' refs found for '\"nested\"'.", console)
 
@@ -490,7 +493,28 @@ error = [ "dupl", "dupl" ]
             # Duplicate "dupl" in `error` creates only one dfn
             duplDfns = [d for d in h.findByTag(doc, "dfn") if d.get("data-dfn-for") == "error"]
             self.assertEqual(len(duplDfns), 1)
-        self.assertIn('CDDL value dupl defined in type "error" creates a duplicate and cannot be referenced.', console)
+        self.assertRegex(
+            console,
+            r'LINE \d+:\d+: CDDL value dupl defined in type "error" creates a duplicate and cannot be referenced\.',
+        )
+
+    def test_cddl_invalid_blocks_report_distinct_line_numbers(self) -> None:
+        body = """
+<pre class=cddl>
+EmptyResult
+</pre>
+
+<pre class=cddl>
+EmptyResult
+</pre>
+"""
+        doc, console = _preprocessSpec(body)
+        with doc:
+            pass
+        self.assertEqual(console.count("Invalid CDDL block"), 2)
+        self.assertEqual(
+            len([line for line in console.splitlines() if "CDDL syntax error" in line and line.startswith("LINE ")]), 2,
+        )
 
 
 class TestSyntaxHighlighting(unittest.TestCase):

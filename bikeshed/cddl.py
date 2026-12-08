@@ -109,6 +109,7 @@ class CDDLBuilder:
             forText = "" if dfnFor is None else f' defined in type "{dfnFor}"'
             m.die(
                 f"CDDL {cddlType} {name}{forText} creates a duplicate and cannot be referenced.\nPlease create additional CDDL types to disambiguate.",
+                el=self._container,
             )
             return False
         if cddlType != "parameter":
@@ -118,6 +119,7 @@ class CDDLBuilder:
                 forText = "" if dfnFor is None else f' defined in type "{dfnFor}"'
                 m.warn(
                     f"CDDL {cddlType} {name}{forText} creates a duplicate with a CDDL {existingType}.\nLink type needs to be specified to reference the term.\nConsider creating additional CDDL types to disambiguate.",
+                    el=self._container,
                 )
             else:
                 self.definedNonParams[nameKey] = cddlType
@@ -375,6 +377,7 @@ def markupCDDL(doc: t.SpecT) -> None:
             except Exception as err:
                 m.die(
                     f"{err}\nInvalid CDDL block (first 100 characters):\n{text[0:100]}{'...' if len(text) > 100 else ''}",
+                    el=el,
                 )
         el.addClass("highlight")
     doc.pendingCddlEls = builder.cddlElements
