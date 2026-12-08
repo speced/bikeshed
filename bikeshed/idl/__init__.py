@@ -10,11 +10,11 @@ if t.TYPE_CHECKING:
     )
     from .markers import IDLUI, DebugIDLBuilder, IDLBuilder, IDLSilent, IDLTreeBuilder, normalizeIdlWhitespace
     from .merge import mergeMarkup
-    from .parser import IDLParser
     from .productions import nodesFromType
+    from .queries import IDLParser
 
 _EXPORTS: dict[str, str] = {
-    "IDLParser": "parser",
+    "IDLParser": "queries",
     "combineIdlLinkingTexts": "main",
     "getParser": "main",
     "markupIDLBlock": "main",

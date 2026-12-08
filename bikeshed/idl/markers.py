@@ -10,7 +10,7 @@ from . import ast
 from .tokenizer import TokenStream
 
 if t.TYPE_CHECKING:
-    from .parser import IDLParser
+    from .queries import IDLParser
 
     ElementSpecT = tuple[str, dict[str, str]] | None
 

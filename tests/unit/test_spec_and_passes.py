@@ -15,7 +15,7 @@ from bikeshed import InputSource, Spec, config, dfns, h, railroadparser, retriev
 from bikeshed import messages as m
 from bikeshed.h.dom import E
 from bikeshed.h.tree import DocumentIndex, Element
-from bikeshed.idl.parser import IDLParser
+from bikeshed.idl.queries import IDLParser
 from bikeshed.lint.accidental2119 import accidental2119
 
 MINIMAL_SPEC = """<pre class='metadata'>

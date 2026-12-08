@@ -349,7 +349,7 @@ import bikeshed.cli
 cli_forbidden = {
     "requests", "aiohttp", "aiofiles", "kdl", "PIL", "pygments",
     "cddlparser", "isodate", "tenacity", "alive_progress",
-    "attr", "bikeshed.Spec", "bikeshed.test", "bikeshed.idl.parser",
+    "attr", "bikeshed.Spec", "bikeshed.test", "bikeshed.idl.parser", "bikeshed.idl.queries",
 }
 leaked_cli = sorted(m for m in cli_forbidden if m in sys.modules)
 assert not leaked_cli, f"CLI leaked eager imports: {leaked_cli}"
@@ -362,7 +362,7 @@ assert bikeshed.Spec is SpecFromPkg
 spec_forbidden = {
     "requests", "aiohttp", "aiofiles", "kdl", "PIL", "pygments",
     "cddlparser", "isodate", "tenacity", "alive_progress",
-    "attr", "bikeshed.update.updateManifest", "bikeshed.test", "bikeshed.idl.parser",
+    "attr", "bikeshed.update.updateManifest", "bikeshed.test", "bikeshed.idl.parser", "bikeshed.idl.queries",
 }
 leaked_spec = sorted(m for m in spec_forbidden if m in sys.modules)
 assert not leaked_spec, f"Spec leaked eager imports: {leaked_spec}"

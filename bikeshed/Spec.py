@@ -49,7 +49,7 @@ if t.TYPE_CHECKING:
     import types
 
     from .idl.main import PendingIdlBlock, PendingParsedIdlBlock
-    from .idl.parser import IDLParser
+    from .idl.queries import IDLParser
 
 
 _DEFAULT_INFORMATIVE_CLASSES: frozenset[str] = frozenset(("note", "example", "non-normative", "informative"))
@@ -262,7 +262,7 @@ class Spec:
 
     @property
     def widl(self) -> IDLParser:
-        """Lazily create the spec's `IDLParser` so non-WebIDL specs avoid importing `bikeshed.idl.parser`."""
+        """Lazily create the spec's `IDLParser` so non-WebIDL specs avoid importing `bikeshed.idl.queries`/`parser`."""
         if self._widl is None:
             self._widl = idl.getParser()
         return self._widl

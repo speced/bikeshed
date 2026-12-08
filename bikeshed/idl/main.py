@@ -17,7 +17,7 @@ from .markers import (
     parseForcedInterfaces,
     validateIDLConstructs,
 )
-from .parser import IDLParser
+from .queries import IDLParser
 
 if t.TYPE_CHECKING:
     from ..refs.ref import Ref

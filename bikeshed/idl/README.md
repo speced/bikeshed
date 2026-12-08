@@ -9,7 +9,8 @@ All internal submodules are lazy-loaded behind [`__init__.py`](__init__.py) so s
 - [`__init__.py`](__init__.py) — Lazy facade exposed as `from bikeshed import idl`. Short-circuits `markupIDL()` and `processIDL()` on specs without `.idl` or `<script type=idl>` elements, and lazily resolves re-exports via `__getattr__`.
 - [`tokenizer.py`](tokenizer.py) — Single-pass regex lexer (`TokenStream` with `formatLineAt()`), integer token kind constants (`TOK_EOF`..`TOK_OTHER`), WebIDL keyword/type classification sets (`KEYWORDS`, `BUFFER_TYPES`, `STRING_TYPES`, `OBJECT_TYPES`, `ARGUMENT_NAME_KEYWORDS`, etc.), `stripLeadingUnderscore()`, and `IDLUIProtocol`.
 - [`ast.py`](ast.py) — Compact `__slots__` WebIDL AST (`IdlType` with `.nullable` / `.unattributedNonNullText`, `DefaultValue` with `.valueText`, `Inheritance`, `ArgumentList`, `ExtendedAttributeList`, `Construct` with `.lineNum`, and concrete construct classes).
-- [`parser.py`](parser.py) — Single-pass LL(1)/LL(k) recursive-descent parser (`IDLParser`), error recovery, legacy WebIDL compatibility, fast-pathed `parseArgumentListText()`, and indexed symbol/method/member query API (`find`, `findAll`, `findMethods`, `normalizedMethodNames`, `findTypedMembers`).
+- [`parser.py`](parser.py) — Single-pass LL(1)/LL(k) recursive-descent grammar parser (`parseConstructs`), error recovery, legacy WebIDL compatibility, and fast-pathed `parseArgumentListText()`.
+- [`queries.py`](queries.py) — `IDLParser` symbol table and indexed symbol/method/member query API (`parse`, `reset`, `find`, `findAll`, `findMethods`, `normalizedMethodNames`, `findTypedMembers`).
 - [`markers.py`](markers.py) — Direct AST-to-DOM builders (`IDLTreeBuilder`, `IDLBuilder` with direct detached `<dfn>`/`<a>` emission and monotonic exact line-number tracking, `DebugIDLBuilder`), pre-populated WebIDL built-in `Ref` fast path (`resolveWebIDLBuiltin`), local manual-dfn lookup (`findLocalManualDfn`), semantic validation (`validateIDLConstructs`), and diagnostic adapters (`IDLUI`, `IDLSilent`).
 - [`merge.py`](merge.py) — Conservative markup merger (`mergeMarkup`) that interleaves author-written HTML inside `<pre class=idl>` blocks with parser-generated `<a>`/`<idl>` elements when valid, or drops misnested author markup with errors.
 - [`productions.py`](productions.py) — `nodesFromType()` renderer turning an `ast.IdlType` into a linked `<code class="idl">` element for `argumentdef` tables.
@@ -23,8 +24,9 @@ The package forms a strict acyclic DAG (enforced by `pylint` and `ruff`'s `TID25
 tokenizer
   └─> ast
         ├─> parser (also imports tokenizer)
-        │     └─> markers (also imports tokenizer, ast)
-        │           └─> main (also imports ast, parser; lazy-imports merge)
+        │     └─> queries (also imports ast, parser)
+        │           └─> markers (also imports tokenizer, ast)
+        │                 └─> main (also imports ast, queries; lazy-imports merge)
         ├─> productions
         └─> __init__ (lazy facade for all submodules)
 ```
@@ -65,7 +67,7 @@ Every node uses `__slots__` and carries `(stream, startTok, endTok)` token spans
   - Members: `Attribute` (regular, mixin, `readonly`, `inherit`, `static`, `stringifier`), `Operation` (regular, special with `specialToks`, `static`, `stringifier`, and `constructor` with `isConstructor=True`), `IterableMember` (`iterable`, `legacyiterable`, `async_iterable`), `MaplikeMember`, `SetlikeMember`, `DictionaryMember`.
   - Shared query interface on `Construct` / `_ContainerConstruct`: `idlType`, `name`, `methodName`, `methodNames`, `normalName`, `fullName`, `findMember(s)`, `findMethod(s)`, `findArgument(s)`, `matchesArgumentNames()`. Leading `_` escapes are stripped in `.name` while preserved in `stream.texts[nameTok]`.
 
-### Parser & Queries (`parser.py`)
+### Parser & Queries (`parser.py`, `queries.py`)
 
 **`IDLParser`** parses one or more IDL blocks into `self.constructs` and registers named top-level types (`Interface`, `Namespace`, `Dictionary`, `Enum`, `Typedef`, `Callback`) in `self.symbolTable`:
 
@@ -123,6 +125,6 @@ Called from `Spec.processDocument()` right after manual `<dfn>` elements are ind
 
 ## Practical Notes
 
-- **Lazy-import hygiene**: All submodules (`bikeshed.idl.tokenizer`, `ast`, `parser`, `markers`, `merge`, `productions`, `main`) are listed in `banned-module-level-imports` in `pyproject.toml`. External callers should import `from bikeshed import idl` (or put type-only imports behind `if t.TYPE_CHECKING:`).
+- **Lazy-import hygiene**: All submodules (`bikeshed.idl.tokenizer`, `ast`, `parser`, `queries`, `markers`, `merge`, `productions`, `main`) are listed in `banned-module-level-imports` in `pyproject.toml`. External callers should import `from bikeshed import idl` (or put type-only imports behind `if t.TYPE_CHECKING:`).
 - **Adding new WebIDL types/keywords**: Update the classification sets in [`tokenizer.py`](tokenizer.py), type parsing in [`parser.py`](parser.py), markup specs in [`markers.py`](markers.py), and type rendering in [`productions.py`](productions.py) together.
 - **Tests**: Unit tests live in [`tests/unit/test_idl_parser.py`](../../tests/unit/test_idl_parser.py) (tokenizer, parser, AST, queries, error recovery, dictionary validation, `IDLBuilder`, `DebugIDLBuilder`, `nodesFromType`), [`tests/unit/test_idl_cddl_highlight.py`](../../tests/unit/test_idl_cddl_highlight.py) (end-to-end Spec IDL processing), and [`tests/unit/test_spec_and_passes.py`](../../tests/unit/test_spec_and_passes.py) (`TestWebIdlMethods`).

@@ -7,8 +7,9 @@ from bikeshed import InputSource, Spec, h, retrieve
 from bikeshed import messages as m
 from bikeshed.idl import ast
 from bikeshed.idl.markers import IDLUI, DebugIDLBuilder, IDLBuilder
-from bikeshed.idl.parser import IDLParser, parseArgumentListText
+from bikeshed.idl.parser import parseArgumentListText
 from bikeshed.idl.productions import nodesFromType
+from bikeshed.idl.queries import IDLParser
 from bikeshed.idl.tokenizer import (
     TOK_EOF,
     TOK_FLOAT,
