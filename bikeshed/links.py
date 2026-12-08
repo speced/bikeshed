@@ -352,6 +352,44 @@ def classifyLink(
     return linkType, linkText
 
 
+_INVALID_LINK_STATUS = object()
+
+
+def _normalizeLinkStatus(status: str, el: t.ElementT) -> str | object:
+    if status == "ED":
+        return "current"
+    if status == "TR":
+        return "snapshot"
+    if status in config.linkStatuses:
+        return status
+    m.die(f"Unknown link status '{status}'.", el=el)
+    return _INVALID_LINK_STATUS
+
+
+def _markLinkError(el: t.ElementT, errorMsg: str) -> None:
+    el.tag = "u"
+    el.removeAttr("data-link-type")
+    el.addClass("link-error")
+    el.set("title", f"LINK ERROR: {errorMsg}")
+
+
+def _handleFailedAutolink(el: t.ElementT, linkType: str, rareBs: dict[str, str] | None) -> None:
+    if linkType == "maybe":
+        el.tag = "css"
+        if el.attrs is not None and el.attrs.get("data-link-type"):
+            el.removeAttr("data-link-type")
+    elif rareBs is not None and "bs-unwrap-on-link-fail" in rareBs:
+        # Optional link that found nothing: leave the text as if it had never been a link.
+        el.replaceWithContents()
+
+
+def _registerCollidingRefHint(refsJSON: dict[str, refs.Ref], ref: refs.Ref, el: t.ElementT) -> None:
+    subKey = ref.refKey() + "_" + ref.url
+    if subKey not in refsJSON:
+        refsJSON[subKey] = ref
+    el.set("data-refhint-key", ref.refKey())
+
+
 def processAutolinks(doc: t.SpecT) -> None:
     refsJSON = doc.extraJC.addRefHints()
 
@@ -398,18 +436,14 @@ def processAutolinks(doc: t.SpecT) -> None:
             linkFors = config.splitForValues(el.bsLinkFor)
 
             rareBs = el.rareBs
-            # Status used to use ED/TR, so convert those if they appear,
-            # and verify
-            status = rareBs.get("bs-link-status") if rareBs is not None else None
-            if status == "ED":
-                status = "current"
-            elif status == "TR":
-                status = "snapshot"
-            elif status in config.linkStatuses or status is None:
-                pass
+            rawStatus = rareBs.get("bs-link-status") if rareBs is not None else None
+            if rawStatus is None:
+                status: str | None = None
             else:
-                m.die(f"Unknown link status '{status}'.", el=el)
-                continue
+                normStatus = _normalizeLinkStatus(rawStatus, el)
+                if normStatus is _INVALID_LINK_STATUS:
+                    continue
+                status = t.cast(str, normStatus)
 
             # Some links are okay to fail, and so should do so silently.
             okayToFail = rareBs is not None and "bs-okay-to-fail" in rareBs
@@ -428,11 +462,7 @@ def processAutolinks(doc: t.SpecT) -> None:
             )
 
             if isinstance(rawRef, str):
-                # Error message, annotate the link with it and continue.
-                el.tag = "u"
-                el.removeAttr("data-link-type")
-                el.addClass("link-error")
-                el.set("title", f"LINK ERROR: {rawRef}")
+                _markLinkError(el, rawRef)
                 continue
             ref = rawRef
 
@@ -483,22 +513,9 @@ def processAutolinks(doc: t.SpecT) -> None:
             if cachedRef is None:
                 refsJSON[ref.url] = ref
             elif cachedRef is not ref and cachedRef != ref:
-                # whoops, multiple refs with the same URL
-                subKey = ref.refKey() + "_" + ref.url
-                if subKey not in refsJSON:
-                    refsJSON[subKey] = ref
-                el.set("data-refhint-key", ref.refKey())
-            else:
-                # Ref was already stored
-                pass
+                _registerCollidingRefHint(refsJSON, ref, el)
         else:
-            if linkType == "maybe":
-                el.tag = "css"
-                if el.attrs is not None and el.attrs.get("data-link-type"):
-                    el.removeAttr("data-link-type")
-            elif rareBs is not None and "bs-unwrap-on-link-fail" in rareBs:
-                # Optional link that found nothing: leave the text as if it had never been a link.
-                el.replaceWithContents()
+            _handleFailedAutolink(el, linkType, rareBs)
 
     if pendingRefForIds:
         _assignPendingRefForIds(doc, pendingRefForIds)

@@ -76,8 +76,96 @@ def determineDfnType(dfn: t.ElementT, inferCSS: bool = False) -> str:
     return "dfn"
 
 
+_DFN_TYPE_TO_PREFIX: dict[str, str] = {v: k for k, v in config.dfnClassToType.items()}
+_IDL_FUNCTIONISH_TYPES: frozenset[str] = config.functionishTypes & config.idlTypes
+_IDL_TYPES_USING_FOR: frozenset[str] = config.idlTypes & config.typesUsingFor
+
+
+def _normalizeFunctionishDfn(
+    doc: t.SpecT,
+    el: t.ElementT,
+    dfnType: str,
+    primaryDfnText: str,
+) -> str | None:
+    if not re.search(r"\(.*\)$", primaryDfnText):
+        m.die(
+            f"Function/methods must end with a () arglist in their linking text. Got '{primaryDfnText}'.",
+            el=el,
+        )
+        return None
+    if not re.match(r"^[\w\[\]-]+\s*\(", primaryDfnText):
+        m.die(
+            f"Function/method names can only contain alphanums, underscores, dashes, or []. Got '{primaryDfnText}'.",
+            el=el,
+        )
+        return None
+    if el.get("data-lt") is not None:
+        return primaryDfnText
+    match = re.match(r"^([\w\[\]-]+)\(.*\)$", primaryDfnText)
+    if dfnType == "function" and match:
+        # CSS function, define it with no args in the text
+        primaryDfnText = match.group(1) + "()"
+        el.set("data-lt", primaryDfnText)
+        return primaryDfnText
+    if dfnType in config.idlTypes:
+        # IDL methodish construct, ask the WebIDL parser what it should have.
+        # If the method isn't in any IDL, this tries its best to normalize it anyway.
+        names = list(
+            doc.widl.normalizedMethodNames(
+                primaryDfnText,
+                el.get("data-dfn-for"),
+                ui=idl.IDLUI.fromEl(el),
+            ),
+        )
+        primaryDfnText = names[0]
+        el.set("data-lt", "|".join(names))
+        return primaryDfnText
+    m.die(
+        f"BIKESHED ERROR: Unhandled functionish type '{dfnType}' in classifyDfns. Please report this to Bikeshed's maintainer.",
+        el=el,
+    )
+    return primaryDfnText
+
+
+def _assignDfnId(
+    doc: t.SpecT,
+    el: t.ElementT,
+    dfnType: str,
+    primaryDfnText: str,
+    dfnFor: str | None,
+) -> None:
+    singleFor: str | None = config.splitForValues(dfnFor)[0] if dfnFor else None
+    if dfnType in _IDL_FUNCTIONISH_TYPES:
+        match = re.match(r"[^(]*", primaryDfnText)
+        parenlessID = match.group(0) if match else primaryDfnText
+        id = config.simplifyText(f"{singleFor}-{parenlessID}()")
+        el.set("bs-alternate-id", config.simplifyText(f"dom-{singleFor}-{primaryDfnText}"))
+        if primaryDfnText.startswith("[["):
+            # Slots get their identifying [] stripped from their ID,
+            # so gotta dedup them some other way.
+            id += "-slot"
+            el.set("bs-alternate-id", f"{el.get('bs-alternate-id')}-slot")
+    elif dfnFor:
+        id = config.simplifyText(f"{singleFor}-{primaryDfnText}")
+    else:
+        id = config.simplifyText(primaryDfnText)
+
+    if dfnType in ("dfn", "interface"):
+        pass
+    elif dfnType == "event":
+        # Special case 'event' because it needs a different format from IDL types
+        id = config.simplifyText(f"{_DFN_TYPE_TO_PREFIX[dfnType]}-{id}")
+    elif dfnType == "attribute" and primaryDfnText.startswith("[["):
+        # Slots get their identifying [] stripped from their ID, so gotta dedup them some other way.
+        id = config.simplifyText(f"dom-{id}-slot")
+    elif dfnType in _IDL_TYPES_USING_FOR:
+        id = config.simplifyText(f"dom-{id}")
+    else:
+        id = f"{_DFN_TYPE_TO_PREFIX[dfnType]}-{id}"
+    el.set("id", h.safeID(doc, id))
+
+
 def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
-    dfnTypeToPrefix = {v: k for k, v in config.dfnClassToType.items()}
     for el in dfns:
         dfnType = determineDfnType(el, inferCSS=doc.md.inferCSSDfns)
         if dfnType not in config.dfnTypes:
@@ -112,93 +200,15 @@ def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
                 el=el,
             )
             continue
-        # Some error checking
+        # Validate and normalize functionish linking texts
         if dfnType in config.functionishTypes:
-            if not re.search(r"\(.*\)$", primaryDfnText):
-                m.die(
-                    f"Function/methods must end with a () arglist in their linking text. Got '{primaryDfnText}'.",
-                    el=el,
-                )
+            normalized = _normalizeFunctionishDfn(doc, el, dfnType, primaryDfnText)
+            if normalized is None:
                 continue
-            if not re.match(r"^[\w\[\]-]+\s*\(", primaryDfnText):
-                m.die(
-                    f"Function/method names can only contain alphanums, underscores, dashes, or []. Got '{primaryDfnText}'.",
-                    el=el,
-                )
-                continue
-            if el.get("data-lt") is None:
-                match = re.match(r"^([\w\[\]-]+)\(.*\)$", primaryDfnText)
-                if dfnType == "function" and match:
-                    # CSS function, define it with no args in the text
-                    primaryDfnText = match.group(1) + "()"
-                    el.set("data-lt", primaryDfnText)
-                elif dfnType in config.idlTypes:
-                    # IDL methodish construct, ask the WebIDL parser what it should have.
-                    # If the method isn't in any IDL, this tries its best to normalize it anyway.
-                    names = list(
-                        doc.widl.normalizedMethodNames(
-                            primaryDfnText,
-                            el.get("data-dfn-for"),
-                            ui=idl.IDLUI.fromEl(el),
-                        ),
-                    )
-                    primaryDfnText = names[0]
-                    el.set("data-lt", "|".join(names))
-                else:
-                    m.die(
-                        f"BIKESHED ERROR: Unhandled functionish type '{dfnType}' in classifyDfns. Please report this to Bikeshed's maintainer.",
-                        el=el,
-                    )
+            primaryDfnText = normalized
         # Automatically fill in id if necessary.
         if el.get("id") is None:
-            if dfnFor:
-                singleFor: str | None = config.splitForValues(dfnFor)[0]
-            else:
-                singleFor = None
-            if dfnType in config.functionishTypes.intersection(config.idlTypes):
-                match = re.match(r"[^(]*", primaryDfnText)
-                if match:
-                    parenlessID = match.group(0)
-                else:
-                    parenlessID = primaryDfnText
-                id = config.simplifyText(
-                    "{_for}-{id}".format(
-                        _for=singleFor,
-                        id=parenlessID + "()",
-                    ),
-                )
-                el.set(
-                    "bs-alternate-id",
-                    config.simplifyText(f"dom-{singleFor}-{primaryDfnText}"),
-                )
-                if primaryDfnText.startswith("[["):
-                    # Slots get their identifying [] stripped from their ID,
-                    # so gotta dedup them some other way.
-                    id += "-slot"
-                    el.set(
-                        "bs-alternate-id",
-                        "{}-slot".format(el.get("bs-alternate-id")),
-                    )
-            else:
-                if dfnFor:
-                    id = config.simplifyText(f"{singleFor}-{primaryDfnText}")
-                else:
-                    id = config.simplifyText(primaryDfnText)
-            if dfnType == "dfn":
-                pass
-            elif dfnType == "interface":
-                pass
-            elif dfnType == "event":
-                # Special case 'event' because it needs a different format from IDL types
-                id = config.simplifyText(f"{dfnTypeToPrefix[dfnType]}-{id}")
-            elif dfnType == "attribute" and primaryDfnText.startswith("[["):
-                # Slots get their identifying [] stripped from their ID, so gotta dedup them some other way.
-                id = config.simplifyText(f"dom-{id}-slot")
-            elif dfnType in config.idlTypes.intersection(config.typesUsingFor):
-                id = config.simplifyText(f"dom-{id}")
-            else:
-                id = f"{dfnTypeToPrefix[dfnType]}-{id}"
-            el.set("id", h.safeID(doc, id))
+            _assignDfnId(doc, el, dfnType, primaryDfnText, dfnFor)
         # Set lt if it's not set,
         # and doing so won't mess with anything else.
         if el.get("data-lt") is None and "|" not in primaryDfnText:
@@ -208,12 +218,11 @@ def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
             attr, _ = el.closestAttr("data-export", "data-noexport")
             if attr is not None:
                 el.set(attr, "")
+            elif dfnType == "dfn" or dfnType in config.cddlTypes:
+                el.set("data-noexport", "by-default")
             else:
-                if dfnType == "dfn" or dfnType in config.cddlTypes:
-                    el.set("data-noexport", "by-default")
-                else:
-                    el.set("data-export", "by-default")
-        # If it's an code-ish type such as IDL,
+                el.set("data-export", "by-default")
+        # If it's a code-ish type such as IDL,
         # and doesn't already have a sole <code> child,
         # wrap the contents in a <code>.
         if config.linkTypeIn(dfnType, "codelike"):
