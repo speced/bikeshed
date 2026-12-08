@@ -8,10 +8,11 @@ import tempfile
 import unittest
 from collections import defaultdict
 
-from bikeshed import config, doctypes, metadata, retrieve, t
+from bikeshed import config, doctypes, h, metadata, retrieve, t
 from bikeshed import messages as m
+from bikeshed.idl.builders import NewIdlDfn
 from bikeshed.metadata import joins, parsers
-from bikeshed.refs import Ref
+from bikeshed.refs import Ref, ReferenceManager
 from bikeshed.refs import index as refIndex
 from bikeshed.refs import source as refSource
 from bikeshed.refs import utils as refUtils
@@ -963,6 +964,69 @@ class TestDoctypesManager(unittest.TestCase):
         self.assertTrue(dt.status.looselyMatch("W3C/"))
         self.assertFalse(dt.status.looselyMatch("WHATWG/ED"))
         self.assertFalse(dt.status.looselyMatch("WD"))
+
+
+class TestReferenceManagerLocalDfns(unittest.TestCase):
+    def _makeManager(self) -> ReferenceManager:
+        mgr = ReferenceManager()
+        mgr.vshortname = "test-spec-1"
+        mgr.shortname = "test-spec"
+        mgr.specLevel = "1"
+        return mgr
+
+    def test_adjustKey_displayText_and_indexing_across_local_dfn_paths(self) -> None:
+        mgr = self._makeManager()
+        dfnCss = h.E.dfn({"id": "dfn-css", "data-dfn-type": "dfn"}, "CSS")
+        dfnColor = h.E.dfn({"id": "dfn-color", "data-dfn-type": "dfn"}, "Color")
+        dfnCamel = h.E.dfn({"id": "dfn-camel", "data-dfn-type": "dfn"}, "camelCase")
+        dfnDesc1 = h.E.dfn({"id": "val-foo", "data-dfn-type": "value", "data-dfn-for": "@foo/bar"}, "Auto")
+        dfnDesc2 = h.E.dfn({"id": "val-baz", "data-dfn-type": "value", "data-dfn-for": "@baz/bar"}, "Auto")
+        dfnIdlMethod = h.E.dfn({"id": "dom-widget-run", "data-dfn-type": "method", "data-dfn-for": "Widget"}, "run(x)")
+        dfnIdlPerm = h.E.dfn({"id": "perm-gps", "data-dfn-type": "permission"}, "GPS")
+
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            mgr.addLocalDfns([dfnCss, dfnColor, dfnCamel, dfnDesc1, dfnDesc2])
+            mgr.addIdlLocalDfns(
+                [
+                    NewIdlDfn(dfnIdlMethod, "method", ["run(x)", "run()"], ["Widget"]),
+                    NewIdlDfn(dfnIdlPerm, "permission", ["GPS"], []),
+                ],
+            )
+            # Re-registering an existing alias for the same element is a no-op; a new alias is added.
+            mgr.addLocalDfnTexts(dfnIdlMethod, ["run(x)", "run(x, y)"])
+            self.assertEqual(m.state.categoryCounts["fatal"], 0)
+        self.assertEqual(buf.getvalue(), "")
+
+        # Duplicate lowercase-key dfn on a different element reports a fatal error with refKey.
+        dfnDupCss = h.E.dfn({"id": "dfn-css-2", "data-dfn-type": "dfn"}, "css")
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            mgr.addLocalDfns([dfnDupCss])
+            self.assertEqual(m.state.categoryCounts["fatal"], 1)
+        self.assertIn("Multiple local 'dfn' <dfn>s have the same linking text 'css'.", buf.getvalue())
+
+        # Lowercase types are indexed under refKey (lowercased) while preserving adjustKey displayText.
+        self.assertEqual(mgr.localRefs.refs["css"][0].text, "css")
+        self.assertEqual(mgr.localRefs.refs["css"][0].displayText, "CSS")
+        self.assertEqual(mgr.localRefs.refs["color"][0].text, "color")
+        self.assertEqual(mgr.localRefs.refs["color"][0].displayText, "color")
+        self.assertEqual(mgr.localRefs.refs["camelcase"][0].text, "camelcase")
+        self.assertEqual(mgr.localRefs.refs["camelcase"][0].displayText, "camelCase")
+        self.assertEqual(mgr.localRefs.refs["gps"][0].text, "gps")
+        self.assertEqual(mgr.localRefs.refs["gps"][0].displayText, "GPS")
+
+        # Descriptor @foo/bar and @baz/bar don't falsely collide on expanded bare `bar`,
+        # and both register under their full descriptor and bare descriptor in fors.
+        self.assertEqual(len(mgr.localRefs.refs["auto"]), 2)
+        self.assertEqual(mgr.localRefs.refs["auto"][0].for_, ["@foo/bar", "bar"])
+        self.assertEqual(mgr.localRefs.refs["auto"][1].for_, ["@baz/bar", "bar"])
+        self.assertEqual(mgr.localRefs.fors["bar"], ["auto", "auto"])
+
+        # Same-element alias wasn't duplicated; new alias was registered and added to method variants.
+        self.assertEqual(len(mgr.localRefs.refs["run(x)"]), 1)
+        self.assertEqual(len(mgr.localRefs.refs["run(x, y)"]), 1)
+        self.assertIn("run(x, y)", mgr.localRefs.methods["run()"].variants)
 
 
 if __name__ == "__main__":
