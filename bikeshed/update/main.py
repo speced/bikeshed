@@ -85,11 +85,11 @@ def fixupDataFiles(updateMode: UpdateMode = UpdateMode.NONE) -> None:
     using the legacy files with the new code is quite bad!
     """
     try:
-        liveManifest = manifest.Manifest.headerFromFile(livePath("manifest.txt"))
+        liveManifest = manifest.ManifestHeader.fromFile(livePath("manifest.txt"))
     except:  # pylint: disable=bare-except
         liveManifest = None
     try:
-        readonlyManifest = manifest.Manifest.headerFromFile(readonlyPath("manifest.txt"))
+        readonlyManifest = manifest.ManifestHeader.fromFile(readonlyPath("manifest.txt"))
     except:  # pylint: disable=bare-except
         readonlyManifest = None
 

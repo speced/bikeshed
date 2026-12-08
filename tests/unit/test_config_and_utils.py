@@ -312,33 +312,78 @@ class TestConditionals(unittest.TestCase):
 
 class TestLazyImportsAndManifestHeader(unittest.TestCase):
     def test_manifest_header_fast_path_and_fallback(self) -> None:
-        from bikeshed.update.manifest import Manifest  # noqa: PLC0415
+        from bikeshed.update.manifest import CURRENT_VERSION, Manifest, ManifestHeader  # noqa: PLC0415
 
         with tempfile.TemporaryDirectory() as tmpdir:
             intPath = os.path.join(tmpdir, "int.txt")
             with open(intPath, "w", encoding="utf-8") as fh:
-                fh.write('manifest updated=(date-time)"2026-11-30T01:40:22.451755+00:00" version=2 {\n')
+                fh.write(
+                    f'manifest updated=(date-time)"2026-11-30T01:40:22.451755+00:00" version={CURRENT_VERSION} {{\n',
+                )
                 fh.write('\tfile hash="abc" path=foo.json\n}\n')
-            mInt = Manifest.headerFromFile(intPath)
+            mInt = ManifestHeader.fromFile(intPath)
             assert mInt is not None
-            self.assertEqual(mInt.version, 2)
+            self.assertIsInstance(mInt, ManifestHeader)
+            self.assertEqual(mInt.version, CURRENT_VERSION)
             self.assertEqual(mInt.dt, datetime(2026, 11, 30, 1, 40, 22, 451755, tzinfo=timezone.utc))
 
             floatPath = os.path.join(tmpdir, "float.txt")
             with open(floatPath, "w", encoding="utf-8") as fh:
-                fh.write('manifest updated=(date-time)"2026-06-09T21:26:36.177360+00:00" version=1.0 {\n}\n')
-            mFloat = Manifest.headerFromFile(floatPath)
+                fh.write(
+                    f'manifest updated=(date-time)"2026-06-09T21:26:36.177360+00:00" version={CURRENT_VERSION}.0 {{\n}}\n',
+                )
+            mFloat = ManifestHeader.fromFile(floatPath)
             assert mFloat is not None
-            self.assertEqual(mFloat.version, 1)
+            self.assertEqual(mFloat.version, CURRENT_VERSION)
+            self.assertIs(type(mFloat.version), int)
 
             reorderedPath = os.path.join(tmpdir, "reordered.txt")
             with open(reorderedPath, "w", encoding="utf-8") as fh:
-                fh.write('manifest version=3 updated=(date-time)"2026-06-09T21:26:36+00:00" {\n')
+                fh.write(
+                    f'manifest version={CURRENT_VERSION} updated=(date-time)"2026-06-09T21:26:36+00:00" {{\n',
+                )
                 fh.write('\tfile hash="abc" path=foo.json\n}\n')
-            mReordered = Manifest.headerFromFile(reorderedPath)
+            mReordered = ManifestHeader.fromFile(reorderedPath)
             assert mReordered is not None
-            self.assertEqual(mReordered.version, 3)
-            self.assertEqual(mReordered.entries, {"foo.json": "abc"})
+            self.assertEqual(mReordered.version, CURRENT_VERSION)
+            self.assertEqual(mReordered.dt, datetime(2026, 6, 9, 21, 26, 36, tzinfo=timezone.utc))
+
+            fallbackPath = os.path.join(tmpdir, "fallback.txt")
+            with open(fallbackPath, "w", encoding="utf-8") as fh:
+                fh.write("// leading KDL comment forces full parser fallback\n")
+                fh.write(
+                    f'manifest version={CURRENT_VERSION}.0 updated=(date-time)"2026-06-09T21:26:36+00:00" {{\n',
+                )
+                fh.write('\tfile hash="abc" path=foo.json\n}\n')
+            mFallback = ManifestHeader.fromFile(fallbackPath)
+            assert mFallback is not None
+            self.assertIsInstance(mFallback, ManifestHeader)
+            self.assertEqual(mFallback.version, CURRENT_VERSION)
+            self.assertIs(type(mFallback.version), int)
+            self.assertEqual(mFallback.dt, datetime(2026, 6, 9, 21, 26, 36, tzinfo=timezone.utc))
+
+            # Version is extracted and checked first: a higher-than-expected version bails
+            # immediately without looking for `updated` or falling back to KDL.
+            futureVer = CURRENT_VERSION + 1
+            futureFastPath = os.path.join(tmpdir, "future_fast.txt")
+            with open(futureFastPath, "w", encoding="utf-8") as fh:
+                fh.write(f'manifest version={futureVer} new-schema="v2" {{\n}}\n')
+            buf = io.StringIO()
+            with (
+                m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+                mock.patch.object(Manifest, "fromString", side_effect=AssertionError("should not fall back")),
+            ):
+                self.assertIsNone(ManifestHeader.fromFile(futureFastPath))
+            self.assertIn(f"Manifest version {futureVer}", buf.getvalue())
+
+            # Full KDL path also checks version before reading `updated` or file entries.
+            futureKdlPath = os.path.join(tmpdir, "future_kdl.txt")
+            with open(futureKdlPath, "w", encoding="utf-8") as fh:
+                fh.write(f'// comment\nmanifest version={futureVer} new-schema="v2" {{\n}}\n')
+            buf2 = io.StringIO()
+            with m.newMessageState(fh=buf2, printMode="plain", dieOn="nothing"):
+                self.assertIsNone(ManifestHeader.fromFile(futureKdlPath))
+            self.assertIn(f"Manifest version {futureVer}", buf2.getvalue())
 
     def test_cli_and_spec_imports_stay_lazy(self) -> None:
         # Subprocess ensures a clean sys.modules without earlier test imports.
