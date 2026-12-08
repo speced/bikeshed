@@ -147,21 +147,21 @@ def transformDataBlocks(doc: t.SpecT, tree: t.SpecT | t.ElementT) -> None:
     customOpaqueElements = frozenset(doc.md.opaqueElements) - h.DEFAULT_OPAQUE_ELEMENTS
     atomicTags = h.DEFAULT_OPAQUE_ELEMENTS | customOpaqueElements
 
-    idx = root.index
-    if idx is not None and root is idx.root:
-        candidates: dict[t.ElementT, None] = {}
-        if b := idx.byBs.get("bs-datablock-type"):
-            candidates.update(b)
-        if b := idx.byTag.get("pre"):
-            candidates.update(b)
-        for tag in customOpaqueElements:
-            if b := idx.byTag.get(tag):
-                candidates.update(b)
-        if b := idx.byBs.get("bs-opaque"):
-            for el in b:
-                if el.tag not in h.DEFAULT_OPAQUE_ELEMENTS and el.tag not in h.INLINE_ELEMENTS:
-                    candidates[el] = None
-        for el in idx.sortInDocumentOrder(candidates):
+    if root.index is not None and root is root.index.root:
+        candidates = set(
+            h.findUnion(
+                root,
+                tags=("pre", *customOpaqueElements),
+                bsAttrs=("bs-datablock-type",),
+                ordered=False,
+            ),
+        )
+        candidates.update(
+            el
+            for el in h.findByBs(root, "bs-opaque", ordered=False)
+            if el.tag not in h.DEFAULT_OPAQUE_ELEMENTS and el.tag not in h.INLINE_ELEMENTS
+        )
+        for el in h.sortInDocumentOrder(candidates):
             if el.index is None or el is root:
                 continue
             blockType = el.get("bs-datablock-type")

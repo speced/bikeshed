@@ -364,9 +364,7 @@ def locateFillContainers(doc: t.SpecT) -> t.FillContainersT:
             el.removeAttr("data-replace-with")
             continue
         combined[el] = t.cast(str, el.get("data-replace-with"))
-    idx = doc.document.index
-    orderedEls = idx.sortInDocumentOrder(combined) if idx is not None else list(combined)
-    for el in orderedEls:
+    for el in h.sortInDocumentOrder(combined):
         fillContainers[combined[el]].append(el)
     return fillContainers
 

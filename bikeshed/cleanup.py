@@ -81,11 +81,7 @@ def cleanupHTML(doc: t.SpecT) -> None:
         if ancestor is not None:
             nestedLinkWarnings.append(_NestedLink(el, ancestor))
     if nestedLinkWarnings:
-        idx = doc.document.index
-        if idx is not None and len(nestedLinkWarnings) > 1:
-            orderMap = {el: i for i, el in enumerate(idx.sortInDocumentOrder(w.el for w in nestedLinkWarnings))}
-            nestedLinkWarnings.sort(key=lambda w: orderMap[w.el])
-        for warning in nestedLinkWarnings:
+        for warning in h.sortInDocumentOrder(nestedLinkWarnings, key=lambda w: w.el):
             m.warn(
                 f"A link (probably auto-generated) is illegally nested in another link:\n{h.outerHTML(warning.ancestor)}",
                 el=warning.el,

@@ -74,9 +74,7 @@ def fixIntraDocumentReferences(doc: t.SpecT) -> None:
         ):
             continue
         matches.append(el)
-    if len(matches) > 1 and doc.document.index is not None:
-        matches = doc.document.index.sortInDocumentOrder(matches)
-    for el in matches:
+    for el in h.sortInDocumentOrder(matches):
         assert el.attrs is not None
         href = el.attrs["href"]
         targetID = parse.unquote(href[1:])
@@ -579,11 +577,9 @@ def removeMultipleLinks(doc: t.SpecT) -> None:
             continue
         if (parent := el.parent) is not None:
             paras[parent, attrs.get("href", "")].append(el)
-    idx = doc.document.index
     for links in paras.values():
         if len(links) > 1:
-            orderedLinks = idx.sortInDocumentOrder(links) if idx is not None else links
-            for el in orderedLinks[1:]:
+            for el in h.sortInDocumentOrder(links)[1:]:
                 el.tag = "span"
                 el.removeAttr("href", "data-link-type")
 
@@ -603,20 +599,17 @@ def addSelfLinks(doc: t.SpecT) -> None:
         if foundFirstNumberedSection:
             el.appendChild(makeSelfLink(el))
 
-    idx = doc.document.index
-    assert idx is not None
-    selfLinkCandidates: dict[t.ElementT, None] = {}
-    for cls in (doc.md.issueClass, "example", doc.md.noteClass):
-        if b := idx.byClass.get(cls):
-            for el in b:
-                if el.attrs is not None and "id" in el.attrs:
-                    selfLinkCandidates[el] = None
-    for tag in ("li", "dt"):
-        if b := idx.byTag.get(tag):
-            for el in b:
-                if el.attrs is not None and "id" in el.attrs:
-                    selfLinkCandidates[el] = None
-    for el in idx.sortInDocumentOrder(selfLinkCandidates):
+    selfLinkCandidates = [
+        el
+        for el in h.findUnion(
+            doc,
+            classes=(doc.md.issueClass, "example", doc.md.noteClass),
+            tags=("li", "dt"),
+            ordered=False,
+        )
+        if el.attrs is not None and "id" in el.attrs
+    ]
+    for el in h.sortInDocumentOrder(selfLinkCandidates):
         if el.hasAncestorTag("figure"):
             # Skipping - element is inside a figure and is part of an example.
             continue

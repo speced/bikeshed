@@ -600,13 +600,11 @@ def dedupBiblioReferences(doc: t.SpecT) -> None:
 
 
 def processBiblioLinks(doc: t.SpecT) -> None:
-    biblioLinks = [
+    biblioLinks = h.sortInDocumentOrder(
         el
         for el in h.findByAttr(doc, "data-link-type", ordered=False)
         if el.tag == "a" and el.get("data-link-type") == "biblio"
-    ]
-    if len(biblioLinks) > 1 and doc.document.index is not None:
-        biblioLinks = doc.document.index.sortInDocumentOrder(biblioLinks)
+    )
     for el in biblioLinks:
         if el.bsLt:
             linkText = el.bsLt

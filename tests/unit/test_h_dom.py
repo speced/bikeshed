@@ -230,6 +230,90 @@ class TestIndexedQueriesAndBodyFastPath(unittest.TestCase):
         self.assertEqual([e.tag for e in hlIdx], ["pre", "code"])
         self.assertEqual([e.tag for e in hlPlain], ["pre", "code"])
 
+    def test_variadic_findByBs_findByAttr_findUnion_and_sortInDocumentOrder(self) -> None:
+        bodyHtml = """
+        <div id="d1" bs-include-if="A" data-fill-with="x">
+            <span id="s1" class="note" bs-exclude-if="B" bs-unindexed="1">one</span>
+            <if-wrapper id="w1" bs-include-if="A">two</if-wrapper>
+        </div>
+        <p id="p1" class="example" data-replace-with="y" data-unindexed="1">three</p>
+        <li id="l1" bs-attribute-info="">four</li>
+        """
+        for indexed in (True, False):
+            spec = makeSpec(bodyHtml, indexed=indexed)
+            # Prepend a new matching node to dirty the index buckets and verify ordering
+            early = Element("span", {"id": "early", "bs-exclude-if": "Z", "data-fill-with": "z"})
+            spec.body.prependChild(early)
+
+            # Variadic findByBs (ordered, unordered, single, empty, unindexed fallback)
+            self.assertEqual(
+                [e.get("id") for e in h.findByBs(spec, "bs-include-if", "bs-exclude-if")],  # type: ignore[arg-type]
+                ["early", "d1", "s1", "w1"],
+            )
+            self.assertEqual(
+                {e.get("id") for e in h.findByBs(spec, "bs-include-if", "bs-exclude-if", ordered=False)},  # type: ignore[arg-type]
+                {"early", "d1", "s1", "w1"},
+            )
+            self.assertEqual(
+                [e.get("id") for e in h.findByBs(spec, "bs-include-if", "bs-unindexed")],  # type: ignore[arg-type]
+                ["d1", "s1", "w1"],
+            )
+            self.assertEqual(h.findByBs(spec), [])  # type: ignore[arg-type]
+
+            # Variadic findByAttr (indexed + id + unindexed fallback + empty)
+            self.assertEqual(
+                [e.get("id") for e in h.findByAttr(spec, "data-fill-with", "data-replace-with")],  # type: ignore[arg-type]
+                ["early", "d1", "p1"],
+            )
+            self.assertEqual(
+                [e.get("id") for e in h.findByAttr(spec, "data-fill-with", "data-unindexed")],  # type: ignore[arg-type]
+                ["early", "d1", "p1"],
+            )
+            self.assertEqual(
+                [e.get("id") for e in h.findByAttr(spec, "id", "data-fill-with")],  # type: ignore[arg-type]
+                ["early", "d1", "s1", "w1", "p1", "l1"],
+            )
+            self.assertEqual(h.findByAttr(spec), [])  # type: ignore[arg-type]
+
+            # findUnion across tags, classes, attrs, and bsAttrs (deduplicated & ordered)
+            unionIds = [
+                e.get("id")
+                for e in h.findUnion(
+                    spec,  # type: ignore[arg-type]
+                    tags=("if-wrapper", "li"),
+                    classes=("example",),
+                    attrs=("data-fill-with",),
+                    bsAttrs=("bs-include-if", "bs-exclude-if"),
+                )
+            ]
+            self.assertEqual(unionIds, ["early", "d1", "s1", "w1", "p1", "l1"])
+            # Root Element uses the indexed path identically to Spec; subtree Element scopes to subtree
+            self.assertEqual(
+                [e.get("id") for e in h.findUnion(spec.document, tags=("if-wrapper",), bsAttrs=("bs-include-if",))],
+                ["d1", "w1"],
+            )
+            d1 = spec.body.elementChildren()[1]
+            self.assertEqual(
+                [e.get("id") for e in h.findUnion(d1, tags=("if-wrapper",), bsAttrs=("bs-exclude-if",))],
+                ["s1", "w1"],
+            )
+            self.assertEqual(h.findUnion(spec), [])  # type: ignore[arg-type]
+
+            # sortInDocumentOrder works directly and with key= on both indexed and unindexed trees
+            allEls = h.findByAttr(spec, "id", ordered=False)  # type: ignore[arg-type]
+            revEls = list(reversed(allEls))
+            self.assertEqual(
+                [e.get("id") for e in h.sortInDocumentOrder(revEls)],
+                ["early", "d1", "s1", "w1", "p1", "l1"],
+            )
+            wrapped = list(enumerate(revEls))
+            self.assertEqual(
+                [pair[1].get("id") for pair in h.sortInDocumentOrder(wrapped, key=lambda pair: pair[1])],
+                ["early", "d1", "s1", "w1", "p1", "l1"],
+            )
+            self.assertEqual(h.sortInDocumentOrder([]), [])
+            self.assertEqual(h.sortInDocumentOrder([early]), [early])
+
 
 class TestOuterInnerHtmlAndEscaping(unittest.TestCase):
     def test_innerHTML_escapes_direct_and_nested_text(self) -> None:

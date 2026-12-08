@@ -23,8 +23,33 @@ def unescape(string: str) -> str:
 
 def _getIndex(context: t.SpecT | Element) -> DocumentIndex | None:
     if isinstance(context, Element):
-        return None
+        idx = context.index
+        return idx if idx is not None and context is idx.root else None
     return context.document.index
+
+
+@t.overload
+def sortInDocumentOrder(els: t.Iterable[Element]) -> list[Element]: ...
+
+
+@t.overload
+def sortInDocumentOrder[T](els: t.Iterable[T], *, key: t.Callable[[T], Element]) -> list[T]: ...
+
+
+def sortInDocumentOrder(
+    els: t.Iterable[t.Any],
+    *,
+    key: t.Callable[[t.Any], Element] | None = None,
+) -> list[t.Any]:
+    """Return `els` sorted in DOM document order using each element's `_sibOrder` path."""
+    res = list(els)
+    if len(res) <= 1:
+        return res
+    if key is None:
+        res.sort(key=_orderKey)
+    else:
+        res.sort(key=lambda x: _orderKey(key(x)))
+    return res
 
 
 def findByTag(context: t.SpecT | Element, *tags: str, ordered: bool = True) -> list[Element]:
@@ -86,28 +111,119 @@ def findFirstByClass(context: t.SpecT | Element, cls: str) -> Element | None:
     return None
 
 
-def findByAttr(context: t.SpecT | Element, attr: str, *, ordered: bool = True) -> list[Element]:
+def findByAttr(context: t.SpecT | Element, *attrs: str, ordered: bool = True) -> list[Element]:
+    if not attrs:
+        return []
     idx = _getIndex(context)
-    if idx is not None and (attr == "id" or attr in INDEXED_ATTRS):
+    if len(attrs) == 1:
+        attr = attrs[0]
+        if idx is not None and (attr == "id" or attr in INDEXED_ATTRS):
+            if ordered:
+                return idx.byAttrOrdered(attr)
+            if attr == "id":
+                return [el for b in idx.byId.values() for el in b]
+            b = idx.byAttr.get(attr)
+            return list(b) if b else []
+        root = context if isinstance(context, Element) else context.document
+        return [el for el in root.iterElements() if el.hasAttr(attr)]
+    if idx is not None and all(a == "id" or a in INDEXED_ATTRS for a in attrs):
         if ordered:
-            return idx.byAttrOrdered(attr)
-        if attr == "id":
-            return [el for b in idx.byId.values() for el in b]
-        b = idx.byAttr.get(attr)
-        return list(b) if b else []
+            return idx.byAttrsOrdered(*attrs)
+        seen: dict[Element, None] = {}
+        for attr in attrs:
+            if attr == "id":
+                for b in idx.byId.values():
+                    seen.update(b)
+            elif b := idx.byAttr.get(attr):
+                seen.update(b)
+        return list(seen)
     root = context if isinstance(context, Element) else context.document
-    return [el for el in root.iterElements() if el.hasAttr(attr)]
+    return [el for el in root.iterElements() if el.hasAnyAttr(*attrs)]
 
 
-def findByBs(context: t.SpecT | Element, bsAttr: str, *, ordered: bool = True) -> list[Element]:
+def findByBs(context: t.SpecT | Element, *bsAttrs: str, ordered: bool = True) -> list[Element]:
+    if not bsAttrs:
+        return []
     idx = _getIndex(context)
-    if idx is not None and bsAttr in INDEXED_BS_ATTRS:
+    if len(bsAttrs) == 1:
+        bsAttr = bsAttrs[0]
+        if idx is not None and bsAttr in INDEXED_BS_ATTRS:
+            if ordered:
+                return idx.byBsOrdered(bsAttr)
+            b = idx.byBs.get(bsAttr)
+            return list(b) if b else []
+        root = context if isinstance(context, Element) else context.document
+        return [el for el in root.iterElements() if el.hasAttr(bsAttr)]
+    if idx is not None and all(a in INDEXED_BS_ATTRS for a in bsAttrs):
         if ordered:
-            return idx.byBsOrdered(bsAttr)
-        b = idx.byBs.get(bsAttr)
-        return list(b) if b else []
+            return idx.byBsesOrdered(*bsAttrs)
+        seen: dict[Element, None] = {}
+        for bsAttr in bsAttrs:
+            if b := idx.byBs.get(bsAttr):
+                seen.update(b)
+        return list(seen)
     root = context if isinstance(context, Element) else context.document
-    return [el for el in root.iterElements() if el.hasAttr(bsAttr)]
+    return [el for el in root.iterElements() if el.hasAnyAttr(*bsAttrs)]
+
+
+def findUnion(
+    context: t.SpecT | Element,
+    *,
+    tags: t.Collection[str] = (),
+    classes: t.Collection[str] = (),
+    attrs: t.Collection[str] = (),
+    bsAttrs: t.Collection[str] = (),
+    ordered: bool = True,
+) -> list[Element]:
+    """Return deduplicated elements matching any of the given tags, classes, attrs, or bs-* attrs."""
+    if not (tags or classes or attrs or bsAttrs):
+        return []
+    idx = _getIndex(context)
+    if (
+        idx is not None
+        and (not attrs or all(a == "id" or a in INDEXED_ATTRS for a in attrs))
+        and (not bsAttrs or all(a in INDEXED_BS_ATTRS for a in bsAttrs))
+    ):
+        seen: dict[Element, None] = {}
+        if tags:
+            byTag = idx.byTag
+            for tag in tags:
+                if b := byTag.get(tag):
+                    seen.update(b)
+        if classes:
+            byClass = idx.byClass
+            for cls in classes:
+                if b := byClass.get(cls):
+                    seen.update(b)
+        if attrs:
+            byAttr = idx.byAttr
+            for attr in attrs:
+                if attr == "id":
+                    for b in idx.byId.values():
+                        seen.update(b)
+                elif b := byAttr.get(attr):
+                    seen.update(b)
+        if bsAttrs:
+            byBs = idx.byBs
+            for bsAttr in bsAttrs:
+                if b := byBs.get(bsAttr):
+                    seen.update(b)
+        if ordered and len(seen) > 1:
+            return sorted(seen, key=_orderKey)
+        return list(seen)
+    root = context if isinstance(context, Element) else context.document
+    tagSet = frozenset(tags) if tags else None
+    classSet = frozenset(classes) if classes else None
+    allAttrs = (*attrs, *bsAttrs)
+    res: list[Element] = []
+    for el in root.iterElements():
+        if (
+            (tagSet is not None and el._tag in tagSet)
+            or (classSet is not None and el.classes is not None and not el.classes.isdisjoint(classSet))
+            or (allAttrs and el.hasAnyAttr(*allAttrs))
+        ):
+            res.append(el)
+    return res
 
 
 def findByLangClass(doc: t.SpecT) -> list[Element]:

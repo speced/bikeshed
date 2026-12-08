@@ -541,13 +541,11 @@ def addCDDLSection(doc: t.SpecT) -> None:
     # When modules are defined, CDDL blocks that do not reference a module
     # are considered to apply to all modules. In particular, they do not create
     # a "default" module
-    cddlModuleEls = [
+    cddlModuleEls = h.sortInDocumentOrder(
         x
         for x in h.findByAttr(doc, "data-dfn-type", ordered=False)
         if x.tag == "dfn" and x.attrs is not None and x.attrs.get("data-dfn-type") == "cddl-module"
-    ]
-    if len(cddlModuleEls) > 1 and doc.document.index is not None:
-        cddlModuleEls = doc.document.index.sortInDocumentOrder(cddlModuleEls)
+    )
     cddlModules = [
         CDDLModule(
             x.get("id", ""),

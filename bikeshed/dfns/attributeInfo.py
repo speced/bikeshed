@@ -46,16 +46,7 @@ def addAttributeInfoSpans(doc: t.SpecT) -> None:
 
 
 def fillAttributeInfoSpans(doc: t.SpecT) -> None:
-    idx = doc.document.index
-    assert idx is not None
-    candidates: dict[t.ElementT, None] = {}
-    if b := idx.byBs.get("bs-attribute-info"):
-        candidates.update(b)
-    if b := idx.byBs.get("bs-dict-member-info"):
-        candidates.update(b)
-    if not candidates:
-        return
-    spans = [el for el in idx.sortInDocumentOrder(candidates) if el.tag == "span"]
+    spans = [el for el in h.findByBs(doc, "bs-attribute-info", "bs-dict-member-info") if el.tag == "span"]
     if not spans:
         return
 

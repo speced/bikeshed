@@ -454,8 +454,42 @@ class DocumentIndex:
             return self.allWithIdOrdered()
         return self._orderedBucket(self.byAttr, self.dirtyAttrs, attr)
 
+    def byAttrsOrdered(self, *attrs: str) -> list[t.ElementT]:
+        if len(attrs) == 1:
+            return self.byAttrOrdered(attrs[0])
+        nonEmpty = [a for a in attrs if (self.byId if a == "id" else self.byAttr.get(a))]
+        if not nonEmpty:
+            return []
+        if len(nonEmpty) == 1:
+            return self.byAttrOrdered(nonEmpty[0])
+        seen: dict[t.ElementT, None] = {}
+        for a in nonEmpty:
+            if a == "id":
+                for bucket in self.byId.values():
+                    seen.update(bucket)
+            else:
+                seen.update(self.byAttr[a])
+        if len(seen) <= 1:
+            return list(seen)
+        return sorted(seen, key=_orderKey)
+
     def byBsOrdered(self, bsAttr: str) -> list[t.ElementT]:
         return self._orderedBucket(self.byBs, self.dirtyBs, bsAttr)
+
+    def byBsesOrdered(self, *bsAttrs: str) -> list[t.ElementT]:
+        if len(bsAttrs) == 1:
+            return self.byBsOrdered(bsAttrs[0])
+        nonEmpty = [a for a in bsAttrs if self.byBs.get(a)]
+        if not nonEmpty:
+            return []
+        if len(nonEmpty) == 1:
+            return self.byBsOrdered(nonEmpty[0])
+        seen: dict[t.ElementT, None] = {}
+        for a in nonEmpty:
+            seen.update(self.byBs[a])
+        if len(seen) <= 1:
+            return list(seen)
+        return sorted(seen, key=_orderKey)
 
     def byLangClassOrdered(self) -> list[t.ElementT]:
         bucket = self.langClassEls
