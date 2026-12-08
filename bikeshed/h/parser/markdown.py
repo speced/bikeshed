@@ -54,7 +54,7 @@ _AUTO_CLOSABLE_TAGS: frozenset[str] = frozenset(
 )
 
 
-def parseEmphasisRun(s: Stream, start: int) -> ResultT[RawText]:
+def parseEmphasisRun(s: Stream, start: int) -> ResultT[RawText | EmphDelim]:
     """Parse a contiguous run of `*` characters at `start`, returning an `EmphDelim` if CommonMark-flanking or plain `RawText`."""
     if s[start] != "*":
         return Err(start)
@@ -255,7 +255,7 @@ def resolveEmphasis(nodes: list[ParserNode], blockElements: t.Collection[str] = 
     autoClosableTags = _AUTO_CLOSABLE_TAGS
 
     for idx, node in enumerate(nodes):
-        if type(node) is RawText:
+        if type(node) is RawText or type(node) is SafeText:
             if not delimsByDepth or depth not in delimsByDepth:
                 continue
             text = node.text
@@ -318,17 +318,6 @@ def resolveEmphasis(nodes: list[ParserNode], blockElements: t.Collection[str] = 
             else:
                 frameDelims.append(entry)
             trailingNewline = False
-        elif type(node) is SafeText:
-            # Mirrors the `RawText` branch above; kept separate so `type(node) is RawText` wins the first hot check.
-            if not delimsByDepth or depth not in delimsByDepth:
-                continue
-            text = node.text
-            if "\n" in text:
-                if _BLANK_LINE_RE.search(text) or (trailingNewline and text.split("\n", 1)[0].strip(" \t") == ""):
-                    _resolveDelimFrame(delimsByDepth.pop(depth))
-                trailingNewline = text.rsplit("\n", 1)[1].strip(" \t") == ""
-            elif text.strip(" \t") != "":
-                trailingNewline = False
         elif type(node) is SelfClosedTag or type(node) is RawElement or type(node) is SafeElement:
             tag = node.tag
             if depth > 0 and frameTags[-1] in autoClosableTags and tag in autoCloseStartTags:

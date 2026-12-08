@@ -222,7 +222,7 @@ class ParserNode:
 
 @dataclass(slots=True)
 class Text(ParserNode):
-    """Base class for text nodes (`RawText` and `SafeText`)."""
+    """Base class for text nodes (`RawText`, `SafeText`, and `EmphDelim`)."""
 
     text: str
 
@@ -295,11 +295,15 @@ class RawText(Text):
 
 
 @dataclass(slots=True)
-class EmphDelim(RawText):
+class EmphDelim(Text):
     """A candidate `*` Markdown emphasis delimiter run emitted during inline scanning and resolved later."""
 
     canOpen: bool = False
     canClose: bool = False
+
+    def __str__(self) -> str:
+        """Return the raw delimiter run unchanged."""
+        return self.text
 
     @classmethod
     def fromDelim(cls, s: Stream, start: int, end: int, *, canOpen: bool, canClose: bool) -> EmphDelim:

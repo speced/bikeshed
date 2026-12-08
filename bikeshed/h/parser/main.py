@@ -9,7 +9,6 @@ from .nodes import (
     RawElement,
     RawText,
     SafeElement,
-    SafeText,
     SelfClosedTag,
     StartTag,
     Text,
@@ -88,7 +87,7 @@ def debugNode(node: ParserNode | list[ParserNode]) -> str:
         return f"<{node.tag} {node.loc}>"
     if isinstance(node, EndTag):
         return f"</{node.tag} {node.loc}>"
-    if isinstance(node, (RawText, SafeText)):
+    if isinstance(node, Text):
         return f"<{type(node).__name__} {node.loc} {node.text!r}>"
     if isinstance(node, (RawElement, SafeElement)):
         return f"<{node.tag} {node.loc}>[omitted raw content]</>"
