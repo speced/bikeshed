@@ -7,16 +7,10 @@ import unittest
 
 from bikeshed import h
 from bikeshed.h.dom import _allAttrItems
+from bikeshed.h.index import INDEXED_ATTRS, INDEXED_BS_ATTRS, DocumentIndex, _orderKey
 from bikeshed.h.parser.nodes import StartTag, buildElementFromRawAttrs
 from bikeshed.h.parser.treebuilder import _elementFromNode
-from bikeshed.h.tree import (
-    INDEXED_ATTRS,
-    INDEXED_BS_ATTRS,
-    PROMOTED_BS_ATTRS,
-    DocumentIndex,
-    Element,
-    _orderKey,
-)
+from bikeshed.h.tree import PROMOTED_BS_ATTRS, Element
 
 # Boolean promoted bs-* attributes store a bool slot and report "" when present.
 BOOL_PROMOTED_BS_ATTRS: frozenset[str] = frozenset(

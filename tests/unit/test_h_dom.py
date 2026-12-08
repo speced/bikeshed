@@ -8,7 +8,8 @@ import unittest
 from bikeshed import h
 from bikeshed import messages as m
 from bikeshed.h.dom import DuplicatedLinkText, E, SortableLineNumber, validUrlUnit
-from bikeshed.h.tree import DocumentIndex, Element
+from bikeshed.h.index import DocumentIndex
+from bikeshed.h.tree import Element
 
 
 @dataclasses.dataclass

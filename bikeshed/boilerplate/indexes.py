@@ -486,6 +486,24 @@ def addPropertyIndex(doc: t.SpecT) -> None:
             )
 
 
+def _buildIndexPre(blocks: t.Sequence[t.ElementT], langClass: str) -> t.ElementT:
+    """Build a detached `<pre>` cloning `blocks`, stripping IDs and turning `<dfn id=X>` into `<a href="#X">`."""
+    container = h.E.pre({"class": f"{langClass} highlight"})
+    for block in blocks:
+        if block.hasClass("extract"):
+            continue
+        container.appendContents(block.copy())
+        container.appendChild("\n")
+    for el in container.iterElements():
+        idVal = el.get("id")
+        if idVal is not None:
+            if el.tag == "dfn":
+                el.tag = "a"
+                el.set("href", "#" + idVal)
+            el.removeAttr("id")
+    return container
+
+
 def addIDLSection(doc: t.SpecT) -> None:
     """Build the IDL Index `<pre>` by cloning normative IDL blocks into links."""
     if doc.normativeIdlBlocks:
@@ -502,22 +520,7 @@ def addIDLSection(doc: t.SpecT) -> None:
         return
 
     html.appendChild(h.E.h2({"class": "no-num no-ref", "id": h.safeID(doc, "idl-index")}, _t("IDL Index")))
-
-    # Build the IDL Index <pre> completely detached in a single clone pass that strips
-    # IDs and converts <dfn id=X> into <a href="#X">, avoiding live DocumentIndex thrashing.
-    container = h.Element.newEmpty("pre")
-    container.classes = {"idl", "highlight"}
-    nodes: list[t.NodeT] = []
-    for block in idlBlocks:
-        if block.hasClass("extract"):
-            continue
-        block.cloneChildrenForIDLIndex(nodes)
-        if nodes and isinstance(nodes[-1], str):
-            nodes[-1] += "\n"
-        else:
-            nodes.append("\n")
-    container.setFreshChildren(nodes)
-    html.appendElement(container)
+    html.appendChild(_buildIndexPre(idlBlocks, "idl"))
 
 
 def addCDDLSection(doc: t.SpecT) -> None:
@@ -569,19 +572,7 @@ def addCDDLSection(doc: t.SpecT) -> None:
                     _t(module.names[0].capitalize()),
                 ),
             )
-        container = html.appendChild(h.E.pre({"class": "cddl"}))
-        for block in cddlBlocks:
-            if block.hasClass("extract"):
-                continue
-            blockCopy = block.copy()
-            container.appendContents(blockCopy)
-            container.appendChild("\n")
-        for el in h.findByAttr(container, "id"):
-            if el.tag == "dfn":
-                el.tag = "a"
-                el.set("href", "#" + el.get("id", ""))
-            el.removeAttr("id")
-        container.addClass("highlight")
+        html.appendChild(_buildIndexPre(cddlBlocks, "cddl"))
 
 
 def addReferencesSection(doc: t.SpecT) -> None:

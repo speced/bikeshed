@@ -14,7 +14,8 @@ from unittest import mock
 from bikeshed import InputSource, Spec, config, dfns, h, railroadparser, retrieve, test
 from bikeshed import messages as m
 from bikeshed.h.dom import E
-from bikeshed.h.tree import DocumentIndex, Element
+from bikeshed.h.index import DocumentIndex
+from bikeshed.h.tree import Element
 from bikeshed.idl.queries import IDLParser
 from bikeshed.lint.accidental2119 import accidental2119
 

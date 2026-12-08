@@ -5,7 +5,8 @@ from bisect import bisect_left
 
 from ... import t
 from .. import elements
-from ..tree import DocumentIndex, Element
+from ..index import DocumentIndex
+from ..tree import Element
 from .nodes import (
     Comment,
     Doctype,

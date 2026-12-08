@@ -18,7 +18,8 @@ from bikeshed import bsresult, conditional, config, doctypes, h, metadata, repos
 from bikeshed import messages as m
 from bikeshed.config.BoolSet import BoolSet
 from bikeshed.h.dom import E
-from bikeshed.h.tree import DocumentIndex, Element
+from bikeshed.h.index import DocumentIndex
+from bikeshed.h.tree import Element
 from bikeshed.stringEnum import StringEnum
 
 

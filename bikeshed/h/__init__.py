@@ -74,6 +74,7 @@ from .elements import (
     RAW_ELEMENTS,
     VOID_ELEMENTS,
 )
+from .index import DocumentIndex
 from .parser import (
     DEFAULT_PARSE_CONFIG,
     Comment,
@@ -106,4 +107,4 @@ from .parser import (
 )
 from .selectors import escapeCSSIdent, find, findAll
 from .serializer import Serializer
-from .tree import DocumentIndex, Element
+from .tree import Element

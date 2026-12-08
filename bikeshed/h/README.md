@@ -4,7 +4,8 @@ This package implements Bikeshed's bespoke Python HTML DOM, live document index,
 
 ## Module Overview
 
-- [`tree.py`](tree.py) — Core `__slots__`-based `Element` node (including tree mutation, attribute/class, traversal, and text methods) and live inverted `DocumentIndex` (`INDEXED_ATTRS`, `INDEXED_BS_ATTRS`, `PROMOTED_BS_ATTRS`, `_orderKey`).
+- [`tree.py`](tree.py) — Core `__slots__`-based `Element` node (including tree mutation, attribute/class, traversal, and text methods) and `PROMOTED_BS_ATTRS`.
+- [`index.py`](index.py) — Live inverted `DocumentIndex` (`INDEXED_ATTRS`, `INDEXED_BS_ATTRS`, `_orderKey`).
 - [`dom.py`](dom.py) — Standalone document/spec-scoped query and helper functions (`findByTag`, `findByClass`, `findByAttr`, `findByBs`, `findHeadings`, `findDfns`, `dedupIDs`, `isNormative`, `E.*`, `outerHTML`/`innerHTML`, and string/escaping utilities).
 - [`selectors.py`](selectors.py) — Pure-Python CSS selector compiler, matcher, and index-backed evaluator (`findAll`, `find`, `escapeCSSIdent`) for `bs-extensions.include` and uncommon queries.
 - [`serializer.py`](serializer.py) — Pretty-printing HTML5 `Serializer` that streams directly from `Element.children`, `attrs`, and `classes`.
@@ -41,8 +42,8 @@ Indexed buckets (all insertion-ordered `dict[Element, None]` for O(1) insert/del
 - `byTag` — All element tags.
 - `byClass` — All CSS classes, plus `langClassEls` for classes containing `lang-` or `language-` (matching `[class*=lang-], [class*=language-]`).
 - `byId` — All `id` values, plus `dupeIds: set[str]` so `h.dedupIDs(doc)` runs in O(duplicates) instead of scanning the document.
-- `byAttr` — Watched HTML attributes listed in `INDEXED_ATTRS` in [`tree.py`](tree.py).
-- `byBs` — Watched `bs-*` attributes listed in `INDEXED_BS_ATTRS` in [`tree.py`](tree.py) (all live in `rareBs`).
+- `byAttr` — Watched HTML attributes listed in `INDEXED_ATTRS` in [`index.py`](index.py).
+- `byBs` — Watched `bs-*` attributes listed in `INDEXED_BS_ATTRS` in [`index.py`](index.py) (all live in `rareBs`).
 
 During `buildDocument()`, `registerDuringBuild()` inserts elements in strict pre-order so all buckets start clean and already in document order. Later insertions mark only the affected bucket keys dirty; ordered queries lazily Timsort only the requested dirty bucket via `_orderKey`.
 
@@ -50,7 +51,7 @@ During `buildDocument()`, `registerDuringBuild()` inserts elements in strict pre
 
 **All invariants are maintained automatically if you use `Element`'s mutator methods (and standalone `h.*` helpers for doc-scoped operations):**
 
-- **Tree mutations**: `el.appendChild`, `el.appendElement`, `el.appendText`, `el.prependChild`, `el.insertBefore`, `el.insertAfter`, `el.insertAfterText`, `el.remove`, `el.removeTrailingWhitespaceSibling`, `el.replaceWith`, `el.replaceWithContents`, `el.clearContents`, `el.clearChildren`, `el.appendContents`, `el.replaceContents`, `el.setFreshChildren`, `el.wrapContents`, `el.copy`, `el.clone`, `el.cloneChildrenForIDLIndex`, `el.fixSurroundingTypography`, `el.dispose`, `Element.newEmpty`, and `h.parseInto`.
+- **Tree mutations**: `el.appendChild`, `el.appendElement`, `el.appendText`, `el.prependChild`, `el.insertBefore`, `el.insertAfter`, `el.insertAfterText`, `el.remove`, `el.removeTrailingWhitespaceSibling`, `el.replaceWith`, `el.replaceWithContents`, `el.clearContents`, `el.clearChildren`, `el.appendContents`, `el.replaceContents`, `el.setFreshChildren`, `el.wrapContents`, `el.copy`, `el.clone`, `el.fixSurroundingTypography`, `el.dispose`, `Element.newEmpty`, and `h.parseInto`.
 - **Attribute, class, and tag mutations**: `el.set(k, v)`, `el.removeAttr(*names)`, `el.renameAttr(old, new)`, `el.transferAttributes(target, ...)`, `el.addClass(cls)`, `el.removeClass(cls)`, and `el.tag = newTag`.
 - **Traversal & inspection**: `el.childNodes`, `el.childElements`, `el.elementChildren`, `el.firstChildElement`, `el.nextSiblingElement`, `el.iterElements`, `el.iterAncestors`, `el.iterSiblings`, `el.nodeIter`, `el.hasChildElements`, `el.isEmpty`, `el.hasOnlyChild`, `el.isOnlyChild`, `el.closestAncestor`, `el.closestAncestorTag`, `el.filterAncestors`, `el.hasAncestor`, `el.hasAncestorTag`, `el.hasAncestorClass`, `el.treeAttr`, `el.closestAttr`, `el.textContent`, `el.hasAttr`, `el.hasAnyAttr`, `el.hasAttrs`, `el.hasClass`.
 - **Direct reads** of any `Element` field (`children`, `attrs`, `classes`, `rareBs`, `parent`, `tag`, promoted slots) are always safe.
@@ -68,7 +69,7 @@ During `buildDocument()`, `registerDuringBuild()` inserts elements in strict pre
 
 ## Practical Notes
 
-- **Adding new indexed queries**: `h.findByAttr()` and `h.findByBs()` work for any attribute name, but silently fall back to a full tree walk unless the attribute is listed in `INDEXED_ATTRS` or `INDEXED_BS_ATTRS` in [`tree.py`](tree.py). Add new hot document-wide attributes there to get O(matches) lookups.
+- **Adding new indexed queries**: `h.findByAttr()` and `h.findByBs()` work for any attribute name, but silently fall back to a full tree walk unless the attribute is listed in `INDEXED_ATTRS` or `INDEXED_BS_ATTRS` in [`index.py`](index.py). Add new hot document-wide attributes there to get O(matches) lookups.
 - **Use `ordered=False` when order doesn't matter or when filtering first**: `findByTag`, `findByClass`, `findByAttr`, and `findByBs` return fresh lists (safe to mutate the DOM while iterating) and default to `ordered=True`. If you don't need document order—or if you're filtering a large bucket like `data-link-type` down to a small subset—pass `ordered=False` and call `idx.sortInDocumentOrder(matches)` afterward if needed.
 - **`el.insertAfter(*els)` vs `el.insertAfterText(*els)`**: `insertAfter` inserts immediately after `el` in `parent.children` (standard DOM semantics); `insertAfterText` skips past an immediately following `str` sibling first (useful when appending prose after an inline element plus trailing text).
 - **Internal `bs-*` attributes are omitted from HTML serialization**: Both `Serializer` and `h.outerHTML`/`h.innerHTML` emit only real HTML attributes (`attrs` + `class`, sorted alphabetically). `h.outerHTML(el)` still displays `el.bsAutolinkSyntax` when present (unless `literal=True`), and `h.printNodeTree()` passes `includeBs=True` to `h.serializeTag()` for debugging.

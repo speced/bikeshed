@@ -10,7 +10,8 @@ from bikeshed import InputSource, Spec, boilerplate, doctypes, fingerprinting, h
 from bikeshed import messages as m
 from bikeshed.boilerplate import core as boilerplateCore
 from bikeshed.h.dom import E
-from bikeshed.h.tree import DocumentIndex, Element
+from bikeshed.h.index import DocumentIndex
+from bikeshed.h.tree import Element
 from bikeshed.metadata import parsers
 
 

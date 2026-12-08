@@ -7,7 +7,8 @@ import re
 
 from .. import t
 from ..messages import die
-from .tree import INDEXED_ATTRS, INDEXED_BS_ATTRS, DocumentIndex, Element
+from .index import INDEXED_ATTRS, INDEXED_BS_ATTRS, DocumentIndex
+from .tree import Element
 
 # ---------------------------------------------------------------------------
 # Pure-Python CSS selector engine (for extensions and uncommon queries)

@@ -8,7 +8,8 @@ import re
 from .. import t
 from ..messages import die, warn
 from . import elements, parser
-from .tree import INDEXED_ATTRS, INDEXED_BS_ATTRS, DocumentIndex, Element, _orderKey
+from .index import INDEXED_ATTRS, INDEXED_BS_ATTRS, DocumentIndex, _orderKey
+from .tree import Element
 
 
 def unescape(string: str) -> str:
