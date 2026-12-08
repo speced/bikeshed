@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 
 from . import h, t
 from . import messages as m
@@ -91,10 +91,13 @@ def checkVarHygiene(doc: t.SpecT) -> None:
         addVarClickHighlighting(doc)
 
     # Look for algorithms that show up twice; these are errors.
-    for algo, count in Counter(algoName(el) for el in h.findByAttr(doc, "data-algorithm")).items():
-        if count > 1:
-            m.die(f"Multiple declarations of the {algo} algorithm.")
+    seenAlgos: set[str | None] = set()
+    for el in h.findByAttr(doc, "data-algorithm"):
+        algo = algoName(el)
+        if algo in seenAlgos:
+            m.die(f"Multiple declarations of the {algo} algorithm.", el=el)
             return
+        seenAlgos.add(algo)
 
 
 def addVarClickHighlighting(doc: t.SpecT) -> None:

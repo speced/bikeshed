@@ -562,5 +562,39 @@ Infer CSS Dfns: yes
         self.assertIn("CSS values must be defined in prose, with <dfn value>foo</dfn>.", console)
 
 
+class TestDiagnosticLineNumbers(unittest.TestCase):
+    def test_element_diagnostics_report_line_numbers_without_outerhtml(self) -> None:
+        bsText = MINIMAL_SPEC + """
+<a link-status="bogus">bad status</a>
+<dfn data-dfn-type="bogus">bad dfn</dfn>
+<div algorithm="dup">one</div>
+<div algorithm="dup">two</div>
+<pre class=anchors>
+type: dfn; text: local; url: #local
+</pre>
+<pre class=railroad>
+UnknownCmd: foo
+</pre>
+"""
+        buf = io.StringIO()
+        with (
+            m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"),
+            Spec(
+                inputSource=InputSource.StringInputSource(bsText, sourceName="<unit-test>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            ) as doc,
+        ):
+            doc.preprocess()
+        console = buf.getvalue()
+        self.assertRegex(console, r"LINE \d+:\d+: Unknown link status 'bogus'\.")
+        self.assertNotIn("bad status</a>", console)
+        self.assertRegex(console, r"LINE \d+:\d+: Unknown dfn type 'bogus'\.")
+        self.assertNotIn("bad dfn</dfn>", console)
+        self.assertRegex(console, r"LINE \d+:\d+: Multiple declarations of the 'dup' algorithm\.")
+        self.assertRegex(console, r"LINE \d+: <pre class=anchors> anchor was defined with a local link '#local'\.")
+        self.assertRegex(console, r"LINE \d+:\d+: Line 1 doesn't contain a valid railroad-diagram command\.")
+
+
 if __name__ == "__main__":
     unittest.main()

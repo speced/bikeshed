@@ -28,7 +28,7 @@ def addCanIUsePanels(doc: t.SpecT) -> list[t.ElementT]:
     for dfn in elements:
         dfnId = dfn.get("id")
         if not dfnId:
-            m.die(f"Elements with `caniuse` attribute need to have an ID as well. Got:\n{h.serializeTag(dfn)}", el=dfn)
+            m.die("Elements with `caniuse` attribute need to have an ID as well.", el=dfn)
             continue
 
         if not (featId := dfn.get("bs-caniuse")):

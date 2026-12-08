@@ -614,7 +614,7 @@ def processBiblioLinks(doc: t.SpecT) -> None:
             linkText = el.textContent()
         linkText = h.foldWhitespace(linkText)
         if len(linkText) == 0:
-            m.die(f"Autolink {h.outerHTML(el)} has no linktext.", el=el)
+            m.die("Autolink has no linktext.", el=el)
             continue
         if linkText[0] == "[" and linkText[-1] == "]":
             linkText = linkText[1:-1]

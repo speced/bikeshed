@@ -782,7 +782,7 @@ def transformRailroad(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | N
     if lines and lines[-1].strip() == "":
         lines = lines[:-1]
     data = "\n".join(lines)
-    diagram = railroadparser.parse(data)
+    diagram = railroadparser.parse(data, el=el)
     if diagram:
         doc.extraJC.addRailroad()
         temp = io.StringIO()
@@ -840,6 +840,7 @@ def processAnchors(anchors: InfoTreeT, doc: t.SpecT, lineNum: int | None = None)
         if url.startswith("#"):
             m.die(
                 f"<pre class=anchors> anchor was defined with a local link '{url}'. Please use urlPrefix and/or url to define an external URL.",
+                lineNum=lineNum,
             )
         shortname = None
         level = None

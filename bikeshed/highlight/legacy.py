@@ -72,8 +72,7 @@ def highlightWithPygments(text: str, lang: str, el: t.ElementT) -> t.Deque[Color
     lexer = lexerFromLang(lang)
     if lexer is None:
         m.die(
-            f"'{lang}' isn't a known syntax-highlighting language. See http://pygments.org/docs/lexers/. Seen on:\n"
-            + h.outerHTML(el),
+            f"'{lang}' isn't a known syntax-highlighting language. See http://pygments.org/docs/lexers/.",
             el=el,
         )
         return None

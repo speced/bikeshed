@@ -115,25 +115,32 @@ def processWptElements(doc: t.SpecT) -> None:
     wptRestElements = h.findByTag(doc, "wpt-rest")
     if wptRestElements:
         if len(wptRestElements) > 1:
-            m.die(f"Only one <wpt-rest> element allowed per document, you have {len(wptRestElements)}.")
+            m.die(
+                f"Only one <wpt-rest> element allowed per document, you have {len(wptRestElements)}.",
+                el=wptRestElements[1],
+            )
             wptRestElements = wptRestElements[0:1]
         else:
             localPrefix = wptRestElements[0].get("bs-pathprefix")
             if localPrefix is not None:
                 pathPrefix = localPrefix
             if pathPrefix is None:
-                m.die("Can't use <wpt-rest> without either a pathprefix='' attribute or a 'WPT Path Prefix' metadata.")
+                m.die(
+                    "Can't use <wpt-rest> without either a pathprefix='' attribute or a 'WPT Path Prefix' metadata.",
+                    el=wptRestElements[0],
+                )
                 return
             normalizedPrefix = normalizePathSegment(pathPrefix)
             prefixedNames = [p for p in testData.testsForPrefix(normalizedPrefix) if p not in seenTestNames]
             if len(prefixedNames) == 0:
-                m.die(f"Couldn't find any tests with the path prefix '{pathPrefix}'.")
+                m.die(f"Couldn't find any tests with the path prefix '{pathPrefix}'.", el=wptRestElements[0])
                 return
             atLeastOneElement = True
             atLeastOneVisibleTest = True
             createHTML(doc, wptRestElements[0], testNames=prefixedNames, testData=testData)
             m.warn(
                 "<wpt-rest> is intended for debugging only. Move the tests to <wpt> elements next to what they're testing.",
+                el=wptRestElements[0],
             )
     else:
         if pathPrefix:
@@ -199,7 +206,7 @@ def createHTML(
             title=title,
         )
     else:
-        m.die("Programming error, uncaught WPT Display value in createHTML.")
+        m.die("Programming error, uncaught WPT Display value in createHTML.", el=blockEl)
 
 
 def appendTestList(
@@ -238,7 +245,7 @@ def appendTestList(
                     testListEl.appendChild(singleTestEl)
                     continue
                 else:
-                    m.warn(f"Cannot find '{testName}' in the test data.")
+                    m.warn(f"Cannot find '{testName}' in the test data.", el=blockEl)
                     continue
             if ".https." in testName or ".serviceworker." in testName:
                 liveTestScheme = "https"
@@ -310,6 +317,7 @@ def appendTestList(
             else:
                 m.warn(
                     f"Programming error, the test {testName} is of type {testType}, which I don't know how to render. Please report this!",
+                    el=blockEl,
                 )
                 continue
             testListEl.appendChild(singleTestEl)

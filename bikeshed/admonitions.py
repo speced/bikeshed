@@ -117,21 +117,21 @@ def inlineRemoteIssues(doc: t.SpecT) -> None:
             if key in responses:
                 data = responses[key]
             else:
-                m.warn(f"Connection error fetching issue #{issue.num}")
+                m.warn(f"Connection error fetching issue #{issue.num}", el=issue.el)
                 continue
         except requests.exceptions.ReadTimeout:
             # Took too long
             if key in responses:
                 data = responses[key]
             else:
-                m.warn(f"Timeout while fetching issue #{issue.num}")
+                m.warn(f"Timeout while fetching issue #{issue.num}", el=issue.el)
                 continue
         except Exception as e:
             # Something else
             if key in responses:
                 data = responses[key]
             else:
-                m.warn(f"Error while fetching issue #{issue.num}:\n{e}")
+                m.warn(f"Error while fetching issue #{issue.num}:\n{e}", el=issue.el)
                 continue
 
         if res is None:
@@ -151,6 +151,7 @@ def inlineRemoteIssues(doc: t.SpecT) -> None:
             else:
                 m.die(
                     "401 error when fetching GitHub Issues:\n" + printjson.printjson(error),
+                    el=issue.el,
                 )
             continue
         elif res.status_code == 403:
@@ -162,6 +163,7 @@ def inlineRemoteIssues(doc: t.SpecT) -> None:
             else:
                 m.die(
                     "403 error when fetching GitHub Issues:\n" + printjson.printjson(error),
+                    el=issue.el,
                 )
             continue
         elif res.status_code >= 400:
@@ -169,7 +171,7 @@ def inlineRemoteIssues(doc: t.SpecT) -> None:
                 error = printjson.printjson(res.json())
             except ValueError:
                 error = "First 100 characters of error:\n" + res.text[0:100]
-            m.die(f"{res.status_code} error when fetching GitHub Issues:\n" + error)
+            m.die(f"{res.status_code} error when fetching GitHub Issues:\n" + error, el=issue.el)
             continue
         responses[key] = data
         # Put the issue data into the DOM

@@ -104,10 +104,10 @@ def getTargetInfo(
     targets = doc.widl.findTypedMembers(refType, referencedAttribute, containerName) if doc.hasWidl else []
 
     if len(targets) == 0:
-        m.die(f"Couldn't find target {referencedAttribute} '{refType}':\n{h.outerHTML(el)}", el=el)
+        m.die(f"Couldn't find target {referencedAttribute} '{refType}'.", el=el)
         return None
     elif len(targets) > 1:
-        m.die(f"Multiple potential target {referencedAttribute}s '{refType}':\n{h.outerHTML(el)}", el=el)
+        m.die(f"Multiple potential target {referencedAttribute}s '{refType}'.", el=el)
         return None
 
     fields = targets[0].targetInfoFields()

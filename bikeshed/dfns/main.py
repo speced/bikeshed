@@ -81,23 +81,23 @@ def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
     for el in dfns:
         dfnType = determineDfnType(el, inferCSS=doc.md.inferCSSDfns)
         if dfnType not in config.dfnTypes:
-            m.die(f"Unknown dfn type '{dfnType}':\n{h.outerHTML(el)}", el=el)
+            m.die(f"Unknown dfn type '{dfnType}'.", el=el)
             continue
         dfnFor = el.treeAttr("data-dfn-for")
         primaryDfnText = h.firstLinkTextFromElement(el)
         if primaryDfnText is None:
-            m.die(f"Dfn has no linking text:\n{h.outerHTML(el)}", el=el)
+            m.die("Dfn has no linking text.", el=el)
             continue
         if len(primaryDfnText) > 300:
             # Almost certainly accidentally missed the end tag
             m.warn(
-                f"Dfn has extremely long text - did you forget the </dfn> tag?\n{h.outerHTML(el)}",
+                "Dfn has extremely long text - did you forget the </dfn> tag?",
                 el=el,
             )
         # Check for invalid fors, as it's usually some misnesting.
         if dfnFor and dfnType in config.typesNotUsingFor:
             m.die(
-                f"'{dfnType}' definitions don't use a 'for' attribute, but this one claims it's for '{dfnFor}' (perhaps inherited from an ancestor). This is probably a markup error.\n{h.outerHTML(el)}",
+                f"'{dfnType}' definitions don't use a 'for' attribute, but this one claims it's for '{dfnFor}' (perhaps inherited from an ancestor). This is probably a markup error.",
                 el=el,
             )
         # Push the dfn type down to the <dfn> itself.
@@ -108,7 +108,7 @@ def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
             el.set("data-dfn-for", dfnFor)
         elif dfnType in config.typesUsingFor:
             m.die(
-                f"'{dfnType}' definitions need to specify what they're for.\nAdd a 'for' attribute to {h.outerHTML(el)}, or add 'dfn-for' to an ancestor.",
+                f"'{dfnType}' definitions need to specify what they're for.\nAdd a 'for' attribute to the <dfn>, or add 'dfn-for' to an ancestor.",
                 el=el,
             )
             continue
@@ -116,13 +116,13 @@ def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
         if dfnType in config.functionishTypes:
             if not re.search(r"\(.*\)$", primaryDfnText):
                 m.die(
-                    f"Function/methods must end with a () arglist in their linking text. Got '{primaryDfnText}'.\n{h.outerHTML(el)}",
+                    f"Function/methods must end with a () arglist in their linking text. Got '{primaryDfnText}'.",
                     el=el,
                 )
                 continue
             if not re.match(r"^[\w\[\]-]+\s*\(", primaryDfnText):
                 m.die(
-                    f"Function/method names can only contain alphanums, underscores, dashes, or []. Got '{primaryDfnText}'.\n{h.outerHTML(el)}",
+                    f"Function/method names can only contain alphanums, underscores, dashes, or []. Got '{primaryDfnText}'.",
                     el=el,
                 )
                 continue

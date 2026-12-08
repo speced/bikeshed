@@ -303,7 +303,7 @@ class ReferenceManager:
                 linkTexts = h.linkTextsFromElement(el)
             except h.DuplicatedLinkText as e:
                 m.die(
-                    f"The term '{e.offendingText}' is in both lt and local-lt of the element {h.outerHTML(e.el)}.",
+                    f"The term '{e.offendingText}' is in both lt and local-lt.",
                     el=e.el,
                 )
                 linkTexts = e.allTexts
@@ -311,7 +311,7 @@ class ReferenceManager:
                 linkText = h.unfixTypography(linkText)
                 linkType = el.treeAttr("data-dfn-type")
                 if linkType not in config.dfnTypes:
-                    m.die(f"Unknown local dfn type '{linkType}':\n  {h.outerHTML(el)}", el=el)
+                    m.die(f"Unknown local dfn type '{linkType}'.", el=el)
                     continue
                 if linkType in config.lowercaseTypes:
                     linkText = linkText.lower()
@@ -467,7 +467,7 @@ class ReferenceManager:
             return
         linkType = dfn.treeAttr("data-dfn-type")
         if linkType not in config.dfnTypes:
-            m.die(f"Unknown local dfn type '{linkType}':\n  {h.outerHTML(dfn)}", el=dfn)
+            m.die(f"Unknown local dfn type '{linkType}'.", el=dfn)
             return
         dfnForAttr = dfn.treeAttr("data-dfn-for")
         dfnFor: set[str] = set(config.splitForValues(dfnForAttr)) if dfnForAttr is not None else set()

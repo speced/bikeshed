@@ -1264,13 +1264,13 @@ class IDLBuilder(IDLTreeBuilder):
 
         if len(primaryDfnText) > 300:
             m.warn(
-                f"Dfn has extremely long text - did you forget the </dfn> tag?\n{h.outerHTML(el)}",
+                "Dfn has extremely long text - did you forget the </dfn> tag?",
                 el=el,
             )
 
         if effectiveForStr and idlType in config.typesNotUsingFor:
             m.die(
-                f"'{idlType}' definitions don't use a 'for' attribute, but this one claims it's for '{effectiveForStr}' (perhaps inherited from an ancestor). This is probably a markup error.\n{h.outerHTML(el)}",
+                f"'{idlType}' definitions don't use a 'for' attribute, but this one claims it's for '{effectiveForStr}' (perhaps inherited from an ancestor). This is probably a markup error.",
                 el=el,
             )
 

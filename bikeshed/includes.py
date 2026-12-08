@@ -126,7 +126,7 @@ def handleCodeInclude(el: t.ElementT, doc: t.SpecT) -> None:
         return
     lines = included.inputContent.lines
     if codeShow := el.get("bs-code-show"):
-        showLines = parseRangeString(codeShow)
+        showLines = parseRangeString(codeShow, el=el)
         if len(showLines) == 0:
             pass
         elif len(showLines) >= 2:
@@ -157,12 +157,12 @@ def handleRawInclude(el: t.ElementT, doc: t.SpecT) -> None:
     el.replaceWith(*subtree)
 
 
-def parseRangeString(rangeStr: str) -> list[LineRange]:
+def parseRangeString(rangeStr: str, el: t.ElementT | None = None) -> list[LineRange]:
     rangeStr = re.sub(r"\s*", "", rangeStr)
-    return [_f for _f in (parseSingleRange(x) for x in rangeStr.split(",")) if _f is not None]
+    return [_f for _f in (parseSingleRange(x, el=el) for x in rangeStr.split(",")) if _f is not None]
 
 
-def parseSingleRange(item: str) -> LineRange | None:
+def parseSingleRange(item: str, el: t.ElementT | None = None) -> LineRange | None:
     if "-" in item:
         # Range, format of DDD-DDD
         low: int | None
@@ -174,7 +174,7 @@ def parseSingleRange(item: str) -> LineRange | None:
             try:
                 low = int(lowStr)
             except ValueError:
-                m.die(f"Error parsing include-code 'show' range '{item}' - must be `int-int`.")
+                m.die(f"Error parsing include-code 'show' range '{item}' - must be `int-int`.", el=el)
                 return None
         if highStr == "*":
             high = None
@@ -182,10 +182,10 @@ def parseSingleRange(item: str) -> LineRange | None:
             try:
                 high = int(highStr)
             except ValueError:
-                m.die(f"Error parsing include-code 'show' range '{item}' - must be `int-int`.")
+                m.die(f"Error parsing include-code 'show' range '{item}' - must be `int-int`.", el=el)
                 return None
         if low is not None and high is not None and low >= high:
-            m.die(f"include-code 'show' ranges must be well-formed lo-hi - got '{item}'.")
+            m.die(f"include-code 'show' ranges must be well-formed lo-hi - got '{item}'.", el=el)
             return None
         return LineRange(low, high)
     if item == "*":
@@ -194,5 +194,5 @@ def parseSingleRange(item: str) -> LineRange | None:
         val = int(item)
         return LineRange(val, val)
     except ValueError:
-        m.die(f"Error parsing include-code 'show' value '{item}' - must be an int or *.")
+        m.die(f"Error parsing include-code 'show' value '{item}' - must be an int or *.", el=el)
         return None

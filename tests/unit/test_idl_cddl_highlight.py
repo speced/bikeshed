@@ -513,7 +513,8 @@ EmptyResult
             pass
         self.assertEqual(console.count("Invalid CDDL block"), 2)
         self.assertEqual(
-            len([line for line in console.splitlines() if "CDDL syntax error" in line and line.startswith("LINE ")]), 2,
+            len([line for line in console.splitlines() if "CDDL syntax error" in line and line.startswith("LINE ")]),
+            2,
         )
 
 

@@ -382,7 +382,7 @@ def addExplicitIndexes(doc: t.SpecT) -> None:
             for elType in sorted(elTypes):
                 if elType not in config.dfnTypes:
                     m.die(
-                        f"Unknown type value '{elType}' on {h.outerHTML(el)}",
+                        f"Unknown type value '{elType}' on <index>.",
                         el=el,
                     )
                     elTypes.remove(elType)
@@ -394,7 +394,7 @@ def addExplicitIndexes(doc: t.SpecT) -> None:
             specs = sorted({x.strip() for x in el.get("bs-link-spec", "").split(",")})
             for s in list(specs):
                 if s not in doc.refs.specs:
-                    m.die(f"Unknown spec name '{s}' on {h.outerHTML(el)}", el=el)
+                    m.die(f"Unknown spec name '{s}' on <index>.", el=el)
                     specs.remove(s)
         else:
             specs = None
@@ -412,7 +412,7 @@ def addExplicitIndexes(doc: t.SpecT) -> None:
                 export = False
             else:
                 m.die(
-                    f"Unknown export value '{exportVal}' (should be boolish) on {h.outerHTML(el)}",
+                    f"Unknown export value '{exportVal}' (should be boolish) on <index>.",
                     el=el,
                 )
                 export = None
@@ -875,7 +875,7 @@ def addTOCSection(doc: t.SpecT) -> None:
         if level > previousLevel + 1:
             # Jumping two levels is a no-no.
             m.die(
-                f"Heading level jumps more than one level, from h{previousLevel} to h{level}:\n{h.outerHTML(header)}",
+                f"Heading level jumps more than one level, from h{previousLevel} to h{level}.",
                 el=header,
             )
             return

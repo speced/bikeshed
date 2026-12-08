@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from .. import h, t
 from .. import messages as m
+from .. import t
 
 # Heading data for a spec is a dict.
 # Each key is either an id, like "#id",
@@ -53,7 +53,7 @@ class SpecHeadings:
                     return None
         else:
             m.die(
-                f"Couldn't find section '{id}' in spec '{self.spec}':\n{h.outerHTML(el)}",
+                f"Couldn't find section '{id}' in spec '{self.spec}'.",
                 el=el,
             )
             return None

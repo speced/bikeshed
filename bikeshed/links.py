@@ -81,10 +81,10 @@ def fixIntraDocumentReferences(doc: t.SpecT) -> None:
         href = el.attrs["href"]
         targetID = parse.unquote(href[1:])
         if el.get("bs-section") is not None and targetID not in headingIDs:
-            m.die(f"Couldn't find target document section {targetID}:\n{h.outerHTML(el)}", el=el)
+            m.die(f"Couldn't find target document section {targetID}.", el=el)
             continue
         if targetID not in ids:
-            m.die(f"Couldn't find target anchor {targetID}:\n{h.outerHTML(el)}", el=el)
+            m.die(f"Couldn't find target anchor {targetID}.", el=el)
             continue
         if el.isEmpty():
             # TODO Allow this to respect "safe" markup (<sup>, etc) in the title
@@ -92,7 +92,7 @@ def fixIntraDocumentReferences(doc: t.SpecT) -> None:
             content = h.findFirstByClass(target, "content")
             if content is None:
                 m.die(
-                    f"Tried to generate text for a section link, but the target isn't a heading:\n{h.outerHTML(el)}",
+                    "Tried to generate text for a section link, but the target isn't a heading.",
                     el=el,
                 )
                 continue
@@ -106,14 +106,14 @@ def fixInterDocumentReferences(doc: t.SpecT) -> None:
     for el in h.findByBs(doc, "bs-spec-section"):
         if el.get("bs-link-spec") is None:
             m.die(
-                f"Spec-section autolink doesn't have a 'spec' attribute:\n{h.outerHTML(el)}",
+                "Spec-section autolink doesn't have a 'spec' attribute.",
                 el=el,
             )
             continue
         spec = el.get("bs-link-spec", "").lower()
         if el.get("bs-spec-section") is None:
             m.die(
-                f"Spec-section autolink doesn't have a 'spec-section' attribute:\n{h.outerHTML(el)}",
+                "Spec-section autolink doesn't have a 'spec-section' attribute.",
                 el=el,
             )
             continue
@@ -129,7 +129,7 @@ def fixInterDocumentReferences(doc: t.SpecT) -> None:
                 fillInterDocumentReferenceFromShepherd(doc, el, vNames[0], section)
                 if len(vNames) > 1:
                     m.die(
-                        f"Section autolink {h.outerHTML(el)} attempts to link to unversioned spec name '{spec}', "
+                        f"Section autolink attempts to link to unversioned spec name '{spec}', "
                         + "but that spec is versioned as {}. ".format(config.englishFromList(f"'{x}'" for x in vNames))
                         + "Please choose a versioned spec name.",
                         el=el,
@@ -141,7 +141,7 @@ def fixInterDocumentReferences(doc: t.SpecT) -> None:
             continue
         # Unknown spec
         m.die(
-            f"Spec-section autolink tried to link to non-existent '{spec}' spec:\n{h.outerHTML(el)}",
+            f"Spec-section autolink tried to link to non-existent '{spec}' spec.",
             el=el,
         )
 
@@ -260,7 +260,7 @@ def determineLinkType(
     if linkType:
         if linkType in config.linkTypes:
             return linkType
-        m.die(f"Unknown link type '{linkType}':\n{h.outerHTML(el)}", el=el)
+        m.die(f"Unknown link type '{linkType}'.", el=el)
         return "unknown-type"
     # 2. Introspect on the text
     if contents is None:
@@ -410,7 +410,7 @@ def processAutolinks(doc: t.SpecT) -> None:
             elif status in config.linkStatuses or status is None:
                 pass
             else:
-                m.die(f"Unknown link status '{status}' on {h.outerHTML(el)}")
+                m.die(f"Unknown link status '{status}'.", el=el)
                 continue
 
             # Some links are okay to fail, and so should do so silently.
@@ -634,7 +634,7 @@ def addSelfLinks(doc: t.SpecT) -> None:
         for el in dfnElements:
             if el.hasAncestorTag("a"):
                 m.warn(
-                    f"Found <a> ancestor, skipping self-link. Swap <dfn>/<a> order?\n  {h.outerHTML(el)}",
+                    "Found <a> ancestor, skipping self-link. Swap <dfn>/<a> order?",
                     el=el,
                 )
                 continue
