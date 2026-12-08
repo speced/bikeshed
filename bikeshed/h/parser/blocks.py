@@ -1,4 +1,4 @@
-"""Block-level Markdown parser: headings, rules, paragraphs, blockquotes, block macros, and top-level block loop."""
+"""Block-level Markdown parser: headings, rules, paragraphs, block macros, and top-level block loop."""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ from ... import messages as m
 from ... import t
 from .. import elements
 from ..tree import Element
-from . import html, lists, macros, markdown
+from . import blockquotes, html, lists, macros, markdown
+from .blockquotes import parseBlockquote
 from .indents import (
     IndentChecker,
     consumeIndentAt,
@@ -54,20 +55,6 @@ _COMMENT_ONLY_LINE = _CommentOnlySentinel.TOKEN
 # Shared immutable singleton — never mutate in place.
 _NEWLINE_NODE = RawText(text="\n")
 _EMPTY_PARENT_CONTEXT = ParentContext(None, None)
-
-
-class _FenceMatch(t.NamedTuple):
-    gtDepth: int
-    fence: str
-    isOpener: bool
-    isCloser: bool
-
-
-class _OpenFence(t.NamedTuple):
-    gtDepth: int
-    fenceChar: str
-    fenceLen: int
-
 
 _EQUALS_LINE_RE = re.compile(r"={3,}[ \t]*$")
 _DASH_LINE_RE = re.compile(r"-{3,}[ \t]*$")
@@ -271,17 +258,6 @@ def _isBsMacroStart(s: Stream, cStart: int, lineEnd: int) -> bool:
         peek = html.peekHtmlTagAt(s, cStart, lineEnd)
         return peek is not None and not peek.isClose and peek.tagName == "bs-macro"
     return False
-
-
-def isFencedCodeStart(s: Stream, cStart: int, lineEnd: int) -> bool:
-    """Return True if `cStart` starts a valid fenced code block opener (no backticks in info string)."""
-    chars = s.chars
-    if cStart >= lineEnd or chars[cStart] not in ("`", "~"):
-        return False
-    match = markdown.fencedStartRe.match(chars, cStart, lineEnd)
-    if match is None:
-        return False
-    return "`" not in chars[match.end() : lineEnd]
 
 
 def isBlockHtmlStart(s: Stream, cStart: int, lineEnd: int, blockElements: set[str]) -> bool:
@@ -607,67 +583,6 @@ def parseParagraph(
     return prefixNodes, i, pending
 
 
-def matchFenceAt(s: Stream, contentStart: int, lineEnd: int) -> _FenceMatch | None:
-    """If `contentStart` (after stripping nested `>` markers) starts with a code fence, return `_FenceMatch`."""
-    chars = s.chars
-    pos = skipHws(chars, contentStart, lineEnd)
-    gtDepth = 0
-    while pos < lineEnd and chars[pos] == ">":
-        gtDepth += 1
-        pos = skipHws(chars, pos + 1, lineEnd)
-    if pos >= lineEnd or chars[pos] not in ("`", "~"):
-        return None
-    match = markdown.fencedStartRe.match(chars, pos, lineEnd)
-    if match is None:
-        return None
-    isOpener = "`" not in chars[match.end() : lineEnd]
-    isCloser = skipHws(chars, match.end(), lineEnd) == lineEnd
-    return _FenceMatch(gtDepth, match.group(0), isOpener, isCloser)
-
-
-def bqLineAllowsLazyContinuation(
-    s: Stream,
-    contentStart: int,
-    lineEnd: int,
-    blockElements: set[str],
-) -> bool | None:
-    """Return whether a blockquote line's stripped content leaves a paragraph open for lazy continuation.
-
-    Returns `None` for single-line standalone comments/doctypes (which are transparent).
-    """
-    chars = s.chars
-    pos = skipHws(chars, contentStart, lineEnd)
-    while pos < lineEnd and chars[pos] == ">":
-        pos = skipHws(chars, pos + 1, lineEnd)
-    if pos >= lineEnd:
-        return False
-    afterComment = html.trySkipCommentOrDoctypeAt(s, pos, peekOnly=True)
-    # Only single-line comments/doctypes are transparent (multi-line ones advance past `nextLinePos(lineEnd)`).
-    if afterComment is not None and afterComment == nextLinePos(lineEnd, s.length):
-        return None
-    if isFencedCodeStart(s, pos, lineEnd):
-        return False
-    if isBlockHtmlStart(s, pos, lineEnd, blockElements):
-        return False
-    rawKind, rawMatch = matchRawBlockStart(s, pos, lineEnd, s.config)
-    if rawKind is None:
-        return True
-    if rawKind in ("bulleted", "numbered", "dt", "dd"):
-        assert rawMatch is not None
-        return bqLineAllowsLazyContinuation(s, rawMatch.end(), lineEnd, blockElements)
-    return False
-
-
-def _isLazyContinuationLine(s: Stream, cStart: int, lineEnd: int, blockElements: set[str]) -> bool:
-    """Return True if a non-`>` line at `cStart` is a plain text line eligible to lazily continue a blockquote."""
-    rawKind, _ = matchRawBlockStart(s, cStart, lineEnd, s.config)
-    return (
-        rawKind is None
-        and not isFencedCodeStart(s, cStart, lineEnd)
-        and not isBlockHtmlStart(s, cStart, lineEnd, blockElements)
-    )
-
-
 def _autoClosePreLineParagraph(
     s: Stream,
     tagName: str,
@@ -697,181 +612,6 @@ def _autoClosePreLineParagraph(
     elif preLineHasBuriedP and s.openEls.inTagContext("p"):
         s.openEls.autoCloseStartAt(s, tagName, lineStart)
     return preLineTagDepth, preLineParentContext
-
-
-def parseBlockquote(
-    s: Stream,
-    lineStart: int,
-    cStart: int,
-    lineEnd: int,
-    *,
-    bqAbsIndent: int,
-    state: BlockState,
-    stopAt: ListStop | None,
-    checkIndents: bool,
-) -> tuple[list[ParserNode], int]:
-    """Collect consecutive `>`-prefixed (and lazy-continuation) lines and parse them recursively in a child Stream."""
-    chars = s.chars
-    length = s.length
-    indent = s.config.indent
-    lineNum = s.line(lineStart)
-    s.openEls.autoCloseStartAt(s, "blockquote", lineStart)
-    s.openEls.verifyDirectParent("blockquote", lineLoc(s, lineNum))
-
-    if not state.blockquoteWarned and not s.config.markdownBlockquotesExplicit:
-        state.blockquoteWarned = True
-        m.warn(
-            f"Line {lineNum} looks like the start of a markdown blockquote.\nIf this is intended, please set `Markup Shorthands: markdown-blockquotes yes`; if not, set it to `no`.\nSee https://speced.github.io/bikeshed/#md-blockquote for details.",
-        )
-
-    # Tracks an open fenced code block so lazy continuation is disabled until a matching closer at the same depth.
-    openFence: _OpenFence | None = None
-    canLazyContinue = False
-    subLines: list[str] = []
-    # Track stripped prefix widths per line so errors inside the child stream report accurate columns.
-    colOffsets: list[int] = []
-
-    def observeBqContent(contentStart: int, contentEnd: int) -> None:
-        """Update open-fence and lazy-continuation eligibility after consuming a blockquote line."""
-        nonlocal openFence, canLazyContinue
-        fence = matchFenceAt(s, contentStart, contentEnd)
-        if openFence is not None:
-            if (
-                fence is not None
-                and fence.gtDepth == openFence.gtDepth
-                and fence.fence[0] == openFence.fenceChar
-                and len(fence.fence) >= openFence.fenceLen
-                and fence.isCloser
-            ):
-                openFence = None
-            canLazyContinue = False
-            return
-        if fence is not None and fence.isOpener:
-            openFence = _OpenFence(fence.gtDepth, fence.fence[0], len(fence.fence))
-            canLazyContinue = False
-            return
-        allows = bqLineAllowsLazyContinuation(s, contentStart, contentEnd, state.blockElements)
-        if allows is not None:
-            canLazyContinue = allows
-
-    def consumeQuotedLine(physStart: int, gtPos: int, endPos: int) -> None:
-        """Strip one `>` prefix (and optional space/tab), record line content and column offset, and update state."""
-        afterGt = gtPos + 1
-        if afterGt < endPos and chars[afterGt] in (" ", "\t"):
-            afterGt += 1
-        subLines.append(chars[afterGt:endPos])
-        colOffsets.append((afterGt - physStart) + s.colOffset(s.lineIndex(gtPos)))
-        observeBqContent(afterGt, endPos)
-
-    # Use `currentLineStart(cStart)` (not `lineStart`) because on a list item's first line (`* > quote`),
-    # `lineStart` starts past the list marker rather than at column 0.
-    consumeQuotedLine(s.currentLineStart(cStart), cStart, lineEnd)
-
-    i = nextLinePos(lineEnd, length)
-    while i < length:
-        curLineStart = i
-        curLineEnd = findLineEnd(s, curLineStart)
-        curCStart, curAbsIndent = scanLineIndent(chars, curLineStart, curLineEnd, indent)
-
-        # Blank line without `>` always terminates the blockquote.
-        if curCStart == curLineEnd:
-            break
-
-        # Handle comment-only lines without `>` inside a blockquote: preserve their line count
-        # if the blockquote continues afterward, otherwise stop before them.
-        if chars[curCStart] != ">" and (
-            afterComment := html.trySkipCommentOrDoctypeLine(s, curLineStart, peekOnly=True)
-        ):
-            # Peek past consecutive comment-only lines to see if the blockquote continues.
-            peekI = afterComment
-            while peekI < length:
-                if (nextC := html.trySkipCommentOrDoctypeLine(s, peekI, peekOnly=True)) is not None:
-                    peekI = nextC
-                    continue
-                break
-            continues = False
-            if peekI < length:
-                pEnd = findLineEnd(s, peekI)
-                pCStart, pAbsIndent = scanLineIndent(chars, peekI, pEnd, indent)
-                if pCStart < pEnd:
-                    if pAbsIndent >= bqAbsIndent and not shouldStopForList(s, peekI, pEnd, pAbsIndent, stopAt):
-                        if chars[pCStart] == ">":
-                            continues = True
-                        elif canLazyContinue and _isLazyContinuationLine(s, pCStart, pEnd, state.blockElements):
-                            continues = True
-            if not continues:
-                break
-            curCommentI = curLineStart
-            while curCommentI < peekI:
-                if checkIndents and state.indentChecker is not None:
-                    state.indentChecker.checkLine(s, curCommentI)
-                nextCommentI = html.trySkipCommentOrDoctypeLine(s, curCommentI, peekOnly=True)
-                assert nextCommentI is not None
-                # Preserve exact physical lines of the comment so child stream line numbers stay 1:1.
-                commentSlice = chars[curCommentI:nextCommentI]
-                if commentSlice.endswith("\n"):
-                    commentSlice = commentSlice[:-1]
-                commentStartIdx = s.lineIndex(curCommentI)
-                for offsetIdx, commentLine in enumerate(commentSlice.split("\n")):
-                    subLines.append(commentLine)
-                    colOffsets.append(s.colOffset(commentStartIdx + offsetIdx))
-                curCommentI = nextCommentI
-            i = peekI
-            continue
-
-        if curAbsIndent < bqAbsIndent:
-            break
-        if shouldStopForList(s, curLineStart, curLineEnd, curAbsIndent, stopAt):
-            break
-
-        if chars[curCStart] == ">":
-            if checkIndents and state.indentChecker is not None:
-                state.indentChecker.checkLine(s, curLineStart)
-            consumeQuotedLine(curLineStart, curCStart, curLineEnd)
-            i = nextLinePos(curLineEnd, length)
-            continue
-
-        # Potential lazy continuation line: only allowed after an open paragraph
-        # (CommonMark §5.1) and only if it's a plain text line.
-        if not canLazyContinue or not _isLazyContinuationLine(s, curCStart, curLineEnd, state.blockElements):
-            break
-
-        if checkIndents and state.indentChecker is not None:
-            state.indentChecker.checkLine(s, curLineStart)
-        subLines.append(chars[curCStart:curLineEnd])
-        colOffsets.append((curCStart - curLineStart) + s.colOffset(s.lineIndex(curLineStart)))
-        i = nextLinePos(curLineEnd, length)
-
-    # Preserve a trailing newline so inline constructs that inspect `s[self.end] == "\n"`
-    # (like trailing possessive `|var|'`) behave identically inside blockquotes.
-    hadTrailingNewline = i > lineStart and chars[i - 1] == "\n"
-    subChars = "\n".join(subLines)
-    if hadTrailingNewline:
-        subChars += "\n"
-        colOffsets.append(0)
-    subStream = s.subStream(
-        context=s.config.context,
-        chars=subChars,
-        startLine=lineNum,
-        colOffsets=colOffsets,
-        openEls=s.openEls,
-        depth=s.depth,
-    )
-    s.openEls.pushBlockParent("blockquote")
-    innerNodes, _ = parseBlocks(
-        subStream,
-        0,
-        state,
-        minTagDepth=len(s.openEls.tags),
-        checkIndents=False,
-    )
-    s.openEls.popBlockParent()
-    return [
-        makeStartTag("blockquote", lineNum),
-        *innerNodes,
-        EndTag(tag="blockquote"),
-        _NEWLINE_NODE,
-    ], i
 
 
 def parseBlockBsMacro(
@@ -996,6 +736,16 @@ def _makeListBodyParser(state: BlockState, *, checkIndents: bool) -> lists.Block
     return _recurse
 
 
+def _makeBlockquoteBodyParser(state: BlockState) -> blockquotes.BlockquoteRecurseFn:
+    """Bind `state` into a `BlockquoteRecurseFn` callback for `blockquotes.parseBlockquote()`."""
+
+    def _recurse(subStream: Stream, *, minTagDepth: int) -> list[ParserNode]:
+        nodes, _ = parseBlocks(subStream, 0, state, minTagDepth=minTagDepth, checkIndents=False)
+        return nodes
+
+    return _recurse
+
+
 def _parseInlineBlockLine(
     s: Stream,
     nodes: list[ParserNode],
@@ -1037,7 +787,7 @@ def _parseInlineBlockLine(
         firstCh = chars[cStart]
         willWrapLine = (
             not (firstCh == "<" and isBlockHtmlStart(s, cStart, lineEnd, state.blockElements))
-            and not (firstCh in ("`", "~") and isFencedCodeStart(s, cStart, lineEnd))
+            and not (firstCh in ("`", "~") and markdown.isFencedCodeStart(s, cStart, lineEnd))
             and not (firstCh == "[" and macros.isMacroStart(s, cStart + 1))
         )
     if willWrapLine:
@@ -1194,6 +944,7 @@ def parseBlocks(
     canStartParagraph = initialCanStartParagraph
     pending: PendingLine | None = None
     listBodyParser: lists.BlockRecurseFn | None = None
+    bqBodyParser: blockquotes.BlockquoteRecurseFn | None = None
     # Tracks the first non-blank line after a verified non-ending blank run inside a list to avoid O(K^2) lookahead.
     listContinuesUntil = -1
 
@@ -1400,15 +1151,24 @@ def parseBlocks(
                     canStartParagraph = False
                 continue
             if rawKind == "blockquote":
+                if bqBodyParser is None:
+                    bqBodyParser = _makeBlockquoteBodyParser(state)
+                warnUnset = not state.blockquoteWarned and not cfg.markdownBlockquotesExplicit
+                if warnUnset:
+                    state.blockquoteWarned = True
                 bqNodes, i = parseBlockquote(
                     s,
                     lineStart,
                     cStart,
                     lineEnd,
                     bqAbsIndent=absIndent,
-                    state=state,
+                    blockElements=state.blockElements,
+                    indentChecker=indentChecker,
                     stopAt=stopAt,
-                    checkIndents=checkIndents,
+                    matchRawBlock=matchRawBlockStart,
+                    isBlockHtml=isBlockHtmlStart,
+                    parseSubBlocks=bqBodyParser,
+                    warnUnset=warnUnset,
                 )
                 nodes.extend(bqNodes)
                 canStartParagraph = False

@@ -5,7 +5,8 @@ This package implements Bikeshed's unified single-pass parser, turning raw spec 
 ## Module Overview
 
 - [`main.py`](main.py) — Top-level public entrypoints (`initialDocumentParse`, `nodesFromHtml`, `parseText`, `parseTitle`, `parseTitleNodes`, `strFromNodes`, `debugNodes`).
-- [`blocks.py`](blocks.py) — Block-level Markdown parser (`parseBlockStream`, `parseBlocks`, `parseBlockquote`, `parseBlockBsMacro`, `parseParagraph`, heading builders).
+- [`blocks.py`](blocks.py) — Block-level Markdown parser (`parseBlockStream`, `parseBlocks`, `parseBlockBsMacro`, `parseParagraph`, heading builders).
+- [`blockquotes.py`](blockquotes.py) — Markdown blockquote parsing (`parseBlockquote`, `bqLineAllowsLazyContinuation`, `matchFenceAt`).
 - [`lists.py`](lists.py) — Markdown and mixed HTML/Markdown list parsing (`ListStop`, `shouldStopForList`, `blankEndsList`, `matchHtmlListParent`, `parseHtmlListItem`, `parseList`).
 - [`indents.py`](indents.py) — Line/indentation scanning primitives (`skipHws`, `findLineEnd`, `scanLineIndent`, `consumeIndentAt`) and mixed-indentation linter (`IndentChecker`).
 - [`metadata.py`](metadata.py) — Bounded front-of-document metadata block and fallback `<h1>` extraction (`ExtractedMetadata`, `extractMetadata`).
@@ -41,8 +42,9 @@ result, preds
                                       └─> inline (also imports markdown, autolinks)
                                             └─> parser (also imports html, macros, markdown, autolinks, css)
                                                   └─> lists (also imports indents, html)
-                                                        └─> blocks (also imports indents, html, macros, markdown, lists)
-                                                              └─> main (also imports indents, parser)
+                                                        └─> blockquotes (also imports indents, html, markdown)
+                                                              └─> blocks (also imports indents, html, macros, markdown, lists)
+                                                                    └─> main (also imports indents, parser)
 ```
 
 ---
@@ -56,7 +58,7 @@ result, preds
 3. **`Stream(...)`** wraps the input text, pre-indexes newline offsets (`_lineBreaks` with an O(1) sequential cache falling back to O(log N) `bisect_left` for `line()`/`col()`/`loc()`), and initializes a **`TagStack`** (`s.openEls`) for tracking open elements and opacity.
 4. Fragment callers (`h.parseRawHTML()`, `h.parseBikeshedHTML()`, `includes.py`, `boilerplate.py`, `datablocks/defs.py`, metadata helpers) enter through **`nodesFromHtml()`**, **`parseText()`**, or **`parseTitle()`** instead, optionally enabling `blockMarkdown=True` or `rawHtml=True`.
 
-### 2. Block-Level Pass (`blocks.py`, `lists.py`, `indents.py`)
+### 2. Block-Level Pass (`blocks.py`, `lists.py`, `blockquotes.py`, `indents.py`)
 
 When `config.markdownBlock` is enabled, `initialDocumentParse()` runs **`parseBlockStream()` → `parseBlocks()`** (when disabled, it skips directly to inline **`nodesFromStream()`**).
 

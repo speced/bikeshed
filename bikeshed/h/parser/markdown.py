@@ -418,6 +418,17 @@ def parseCodeSpan(s: Stream, start: int) -> ResultT[list[ParserNode]]:
     return Ok([startTag, content, endTag], i)
 
 
+def isFencedCodeStart(s: Stream, cStart: int, lineEnd: int) -> bool:
+    """Return True if `cStart` starts a valid fenced code block opener (no backticks in info string)."""
+    chars = s.chars
+    if cStart >= lineEnd or chars[cStart] not in ("`", "~"):
+        return False
+    match = fencedStartRe.match(chars, cStart, lineEnd)
+    if match is None:
+        return False
+    return "`" not in chars[match.end() : lineEnd]
+
+
 def parseFencedCodeBlock(s: Stream, start: int, *, atLineStart: bool = False) -> ResultT[SafeElement]:
     """Parse a Markdown fenced code block (```` ``` ```` or `~~~`) into a `<pre>` `SafeElement`."""
     if not atLineStart and s.precedingTextOnLine(start).strip() != "":
