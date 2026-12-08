@@ -20,6 +20,8 @@ from .render_text import generateSvgFlamegraph, printTerminalReport
 if t.TYPE_CHECKING:
     import argparse
 
+    from ..test import TestFilter
+
 
 def profileSpec(
     options: argparse.Namespace,
@@ -154,11 +156,9 @@ def profileSynthetic(
     return analysis
 
 
-def profileTest(options: argparse.Namespace) -> ProfileAnalysis:
+def profileTest(filters: TestFilter, options: argparse.Namespace) -> ProfileAnalysis:
     """Profile running Bikeshed's test suite with the configured test filters."""
     from .. import test  # noqa: PLC0415
-
-    filters = test.TestFilter.fromOptions(options)
 
     pr = cProfile.Profile()
     startWall = time.perf_counter()
@@ -237,12 +237,14 @@ def handleProfileCli(options: argparse.Namespace, extras: list[str], cliMain: t.
     elif isTestMode:
         from .. import test  # noqa: PLC0415
 
-        # Profiling tests
-        # Adapt test options
-        options.groups = test.TestGroup.NONE
-        options.filters = getattr(options, "testFilters", None)
-        options.rebase = False
-        analysis = profileTest(options)
+        patterns = getattr(options, "testFilters", None) or None
+        groups = test.TestGroup.ALL if patterns else (test.TestGroup.UNIT | test.TestGroup.MANUAL)
+        filters = test.TestFilter(
+            patterns=patterns,
+            groups=groups,
+            testDir=getattr(options, "testDir", None),
+        )
+        analysis = profileTest(filters, options)
     else:
         # Default: profile spec
         analysis = profileSpec(options, extras)
