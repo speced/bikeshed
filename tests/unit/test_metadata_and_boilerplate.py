@@ -8,6 +8,7 @@ from unittest import mock
 
 from bikeshed import InputSource, Spec, boilerplate, doctypes, fingerprinting, h, metadata, repository, retrieve, t
 from bikeshed import messages as m
+from bikeshed.boilerplate import core as boilerplateCore
 from bikeshed.h.dom import E
 from bikeshed.h.tree import DocumentIndex, Element
 from bikeshed.metadata import parsers
@@ -589,7 +590,7 @@ Body text.
             def utcnow(cls) -> t.Self:
                 return cls(fakeToday.year, fakeToday.month, fakeToday.day)
 
-        with mock.patch.object(boilerplate, "datetime", _FixedDatetime):
+        with mock.patch.object(boilerplateCore, "datetime", _FixedDatetime):
             doc, console = _preprocessSpec(bs)
         with doc:
             self.assertEqual(console, "")

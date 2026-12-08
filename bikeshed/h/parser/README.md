@@ -56,7 +56,7 @@ result, preds
 1. `Spec.assembleDocument()` extracts metadata first (`initMetadata()` → `extractMetadata()`), creates an optional `IndentChecker`, and invokes **`initialDocumentParse()`** with the extracted `metadataSpans`.
 2. **`ParseConfig.fromSpec()`** builds the configuration snapshot (enabled shorthand/Markdown flags, macros, indent width, block/opaque element sets).
 3. **`Stream(...)`** wraps the input text, pre-indexes newline offsets (`_lineBreaks` with an O(1) sequential cache falling back to O(log N) `bisect_left` for `line()`/`col()`/`loc()`), and initializes a **`TagStack`** (`s.openEls`) for tracking open elements and opacity.
-4. Fragment callers (`h.parseRawHTML()`, `h.parseBikeshedHTML()`, `includes.py`, `boilerplate.py`, `datablocks/defs.py`, metadata helpers) enter through **`nodesFromHtml()`**, **`parseText()`**, or **`parseTitle()`** instead, optionally enabling `blockMarkdown=True` or `rawHtml=True`.
+4. Fragment callers (`h.parseRawHTML()`, `h.parseBikeshedHTML()`, `includes.py`, `boilerplate/`, `datablocks/defs.py`, metadata helpers) enter through **`nodesFromHtml()`**, **`parseText()`**, or **`parseTitle()`** instead, optionally enabling `blockMarkdown=True` or `rawHtml=True`.
 
 ### 2. Block-Level Pass (`blocks.py`, `lists.py`, `blockquotes.py`, `indents.py`)
 
