@@ -3,21 +3,16 @@ from __future__ import annotations
 from .. import config, h, t
 from .. import messages as m
 from . import ast
-from .markers import (
-    IDLUI,
-    DebugIDLBuilder,
-    IDLBuilder,
-    IDLSilent,
-    IDLTreeBuilder,
-    NewIdlDfn,
+from .builders import DebugIDLBuilder, IDLBuilder, IDLTreeBuilder, NewIdlDfn
+from .builtins import (
     canPreResolveLinks,
     findLocalManualDfn,
     mergeManualDfnLinkingTexts,
     normalizeIdlWhitespace,
     parseForcedInterfaces,
-    validateIDLConstructs,
 )
 from .queries import IDLParser
+from .validation import IDLUI, IDLSilent, validateIDLConstructs
 
 if t.TYPE_CHECKING:
     from ..refs.ref import Ref

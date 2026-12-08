@@ -3,27 +3,29 @@ from __future__ import annotations
 from .. import h, t
 
 if t.TYPE_CHECKING:
+    from .builders import DebugIDLBuilder, IDLBuilder, IDLTreeBuilder
+    from .builtins import normalizeIdlWhitespace
     from .main import (
         combineIdlLinkingTexts,
         getParser,
         markupIDLBlock,
     )
-    from .markers import IDLUI, DebugIDLBuilder, IDLBuilder, IDLSilent, IDLTreeBuilder, normalizeIdlWhitespace
     from .merge import mergeMarkup
     from .productions import nodesFromType
     from .queries import IDLParser
+    from .validation import IDLUI, IDLSilent
 
 _EXPORTS: dict[str, str] = {
     "IDLParser": "queries",
     "combineIdlLinkingTexts": "main",
     "getParser": "main",
     "markupIDLBlock": "main",
-    "normalizeIdlWhitespace": "markers",
-    "IDLUI": "markers",
-    "DebugIDLBuilder": "markers",
-    "IDLBuilder": "markers",
-    "IDLSilent": "markers",
-    "IDLTreeBuilder": "markers",
+    "normalizeIdlWhitespace": "builtins",
+    "IDLUI": "validation",
+    "IDLSilent": "validation",
+    "DebugIDLBuilder": "builders",
+    "IDLBuilder": "builders",
+    "IDLTreeBuilder": "builders",
     "mergeMarkup": "merge",
     "nodesFromType": "productions",
 }

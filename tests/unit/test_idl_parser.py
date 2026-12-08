@@ -6,7 +6,7 @@ import unittest
 from bikeshed import InputSource, Spec, h, retrieve
 from bikeshed import messages as m
 from bikeshed.idl import ast
-from bikeshed.idl.markers import IDLUI, DebugIDLBuilder, IDLBuilder
+from bikeshed.idl.builders import DebugIDLBuilder, IDLBuilder
 from bikeshed.idl.parser import parseArgumentListText
 from bikeshed.idl.productions import nodesFromType
 from bikeshed.idl.queries import IDLParser
@@ -21,6 +21,7 @@ from bikeshed.idl.tokenizer import (
     TOK_STRING,
     TokenStream,
 )
+from bikeshed.idl.validation import IDLUI
 
 
 class _CaptureUI:

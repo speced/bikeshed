@@ -13,7 +13,7 @@ from .ref import Ref
 from .utils import LinkFailure
 
 if t.TYPE_CHECKING:
-    from ..idl.markers import NewIdlDfn
+    from ..idl.builders import NewIdlDfn
 
     SpecDataT: t.TypeAlias = dict[str, str]
 

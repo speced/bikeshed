@@ -11,7 +11,9 @@ All internal submodules are lazy-loaded behind [`__init__.py`](__init__.py) so s
 - [`ast.py`](ast.py) — Compact `__slots__` WebIDL AST (`IdlType` with `.nullable` / `.unattributedNonNullText`, `DefaultValue` with `.valueText`, `Inheritance`, `ArgumentList`, `ExtendedAttributeList`, `Construct` with `.lineNum`, and concrete construct classes).
 - [`parser.py`](parser.py) — Single-pass LL(1)/LL(k) recursive-descent grammar parser (`parseConstructs`), error recovery, legacy WebIDL compatibility, and fast-pathed `parseArgumentListText()`.
 - [`queries.py`](queries.py) — `IDLParser` symbol table and indexed symbol/method/member query API (`parse`, `reset`, `find`, `findAll`, `findMethods`, `normalizedMethodNames`, `findTypedMembers`).
-- [`markers.py`](markers.py) — Direct AST-to-DOM builders (`IDLTreeBuilder`, `IDLBuilder` with direct detached `<dfn>`/`<a>` emission and monotonic exact line-number tracking, `DebugIDLBuilder`), pre-populated WebIDL built-in `Ref` fast path (`resolveWebIDLBuiltin`), local manual-dfn lookup (`findLocalManualDfn`), semantic validation (`validateIDLConstructs`), and diagnostic adapters (`IDLUI`, `IDLSilent`).
+- [`validation.py`](validation.py) — Semantic validation (`checkDictionaryArguments`, `validateIDLConstructs`) and diagnostic adapters (`IDLUI`, `IDLSilent`).
+- [`builtins.py`](builtins.py) — Pre-populated WebIDL built-in `Ref` fast path (`resolveWebIDLBuiltin`), local manual-dfn lookup (`findLocalManualDfn`), linking-text merging (`mergeManualDfnLinkingTexts`), and IDL block attribute helpers (`parseForcedInterfaces`, `canPreResolveLinks`, `normalizeIdlWhitespace`).
+- [`builders.py`](builders.py) — Direct AST-to-DOM builders (`IDLTreeBuilder`, `IDLBuilder` with direct detached `<dfn>`/`<a>` emission and monotonic exact line-number tracking, `DebugIDLBuilder`) and `NewIdlDfn`.
 - [`merge.py`](merge.py) — Conservative markup merger (`mergeMarkup`) that interleaves author-written HTML inside `<pre class=idl>` blocks with parser-generated `<a>`/`<idl>` elements when valid, or drops misnested author markup with errors.
 - [`productions.py`](productions.py) — `nodesFromType()` renderer turning an `ast.IdlType` into a linked `<code class="idl">` element for `argumentdef` tables.
 - [`main.py`](main.py) — Spec-level passes (`markupIDL`, `processIDL`, `markupIDLBlock`), `checkForExtraneousXmp()`, `combineIdlLinkingTexts()`, and `getParser()`.
@@ -25,8 +27,10 @@ tokenizer
   └─> ast
         ├─> parser (also imports tokenizer)
         │     └─> queries (also imports ast, parser)
-        │           └─> markers (also imports tokenizer, ast)
-        │                 └─> main (also imports ast, queries; lazy-imports merge)
+        ├─> validation (imports ast)
+        ├─> builtins (standalone: config, refs.ref)
+        │     └─> builders (imports tokenizer, ast, validation, builtins)
+        │           └─> main (imports ast, queries, validation, builtins, builders; lazy-imports merge)
         ├─> productions
         └─> __init__ (lazy facade for all submodules)
 ```
@@ -88,7 +92,7 @@ Every node uses `__slots__` and carries `(stream, startTok, endTok)` token spans
 
 ## Bikeshed Integration Pipeline
 
-### 1. Parse & Validation Pass (`main.py:markupIDL`, `markers.py`, `merge.py`)
+### 1. Parse & Validation Pass (`main.py:markupIDL`, `validation.py`, `builders.py`, `merge.py`)
 
 Called from `Spec.processDocument()` before local dfns are collected:
 
@@ -98,7 +102,7 @@ Called from `Spec.processDocument()` before local dfns are collected:
    - **Plain-text blocks (the common case, `!el.hasChildElements()`):** Runs `validateIDLConstructs()` (`[Constructor]` deprecation and required-dictionary-argument checks with exact line numbers) and queues `(el, ui, blockConstructs)` in `doc.pendingParsedIdlBlocks` — deferring DOM emission until after `dfns.processDfns()` so no intermediate `<idl>` elements are created.
    - **Blocks with manual author HTML (`el.hasChildElements()`) or `doc.debug`:** Eagerly builds nodes via `IDLBuilder` / `DebugIDLBuilder` (merging via `mergeMarkup()` when `el.hasChildElements()`, or building directly into `el` for plain-text `doc.debug` blocks) before `dfns.processDfns()`, queueing any remaining `<idl>` elements in `doc.pendingIdlBlocks`.
 
-### 2. Direct DOM Emission & Definition Registration (`main.py:processIDL`, `markers.py`)
+### 2. Direct DOM Emission & Definition Registration (`main.py:processIDL`, `builtins.py`, `builders.py`)
 
 Called from `Spec.processDocument()` right after manual `<dfn>` elements are indexed in `doc.refs.localRefs`:
 
@@ -125,6 +129,6 @@ Called from `Spec.processDocument()` right after manual `<dfn>` elements are ind
 
 ## Practical Notes
 
-- **Lazy-import hygiene**: All submodules (`bikeshed.idl.tokenizer`, `ast`, `parser`, `queries`, `markers`, `merge`, `productions`, `main`) are listed in `banned-module-level-imports` in `pyproject.toml`. External callers should import `from bikeshed import idl` (or put type-only imports behind `if t.TYPE_CHECKING:`).
-- **Adding new WebIDL types/keywords**: Update the classification sets in [`tokenizer.py`](tokenizer.py), type parsing in [`parser.py`](parser.py), markup specs in [`markers.py`](markers.py), and type rendering in [`productions.py`](productions.py) together.
+- **Lazy-import hygiene**: All submodules (`bikeshed.idl.tokenizer`, `ast`, `parser`, `queries`, `validation`, `builtins`, `builders`, `merge`, `productions`, `main`) are listed in `banned-module-level-imports` in `pyproject.toml`. External callers should import `from bikeshed import idl` (or put type-only imports behind `if t.TYPE_CHECKING:`).
+- **Adding new WebIDL types/keywords**: Update the classification sets in [`tokenizer.py`](tokenizer.py), type parsing in [`parser.py`](parser.py), built-in refs in [`builtins.py`](builtins.py), markup specs in [`builders.py`](builders.py), and type rendering in [`productions.py`](productions.py) together.
 - **Tests**: Unit tests live in [`tests/unit/test_idl_parser.py`](../../tests/unit/test_idl_parser.py) (tokenizer, parser, AST, queries, error recovery, dictionary validation, `IDLBuilder`, `DebugIDLBuilder`, `nodesFromType`), [`tests/unit/test_idl_cddl_highlight.py`](../../tests/unit/test_idl_cddl_highlight.py) (end-to-end Spec IDL processing), and [`tests/unit/test_spec_and_passes.py`](../../tests/unit/test_spec_and_passes.py) (`TestWebIdlMethods`).
