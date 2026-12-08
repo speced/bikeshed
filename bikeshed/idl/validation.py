@@ -5,6 +5,7 @@ import dataclasses
 from .. import h, t
 from .. import messages as m
 from . import ast
+from .tokenizer import NO_TOK
 
 
 class _BufferedMessage(t.NamedTuple):
@@ -46,7 +47,7 @@ def checkDictionaryArguments(
                 if not sym.hasRequiredMembers(symbolTable, unknownIsRequired=True):
                     lineOffset = (
                         argList.stream.lineAt(argList.closeParenTok)
-                        if argList.closeParenTok >= 0
+                        if argList.closeParenTok != NO_TOK
                         else argList.stream.lineAfter(argList.endTok - 1)
                     )
                     lineNum = ui.formatLineNum(lineOffset) if ui is not None else None
@@ -74,7 +75,7 @@ def validateIDLConstructs(
         for ea in extAttrs.attributes:
             if ea.idlType == "constructor" and ea.attribute == "Constructor":
                 parentName = ea.parent.name if ea.parent is not None else None
-                tok = ea.attrTok if ea.attrTok >= 0 else ea.startTok
+                tok = ea.attrTok if ea.attrTok != NO_TOK else ea.startTok
                 lineNum = ea.stream.formatLineAt(tok)
                 m.die(
                     f"The [Constructor] extended attribute (on {parentName}) is deprecated, please switch to a constructor() method.",

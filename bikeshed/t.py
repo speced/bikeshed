@@ -30,6 +30,7 @@ if TYPE_CHECKING:
         Container,
         DefaultDict,
         Deque,
+        Final,
         FrozenSet,
         Generator,
         Iterable,

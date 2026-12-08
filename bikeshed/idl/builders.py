@@ -10,7 +10,7 @@ from .builtins import (
     parseForcedInterfaces,
     resolveWebIDLBuiltin,
 )
-from .tokenizer import TokenStream
+from .tokenizer import NO_TOK, TokenStream
 
 if t.TYPE_CHECKING:
     from ..refs.ref import Ref
@@ -492,20 +492,20 @@ class IDLBuilder:
             self._visitExtAttrs(construct.extendedAttributes)
 
         if isinstance(construct, ast.Attribute):
-            if construct.stringifierTok >= 0:
+            if construct.stringifierTok != NO_TOK:
                 self._emitKeyword(construct.stringifierTok, construct)
             self._visitType(construct.type, construct)
             self._emitName(construct.nameTok, construct)
 
         elif isinstance(construct, ast.Operation):
-            if construct.stringifierTok >= 0:
+            if construct.stringifierTok != NO_TOK:
                 self._emitKeyword(construct.stringifierTok, construct)
             if construct.specialToks is not None:
                 for tokIdx in construct.specialToks:
                     self._emitKeyword(tokIdx, construct)
             if construct.returnType is not None:
                 self._visitType(construct.returnType, construct)
-            if construct.nameTok >= 0:
+            if construct.nameTok != NO_TOK:
                 self._emitName(construct.nameTok, construct)
             if construct.arguments is not None:
                 self._visitArgumentList(construct.arguments)
@@ -590,7 +590,7 @@ class IDLBuilder:
 
     def _emitKeyword(self, tokIdx: int, construct: ast.Construct) -> None:
         """Emit markup for WebIDL syntax keywords (`stringifier`, special ops, built-in types)."""
-        if tokIdx < 0:
+        if tokIdx == NO_TOK:
             return
         text = self._texts[tokIdx]
         startChar = self._starts[tokIdx]
@@ -640,7 +640,7 @@ class IDLBuilder:
 
     def _emitTypeName(self, tokIdx: int, construct: ast.Construct) -> None:
         """Emit markup for non-defining type names, extended-attribute targets, and constructor aliases."""
-        if tokIdx < 0:
+        if tokIdx == NO_TOK:
             return
         text = self._texts[tokIdx]
         startChar = self._starts[tokIdx]
@@ -680,7 +680,7 @@ class IDLBuilder:
 
     def _emitName(self, tokIdx: int, construct: ast.Construct) -> None:
         """Emit markup for defining names (interfaces, methods, attributes, arguments, etc.)."""
-        if tokIdx < 0:
+        if tokIdx == NO_TOK:
             return
         idlType = construct.idlType
         if idlType not in config.idlTypes:

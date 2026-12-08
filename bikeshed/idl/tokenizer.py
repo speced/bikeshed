@@ -5,6 +5,9 @@ import re
 from .. import t
 
 if t.TYPE_CHECKING:
+    from typing import Literal
+
+    type TokenKind = Literal[0, 1, 2, 3, 4, 5, 6, 7]
 
     class IDLUIProtocol(t.Protocol):
         def error(self, detail: str, lineNum: int | None = None) -> None: ...
@@ -14,15 +17,18 @@ if t.TYPE_CHECKING:
         def formatLineNum(self, localNum: int) -> str | None: ...
 
 
+# Sentinel for an absent token index in AST nodes and parser helpers.
+NO_TOK: t.Final[int] = -1
+
 # Integer token kind constants for fast O(1) comparisons in hot loops.
-TOK_EOF = 0
-TOK_IDENT = 1
-TOK_KEYWORD = 2
-TOK_PUNCT = 3
-TOK_INT = 4
-TOK_FLOAT = 5
-TOK_STRING = 6
-TOK_OTHER = 7
+TOK_EOF: t.Literal[0] = 0
+TOK_IDENT: t.Literal[1] = 1
+TOK_KEYWORD: t.Literal[2] = 2
+TOK_PUNCT: t.Literal[3] = 3
+TOK_INT: t.Literal[4] = 4
+TOK_FLOAT: t.Literal[5] = 5
+TOK_STRING: t.Literal[6] = 6
+TOK_OTHER: t.Literal[7] = 7
 
 # Exact WebIDL keyword set (matches widlparser's SYMBOL_IDENTS).
 KEYWORDS: frozenset[str] = frozenset(
@@ -183,7 +189,7 @@ _TOKEN_RE = re.compile(
 )
 
 # Map 1-based regex group index -> token kind constant (index 0 unused).
-_INDEX_TO_KIND: tuple[int, ...] = (
+_INDEX_TO_KIND: tuple[TokenKind, ...] = (
     TOK_EOF,
     TOK_IDENT,
     TOK_PUNCT,
@@ -214,7 +220,7 @@ class TokenStream:
     __slots__ = ("ends", "kinds", "n", "pos", "raw", "starts", "texts", "ui")
 
     raw: str
-    kinds: list[int]
+    kinds: list[TokenKind]
     texts: list[str]
     starts: list[int]
     ends: list[int]
@@ -225,7 +231,7 @@ class TokenStream:
     def __init__(self, text: str, ui: IDLUIProtocol | None = None) -> None:
         self.raw = text
         self.ui = ui
-        kinds: list[int] = []
+        kinds: list[TokenKind] = []
         texts: list[str] = []
         starts: list[int] = []
         ends: list[int] = []

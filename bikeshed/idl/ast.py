@@ -3,32 +3,61 @@ from __future__ import annotations
 import itertools
 
 from .. import t
-from .tokenizer import TokenStream
+from .tokenizer import NO_TOK, TokenStream
+
+if t.TYPE_CHECKING:
+    from typing import Literal
+
+    type IdlTypeKind = Literal[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    type ExtAttrKind = Literal[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    type IdlConstructType = Literal[
+        "argument",
+        "async-iterable",
+        "attribute",
+        "callback",
+        "const",
+        "constructor",
+        "dict-member",
+        "dictionary",
+        "enum",
+        "extended-attribute",
+        "implements",
+        "includes",
+        "interface",
+        "iterable",
+        "maplike",
+        "method",
+        "namespace",
+        "setlike",
+        "stringifier",
+        "typedef",
+        "unknown",
+    ]
 
 # IdlType kind constants
-TYPE_PRIMITIVE = 0
-TYPE_STRING = 1
-TYPE_BUFFER = 2
-TYPE_OBJECT = 3
-TYPE_ANY = 4
-TYPE_NAMED = 5
-TYPE_SEQUENCE = 6
-TYPE_PROMISE = 7
-TYPE_RECORD = 8
-TYPE_UNION = 9
+TYPE_PRIMITIVE: Literal[0] = 0
+TYPE_STRING: Literal[1] = 1
+TYPE_BUFFER: Literal[2] = 2
+TYPE_OBJECT: Literal[3] = 3
+TYPE_ANY: Literal[4] = 4
+TYPE_NAMED: Literal[5] = 5
+TYPE_SEQUENCE: Literal[6] = 6
+TYPE_PROMISE: Literal[7] = 7
+TYPE_RECORD: Literal[8] = 8
+TYPE_UNION: Literal[9] = 9
 
 # ExtendedAttribute kind constants
-EXT_NO_ARGS = 0
-EXT_ARG_LIST = 1
-EXT_IDENT = 2
-EXT_IDENT_LIST = 3
-EXT_NAMED_ARG_LIST = 4
-EXT_TYPE_PAIR = 5
-EXT_STRING = 6
-EXT_INT = 7
-EXT_DECIMAL = 8
-EXT_INT_LIST = 9
-EXT_UNKNOWN = 10
+EXT_NO_ARGS: Literal[0] = 0
+EXT_ARG_LIST: Literal[1] = 1
+EXT_IDENT: Literal[2] = 2
+EXT_IDENT_LIST: Literal[3] = 3
+EXT_NAMED_ARG_LIST: Literal[4] = 4
+EXT_TYPE_PAIR: Literal[5] = 5
+EXT_STRING: Literal[6] = 6
+EXT_INT: Literal[7] = 7
+EXT_DECIMAL: Literal[8] = 8
+EXT_INT_LIST: Literal[9] = 9
+EXT_UNKNOWN: Literal[10] = 10
 
 
 class IdlType:
@@ -51,7 +80,7 @@ class IdlType:
     def __init__(
         self,
         stream: TokenStream,
-        kind: int,
+        kind: IdlTypeKind,
         startTok: int,
         *,
         innerStartTok: int,
@@ -59,7 +88,7 @@ class IdlType:
         endTok: int,
         extAttrs: ExtendedAttributeList | None = None,
         name: str | None = None,
-        keyTok: int = -1,
+        keyTok: int = NO_TOK,
         innerType: IdlType | None = None,
         unionMembers: list[IdlType] | None = None,
     ) -> None:
@@ -180,7 +209,7 @@ class ArgumentList:
         startTok: int,
         endTok: int,
         arguments: list[Argument],
-        closeParenTok: int = -1,
+        closeParenTok: int = NO_TOK,
     ) -> None:
         self.stream = stream
         self.startTok = startTok
@@ -274,7 +303,7 @@ class Construct:
 
     __slots__ = ("endTok", "extendedAttributes", "nameTok", "parent", "startTok", "stream")
 
-    _IDL_TYPE: t.ClassVar[str] = "unknown"
+    _IDL_TYPE: t.ClassVar[IdlConstructType] = "unknown"
 
     def __init__(
         self,
@@ -282,7 +311,7 @@ class Construct:
         startTok: int,
         endTok: int,
         *,
-        nameTok: int = -1,
+        nameTok: int = NO_TOK,
         parent: Construct | None = None,
         extendedAttributes: ExtendedAttributeList | None = None,
     ) -> None:
@@ -294,7 +323,7 @@ class Construct:
         self.extendedAttributes = extendedAttributes
 
     @property
-    def idlType(self) -> str:
+    def idlType(self) -> IdlConstructType:
         return self._IDL_TYPE
 
     @property
@@ -384,7 +413,7 @@ class Construct:
     @property
     def nameLineNum(self) -> str | None:
         """Return formatted source line number at this construct's identifier token (falling back to startTok)."""
-        return self.stream.formatLineAt(self.nameTok if self.nameTok >= 0 else self.startTok)
+        return self.stream.formatLineAt(self.nameTok if self.nameTok != NO_TOK else self.startTok)
 
     def __str__(self) -> str:
         return self.stream.slice(self.startTok, self.endTok)
@@ -402,7 +431,7 @@ class _NamedConstruct(Construct):
         endTok: int,
         *,
         name: str,
-        nameTok: int = -1,
+        nameTok: int = NO_TOK,
         parent: Construct | None = None,
         extendedAttributes: ExtendedAttributeList | None = None,
     ) -> None:
@@ -440,10 +469,10 @@ class ExtendedAttribute(Construct):
         stream: TokenStream,
         startTok: int,
         endTok: int,
-        kind: int,
+        kind: ExtAttrKind,
         *,
         parent: Construct | None = None,
-        attrTok: int = -1,
+        attrTok: int = NO_TOK,
         attribute: str | None = None,
         valueToks: list[int] | None = None,
         value: str | None = None,
@@ -462,7 +491,7 @@ class ExtendedAttribute(Construct):
         self.valueType = valueType
 
     @property
-    def idlType(self) -> str:
+    def idlType(self) -> IdlConstructType:
         if self.kind in (EXT_NO_ARGS, EXT_ARG_LIST):
             return "constructor" if self.attribute == "Constructor" else "extended-attribute"
         if self.kind in (
@@ -623,7 +652,7 @@ class Attribute(_NamedConstruct):
         parent: Construct | None = None,
         extendedAttributes: ExtendedAttributeList | None = None,
         readonly: bool = False,
-        stringifierTok: int = -1,
+        stringifierTok: int = NO_TOK,
     ) -> None:
         super().__init__(
             stream,
@@ -666,13 +695,13 @@ class Operation(Construct):
         startTok: int,
         endTok: int,
         *,
-        idlType: str = "method",
+        idlType: IdlConstructType = "method",
         name: str | None = None,
-        nameTok: int = -1,
+        nameTok: int = NO_TOK,
         returnType: IdlType | None = None,
         arguments: ArgumentList | None = None,
         specialToks: list[int] | None = None,
-        stringifierTok: int = -1,
+        stringifierTok: int = NO_TOK,
         isConstructor: bool = False,
         parent: Construct | None = None,
         extendedAttributes: ExtendedAttributeList | None = None,
@@ -694,7 +723,7 @@ class Operation(Construct):
         self.isConstructor = isConstructor
 
     @property
-    def idlType(self) -> str:
+    def idlType(self) -> IdlConstructType:
         return self._idlType
 
     @property
@@ -749,7 +778,7 @@ class IterableMember(Construct):
         self._arguments = arguments
 
     @property
-    def idlType(self) -> str:
+    def idlType(self) -> IdlConstructType:
         return "async-iterable" if self.isAsync else "iterable"
 
     @property

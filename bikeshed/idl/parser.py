@@ -12,6 +12,7 @@ from .tokenizer import (
     FLOAT_KEYWORDS,
     FLOAT_LITERAL_KEYWORDS,
     GENERIC_SEQUENCE_TYPES,
+    NO_TOK,
     OBJECT_TYPES,
     OPERATION_NAME_KEYWORDS,
     PRIMITIVE_SIMPLE_KEYWORDS,
@@ -29,7 +30,7 @@ from .tokenizer import (
 )
 
 if t.TYPE_CHECKING:
-    from .tokenizer import IDLUIProtocol
+    from .tokenizer import IDLUIProtocol, TokenKind
 
 # Comma-separated bare argument names (with optional `...` variadic prefix) cannot be a typed WebIDL ArgumentList
 # because every WebIDL Argument requires `<Type> <name>` (at least two tokens per argument).
@@ -82,36 +83,36 @@ def _consumeTypeSuffixStartingWithArray(stream: TokenStream) -> None:
 
 
 def _consumeArgumentName(stream: TokenStream) -> int:
-    """Consume `ArgumentName := Identifier | ArgumentNameKeyword` and return its token index or -1."""
+    """Consume `ArgumentName := Identifier | ArgumentNameKeyword` and return its token index or `NO_TOK`."""
     pos = stream.pos
     kind = stream.kinds[pos]
     if kind == TOK_IDENT or (kind == TOK_KEYWORD and stream.texts[pos] in ARGUMENT_NAME_KEYWORDS):
         stream.pos = pos + 1
         return pos
-    return -1
+    return NO_TOK
 
 
 def _consumeAttributeName(stream: TokenStream) -> int:
-    """Consume `AttributeName := Identifier | AttributeNameKeyword` and return its token index or -1."""
+    """Consume `AttributeName := Identifier | AttributeNameKeyword` and return its token index or `NO_TOK`."""
     pos = stream.pos
     kind = stream.kinds[pos]
     if kind == TOK_IDENT or (kind == TOK_KEYWORD and stream.texts[pos] in ATTRIBUTE_NAME_KEYWORDS):
         stream.pos = pos + 1
         return pos
-    return -1
+    return NO_TOK
 
 
 def _consumeOperationName(stream: TokenStream) -> int:
-    """Consume `OperationName := Identifier | OperationNameKeyword` and return its token index or -1."""
+    """Consume `OperationName := Identifier | OperationNameKeyword` and return its token index or `NO_TOK`."""
     pos = stream.pos
     kind = stream.kinds[pos]
     if kind == TOK_IDENT or (kind == TOK_KEYWORD and stream.texts[pos] in OPERATION_NAME_KEYWORDS):
         stream.pos = pos + 1
         return pos
-    return -1
+    return NO_TOK
 
 
-_EXT_LITERAL_KIND: dict[int, int] = {
+_EXT_LITERAL_KIND: dict[TokenKind, ast.ExtAttrKind] = {
     TOK_STRING: ast.EXT_STRING,
     TOK_FLOAT: ast.EXT_DECIMAL,
     TOK_INT: ast.EXT_INT,
@@ -496,12 +497,12 @@ def _parseType(
 
 
 def _parseIgnoreInOut(stream: TokenStream) -> int:
-    """Return token index if current token is legacy `in`/`out`, else -1."""
+    """Return token index if current token is legacy `in`/`out`, else `NO_TOK`."""
     pos = stream.pos
     if stream.kinds[pos] == TOK_IDENT and stream.texts[pos] in ("in", "out"):
         stream.pos = pos + 1
         return pos
-    return -1
+    return NO_TOK
 
 
 def _parseIgnoreClause(stream: TokenStream) -> None:
@@ -579,11 +580,11 @@ def _parseArgument(stream: TokenStream, parent: ast.Construct | None) -> ast.Arg
             stream.pos = startTok
             return None
         nameTok = _consumeArgumentName(stream)
-        if nameTok < 0:
+        if nameTok == NO_TOK:
             stream.pos = startTok
             return None
         default = _parseDefault(stream)
-        if ignTok >= 0:
+        if ignTok != NO_TOK:
             stream.reportIgnored(ignTok, ignTok + 1)
         arg = ast.Argument(
             stream,
@@ -605,22 +606,22 @@ def _parseArgument(stream: TokenStream, parent: ast.Construct | None) -> ast.Arg
     while True:
         argType = _parseType(stream, withExtAttrs=False, parent=None)
         variadic = False
-        nameTok = -1
+        nameTok = NO_TOK
         if argType is not None:
             if kinds[stream.pos] == TOK_PUNCT and texts[stream.pos] == "...":
                 variadic = True
                 stream.pos += 1
             nameTok = _consumeArgumentName(stream)
-        if (argType is None or nameTok < 0) and ignTok >= 0:
+        if (argType is None or nameTok == NO_TOK) and ignTok != NO_TOK:
             # Retry treating the legacy `in`/`out` token itself as a type name.
             stream.pos = ignTok
-            ignTok = -1
+            ignTok = NO_TOK
             continue
         break
-    if argType is None or nameTok < 0:
+    if argType is None or nameTok == NO_TOK:
         stream.pos = startTok
         return None
-    if ignTok >= 0:
+    if ignTok != NO_TOK:
         stream.reportIgnored(ignTok, ignTok + 1)
     arg = ast.Argument(
         stream,
@@ -976,7 +977,7 @@ def _parseAttributeRest(
     extAttrs: ast.ExtendedAttributeList | None,
     parent: ast.Construct | None,
     *,
-    stringifierTok: int = -1,
+    stringifierTok: int = NO_TOK,
 ) -> ast.Attribute | None:
     """Parse `["readonly"] "attribute" TypeWithExtendedAttributes AttributeName [Ignore] ";"`."""
     kinds = stream.kinds
@@ -993,7 +994,7 @@ def _parseAttributeRest(
     if attrType is None:
         return None
     nameTok = _consumeAttributeName(stream)
-    if nameTok < 0:
+    if nameTok == NO_TOK:
         return None
     _parseIgnoreClause(stream)
     _consumeSemicolon(stream)
@@ -1020,9 +1021,9 @@ def _parseOperationRest(
     parent: ast.Construct | None,
     returnType: ast.IdlType,
     *,
-    idlType: str = "method",
+    idlType: ast.IdlConstructType = "method",
     specialToks: list[int] | None = None,
-    stringifierTok: int = -1,
+    stringifierTok: int = NO_TOK,
 ) -> ast.Operation | None:
     """Parse `[OperationName] "(" [ArgumentList] ")" [Ignore] ";"`."""
     kinds = stream.kinds
@@ -1042,11 +1043,11 @@ def _parseOperationRest(
     _parseIgnoreClause(stream)
     _consumeSemicolon(stream)
 
-    if nameTok >= 0:
+    if nameTok != NO_TOK:
         opName: str | None = stripLeadingUnderscore(texts[nameTok])
     elif specialToks:
         opName = f"__{texts[specialToks[0]]}__"
-    elif stringifierTok >= 0:
+    elif stringifierTok != NO_TOK:
         opName = "__stringifier__"
     else:
         opName = None
