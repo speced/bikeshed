@@ -12,7 +12,7 @@ from alive_progress import alive_it
 
 from .. import config, t
 from .. import messages as m
-from ..refs import source as refSource
+from ..refs import index as refIndex
 
 if t.TYPE_CHECKING:
     AnchorsT: t.TypeAlias = defaultdict[str, list["AnchorT"]]
@@ -137,7 +137,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
             with open(p, "w", encoding="utf-8", newline="\n") as f:
                 f.write(json.dumps(methods, ensure_ascii=False, indent=2, sort_keys=True))
             idxPath = os.path.join(path, "methods.idx")
-            refSource.buildJsonObjectIndex(p, idxPath)
+            refIndex.buildJsonObjectIndex(p, idxPath)
             writtenPaths.add(idxPath)
         except Exception as e:
             m.die(f"Couldn't save methods database to disk.\n{e}")
@@ -148,7 +148,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
             with open(p, "w", encoding="utf-8", newline="\n") as f:
                 f.write(json.dumps(fors, ensure_ascii=False, indent=2, sort_keys=True))
             idxPath = os.path.join(path, "fors.idx")
-            refSource.buildJsonObjectIndex(p, idxPath)
+            refIndex.buildJsonObjectIndex(p, idxPath)
             writtenPaths.add(idxPath)
         except Exception as e:
             m.die(f"Couldn't save fors database to disk.\n{e}")
@@ -479,5 +479,5 @@ def writeAnchorsFile(anchors: AnchorsT, path: str) -> set[str]:
             anchorsByKey[refKey].append("\n".join(lines))
     dataPath = os.path.join(path, "anchors.data")
     idxPath = os.path.join(path, "anchors.idx")
-    refSource.writeIndexedAnchors(anchorsByKey, dataPath, idxPath)
+    refIndex.writeIndexedAnchors(anchorsByKey, dataPath, idxPath)
     return {dataPath, idxPath}

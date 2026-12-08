@@ -12,6 +12,7 @@ from bikeshed import config, doctypes, metadata, retrieve, t
 from bikeshed import messages as m
 from bikeshed.metadata import joins, parsers
 from bikeshed.refs import Ref
+from bikeshed.refs import index as refIndex
 from bikeshed.refs import source as refSource
 from bikeshed.refs import utils as refUtils
 from bikeshed.refs.utils import LinkFailure
@@ -281,7 +282,7 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
                 "",
             ],
         )
-        bulk = refSource.decodeAnchors(raw)
+        bulk = refIndex.decodeAnchors(raw)
         self.assertEqual(len(bulk["alpha"]), 2)
         self.assertEqual(len(bulk["beta"]), 1)
         self.assertEqual(bulk["alpha"][0].for_, ["Ctx"])
@@ -365,10 +366,10 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
 
             dataPath = os.path.join(tmpdir, "anchors.data")
             idxPath = os.path.join(tmpdir, "anchors.idx")
-            numKeys, numEntries = refSource.mergeAnchorDirToIndexed(anchorsDir, dataPath, idxPath)
+            numKeys, numEntries = refIndex.mergeAnchorDirToIndexed(anchorsDir, dataPath, idxPath)
             self.assertEqual((numKeys, numEntries), (3, 4))
 
-            store = refSource.IndexedAnchorStore(dataPath, idxPath)
+            store = refIndex.IndexedAnchorStore(dataPath, idxPath)
             try:
                 alphas = store.decodeRefs("alpha")
                 self.assertEqual(len(alphas), 2)
@@ -387,8 +388,8 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
             # Empty store must not fail on 0-byte anchors.data
             emptyData = os.path.join(tmpdir, "empty.data")
             emptyIdx = os.path.join(tmpdir, "empty.idx")
-            self.assertEqual(refSource.writeIndexedAnchors({}, emptyData, emptyIdx), (0, 0))
-            emptyStore = refSource.IndexedAnchorStore(emptyData, emptyIdx)
+            self.assertEqual(refIndex.writeIndexedAnchors({}, emptyData, emptyIdx), (0, 0))
+            emptyStore = refIndex.IndexedAnchorStore(emptyData, emptyIdx)
             try:
                 self.assertEqual(emptyStore.decodeRefs("alpha"), [])
                 self.assertEqual(dict(emptyStore.decodeAll()), {})
@@ -428,9 +429,9 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
             }
             with open(forsPath, "w", encoding="utf-8") as fh:
                 json.dump(forsData, fh, indent=2, ensure_ascii=False)
-            self.assertEqual(refSource.buildJsonObjectIndex(forsPath, forsIdx), 4)
+            self.assertEqual(refIndex.buildJsonObjectIndex(forsPath, forsIdx), 4)
 
-            store = refSource.IndexedJsonStore(forsPath, forsIdx)
+            store = refIndex.IndexedJsonStore(forsPath, forsIdx)
             try:
                 for k, v in forsData.items():
                     self.assertEqual(store.get(k), v)
@@ -444,8 +445,8 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
             emptyIdx = os.path.join(tmpdir, "empty.idx")
             with open(emptyJson, "w", encoding="utf-8") as fh:
                 fh.write("{}")
-            self.assertEqual(refSource.buildJsonObjectIndex(emptyJson, emptyIdx), 0)
-            emptyStore = refSource.IndexedJsonStore(emptyJson, emptyIdx)
+            self.assertEqual(refIndex.buildJsonObjectIndex(emptyJson, emptyIdx), 0)
+            emptyStore = refIndex.IndexedJsonStore(emptyJson, emptyIdx)
             try:
                 self.assertIsNone(emptyStore.get("anything"))
             finally:
@@ -456,8 +457,8 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
             dupIdx = os.path.join(tmpdir, "dup.idx")
             with open(dupJson, "w", encoding="utf-8") as fh:
                 fh.write('{"a": [1], "a": [2]}')
-            self.assertEqual(refSource.buildJsonObjectIndex(dupJson, dupIdx), 1)
-            dupStore = refSource.IndexedJsonStore(dupJson, dupIdx)
+            self.assertEqual(refIndex.buildJsonObjectIndex(dupJson, dupIdx), 1)
+            dupStore = refIndex.IndexedJsonStore(dupJson, dupIdx)
             try:
                 self.assertEqual(dupStore.get("a"), [2])
             finally:
@@ -473,7 +474,7 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
             }
             with open(methodsPath, "w", encoding="utf-8") as fh:
                 json.dump(methodsData, fh, indent=2)
-            self.assertEqual(refSource.buildJsonObjectIndex(methodsPath, methodsIdx), 1)
+            self.assertEqual(refIndex.buildJsonObjectIndex(methodsPath, methodsIdx), 1)
 
             # Mutate JSON files to invalidate the cached dataSize in *.idx
             forsData["Document"] = ["updatedTerm"]
@@ -484,7 +485,7 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
                 json.dump(methodsData, fh, indent=2)
 
             with self.assertRaises(ValueError):
-                refSource.IndexedJsonStore(forsPath, forsIdx)
+                refIndex.IndexedJsonStore(forsPath, forsIdx)
 
             staleRs = refSource.RefSource("foreign", fileRequester=DirRequester(tmpdir))
             try:
@@ -616,12 +617,12 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
             with open(idxPath, "rb") as fh:
                 origIdxBytes = fh.read()
             rebuiltIdxPath = os.path.join(tmpdir, "rebuilt.idx")
-            self.assertEqual(refSource.buildAnchorIndex(dataPath, rebuiltIdxPath), (3, 4))
+            self.assertEqual(refIndex.buildAnchorIndex(dataPath, rebuiltIdxPath), (3, 4))
             with open(rebuiltIdxPath, "rb") as fh:
                 self.assertEqual(fh.read(), origIdxBytes)
             os.remove(rebuiltIdxPath)
 
-            store = refSource.IndexedAnchorStore(dataPath, idxPath)
+            store = refIndex.IndexedAnchorStore(dataPath, idxPath)
             try:
                 fooRefs = store.decodeRefs("foobar")
                 self.assertEqual(len(fooRefs), 2)
@@ -638,7 +639,7 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
                 fh.write("b\nb\ndfn\ns\ns\n1\ncurrent\nu2\n1\n1\n-\n")
                 fh.write("a\na\ndfn\ns\ns\n1\ncurrent\nu3\n1\n1\n-\n")
             with self.assertRaisesRegex(ValueError, "Non-contiguous"):
-                refSource.buildAnchorIndex(badAnchors, os.path.join(tmpdir, "bad.idx"))
+                refIndex.buildAnchorIndex(badAnchors, os.path.join(tmpdir, "bad.idx"))
             os.remove(badAnchors)
 
             # Missing anchors.idx next to anchors.data is rebuilt transparently by RefSource
@@ -764,8 +765,8 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
             with open(dataPath, "wb") as fh:
                 fh.write(crlfPayload.encode("utf-8"))
 
-            self.assertEqual(refSource.buildAnchorIndex(dataPath, idxPath), (2, 3))
-            store = refSource.IndexedAnchorStore(dataPath, idxPath)
+            self.assertEqual(refIndex.buildAnchorIndex(dataPath, idxPath), (2, 3))
+            store = refIndex.IndexedAnchorStore(dataPath, idxPath)
             try:
                 fooRefs = store.decodeRefs("foobar")
                 self.assertEqual(len(fooRefs), 2)

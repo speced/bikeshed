@@ -16,7 +16,7 @@ import tenacity
 from .. import messages as m
 from .. import t
 from ..bsresult import Err, Ok, Result, isErr, isOk
-from ..refs import source as refSource
+from ..refs import index as refIndex
 from .manifest import Manifest
 from .mode import UpdateMode
 
@@ -198,7 +198,7 @@ def ensureLocalIndices(path: str, updatedRelPaths: t.Collection[str] = ()) -> No
     if os.path.isfile(anchorsData):
         if "anchors.data" in updated or not _isIndexCurrent(anchorsData, anchorsIdx, isAnchor=True):
             m.say("Indexing anchors.data...")
-            refSource.buildAnchorIndex(anchorsData, anchorsIdx)
+            refIndex.buildAnchorIndex(anchorsData, anchorsIdx)
         anchorsDir = os.path.join(path, "anchors")
         if os.path.isdir(anchorsDir):
             # Remove the now-empty legacy per-prefix `anchors/` directory (ignore if non-empty).
@@ -214,7 +214,7 @@ def ensureLocalIndices(path: str, updatedRelPaths: t.Collection[str] = ()) -> No
         if os.path.isfile(jsonPath):
             if jsonRel in updated or not _isIndexCurrent(jsonPath, idxPath, isAnchor=False):
                 m.say(f"Indexing {jsonRel}...")
-                refSource.buildJsonObjectIndex(jsonPath, idxPath)
+                refIndex.buildJsonObjectIndex(jsonPath, idxPath)
         elif os.path.isfile(idxPath):
             os.remove(idxPath)
 
@@ -234,10 +234,8 @@ def _isIndexCurrent(dataPath: str, idxPath: str, *, isAnchor: bool) -> bool:
     try:
         if os.path.getmtime(idxPath) < os.path.getmtime(dataPath):
             return False
-        store: refSource.IndexedAnchorStore | refSource.IndexedJsonStore = (
-            refSource.IndexedAnchorStore(dataPath, idxPath)
-            if isAnchor
-            else refSource.IndexedJsonStore(dataPath, idxPath)
+        store: refIndex.IndexedAnchorStore | refIndex.IndexedJsonStore = (
+            refIndex.IndexedAnchorStore(dataPath, idxPath) if isAnchor else refIndex.IndexedJsonStore(dataPath, idxPath)
         )
         store.close()
     except (ValueError, OSError):
