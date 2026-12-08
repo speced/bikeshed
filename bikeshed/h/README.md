@@ -5,7 +5,8 @@ This package implements Bikeshed's bespoke Python HTML DOM, live document index,
 ## Module Overview
 
 - [`tree.py`](tree.py) — Core `__slots__`-based `Element` node (including tree mutation, attribute/class, traversal, and text methods) and live inverted `DocumentIndex` (`INDEXED_ATTRS`, `INDEXED_BS_ATTRS`, `PROMOTED_BS_ATTRS`, `_orderKey`).
-- [`dom.py`](dom.py) — Standalone document/spec-scoped query and helper functions (`findByTag`, `findByClass`, `findByAttr`, `findByBs`, `findHeadings`, `findDfns`, `dedupIDs`, `isNormative`, `E.*`, `outerHTML`/`innerHTML`, string/escaping utilities, and a pure-Python CSS selector fallback `findAll`/`find` for `bs-extensions.include`).
+- [`dom.py`](dom.py) — Standalone document/spec-scoped query and helper functions (`findByTag`, `findByClass`, `findByAttr`, `findByBs`, `findHeadings`, `findDfns`, `dedupIDs`, `isNormative`, `E.*`, `outerHTML`/`innerHTML`, and string/escaping utilities).
+- [`selectors.py`](selectors.py) — Pure-Python CSS selector compiler, matcher, and index-backed evaluator (`findAll`, `find`, `escapeCSSIdent`) for `bs-extensions.include` and uncommon queries.
 - [`serializer.py`](serializer.py) — Pretty-printing HTML5 `Serializer` that streams directly from `Element.children`, `attrs`, and `classes`.
 - [`elements.py`](elements.py) — HTML/Bikeshed element classification sets (`VOID_ELEMENTS`, `RAW_ELEMENTS`, `INLINE_ELEMENTS`, `HEAD_ELEMENTS`, auto-closing rules, etc.). (SVG camelCase tag/attribute fixups live in [`serializer.py`](serializer.py).)
 - [`merge.py`](merge.py) — Unused WIP markup-merging prototype (active IDL markup merging lives in `bikeshed/idl/merge.py`).
