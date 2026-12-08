@@ -25,6 +25,7 @@ if TYPE_CHECKING:
         Awaitable,
         BinaryIO,
         Callable,
+        ClassVar,
         Collection,
         Container,
         DefaultDict,

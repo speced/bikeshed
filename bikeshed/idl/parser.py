@@ -111,11 +111,6 @@ def _consumeOperationName(stream: TokenStream) -> int:
     return -1
 
 
-class _ConstValue(t.NamedTuple):
-    tokIdx: int
-    isKeyword: bool
-
-
 _EXT_LITERAL_KIND: dict[int, int] = {
     TOK_STRING: ast.EXT_STRING,
     TOK_FLOAT: ast.EXT_DECIMAL,
@@ -123,19 +118,19 @@ _EXT_LITERAL_KIND: dict[int, int] = {
 }
 
 
-def _parseConstValue(stream: TokenStream) -> _ConstValue | None:
+def _parseConstValue(stream: TokenStream) -> bool:
     """Parse `ConstValue := "true" | "false" | FloatLiteral | <integer> | "null"`."""
     pos = stream.pos
     kind = stream.kinds[pos]
     if kind in (TOK_INT, TOK_FLOAT):
         stream.pos = pos + 1
-        return _ConstValue(pos, False)
+        return True
     if kind == TOK_KEYWORD:
         tok = stream.texts[pos]
         if tok in CONST_BOOL_NULL_KEYWORDS or tok in FLOAT_LITERAL_KEYWORDS:
             stream.pos = pos + 1
-            return _ConstValue(pos, True)
-    return None
+            return True
+    return False
 
 
 def _parseDefault(stream: TokenStream) -> ast.DefaultValue | None:
@@ -149,7 +144,7 @@ def _parseDefault(stream: TokenStream) -> ast.DefaultValue | None:
     kind = kinds[pos]
     if kind == TOK_STRING:
         stream.pos = pos + 1
-        return ast.DefaultValue(stream, startTok, pos + 1, valueTok=pos, isKeyword=False)
+        return ast.DefaultValue(stream, startTok, pos + 1)
     if kind == TOK_PUNCT:
         ch = texts[pos]
         if ch == "[" and kinds[pos + 1] == TOK_PUNCT and texts[pos + 1] == "]":
@@ -160,12 +155,10 @@ def _parseDefault(stream: TokenStream) -> ast.DefaultValue | None:
             return ast.DefaultValue(stream, startTok, pos + 2)
         return None
     stream.pos = pos
-    cv = _parseConstValue(stream)
-    if cv is None:
+    if not _parseConstValue(stream):
         stream.pos = startTok
         return None
-    valTok, isKw = cv
-    return ast.DefaultValue(stream, startTok, stream.pos, valueTok=valTok, isKeyword=isKw)
+    return ast.DefaultValue(stream, startTok, stream.pos)
 
 
 def _parsePrimitiveTypeTokens(stream: TokenStream) -> bool:
@@ -579,7 +572,6 @@ def _parseArgument(stream: TokenStream, parent: ast.Construct | None) -> ast.Arg
 
     pos = stream.pos
     if kinds[pos] == TOK_KEYWORD and texts[pos] == "optional":
-        optTok = pos
         stream.pos = pos + 1
         ignTok = _parseIgnoreInOut(stream)
         argType = _parseType(stream, withExtAttrs=True, parent=None)
@@ -603,7 +595,6 @@ def _parseArgument(stream: TokenStream, parent: ast.Construct | None) -> ast.Arg
             parent=parent,
             extendedAttributes=extAttrs,
             optional=True,
-            optionalTok=optTok,
             default=default,
         )
         _setExtAttrParent(extAttrs, arg)
@@ -613,11 +604,11 @@ def _parseArgument(stream: TokenStream, parent: ast.Construct | None) -> ast.Arg
     ignTok = _parseIgnoreInOut(stream)
     while True:
         argType = _parseType(stream, withExtAttrs=False, parent=None)
-        variadicTok = -1
+        variadic = False
         nameTok = -1
         if argType is not None:
             if kinds[stream.pos] == TOK_PUNCT and texts[stream.pos] == "...":
-                variadicTok = stream.pos
+                variadic = True
                 stream.pos += 1
             nameTok = _consumeArgumentName(stream)
         if (argType is None or nameTok < 0) and ignTok >= 0:
@@ -640,8 +631,7 @@ def _parseArgument(stream: TokenStream, parent: ast.Construct | None) -> ast.Arg
         name=stripLeadingUnderscore(texts[nameTok]),
         parent=parent,
         extendedAttributes=extAttrs,
-        variadic=variadicTok >= 0,
-        variadicTok=variadicTok,
+        variadic=variadic,
     )
     _setExtAttrParent(extAttrs, arg)
     return arg
@@ -963,21 +953,16 @@ def _parseConst(
     if kinds[eqTok] != TOK_PUNCT or texts[eqTok] != "=":
         return None
     stream.pos = eqTok + 1
-    cv = _parseConstValue(stream)
-    if cv is None:
+    if not _parseConstValue(stream):
         return None
-    valTok, valIsKw = cv
     _consumeSemicolon(stream)
     const = ast.Const(
         stream,
         startTok,
         stream.pos,
-        constTok=constTok,
         constType=constType,
         nameTok=nameTok,
         name=stripLeadingUnderscore(texts[nameTok]),
-        valueTok=valTok,
-        valueIsKeyword=valIsKw,
         parent=parent,
         extendedAttributes=extAttrs,
     )
@@ -991,21 +976,18 @@ def _parseAttributeRest(
     extAttrs: ast.ExtendedAttributeList | None,
     parent: ast.Construct | None,
     *,
-    inheritTok: int = -1,
-    staticTok: int = -1,
     stringifierTok: int = -1,
 ) -> ast.Attribute | None:
     """Parse `["readonly"] "attribute" TypeWithExtendedAttributes AttributeName [Ignore] ";"`."""
     kinds = stream.kinds
     texts = stream.texts
     pos = stream.pos
-    readonlyTok = -1
+    readonly = False
     if kinds[pos] == TOK_KEYWORD and texts[pos] == "readonly":
-        readonlyTok = pos
+        readonly = True
         pos += 1
     if kinds[pos] != TOK_KEYWORD or texts[pos] != "attribute":
         return None
-    attrKwTok = pos
     stream.pos = pos + 1
     attrType = _parseType(stream, withExtAttrs=True, parent=None)
     if attrType is None:
@@ -1019,15 +1001,12 @@ def _parseAttributeRest(
         stream,
         startTok,
         stream.pos,
-        attrKeywordTok=attrKwTok,
         attrType=attrType,
         nameTok=nameTok,
         name=stripLeadingUnderscore(texts[nameTok]),
         parent=parent,
         extendedAttributes=extAttrs,
-        readonlyTok=readonlyTok,
-        inheritTok=inheritTok,
-        staticTok=staticTok,
+        readonly=readonly,
         stringifierTok=stringifierTok,
     )
     _setExtAttrParent(extAttrs, attr)
@@ -1043,7 +1022,6 @@ def _parseOperationRest(
     *,
     idlType: str = "method",
     specialToks: list[int] | None = None,
-    staticTok: int = -1,
     stringifierTok: int = -1,
 ) -> ast.Operation | None:
     """Parse `[OperationName] "(" [ArgumentList] ")" [Ignore] ";"`."""
@@ -1083,7 +1061,6 @@ def _parseOperationRest(
         returnType=returnType,
         arguments=args,
         specialToks=specialToks,
-        staticTok=staticTok,
         stringifierTok=stringifierTok,
         parent=parent,
         extendedAttributes=extAttrs,
@@ -1193,17 +1170,16 @@ def _parseStaticMember(
     parent: ast.Construct | None,
 ) -> ast.Construct | None:
     """Parse `"static" (AttributeRest | Type OperationRest)`."""
-    staticTok = stream.pos
     kinds = stream.kinds
     texts = stream.texts
-    stream.pos = staticTok + 1
+    stream.pos += 1
     pos = stream.pos
     if kinds[pos] == TOK_KEYWORD and texts[pos] in ("readonly", "attribute"):
-        return _parseAttributeRest(stream, startTok, extAttrs, parent, staticTok=staticTok)
+        return _parseAttributeRest(stream, startTok, extAttrs, parent)
     retType = _parseType(stream, withExtAttrs=False, parent=None)
     if retType is None:
         return None
-    return _parseOperationRest(stream, startTok, extAttrs, parent, retType, staticTok=staticTok)
+    return _parseOperationRest(stream, startTok, extAttrs, parent, retType)
 
 
 def _parseIterable(
@@ -1275,7 +1251,7 @@ def _parseMaplike(
     extAttrs: ast.ExtendedAttributeList | None,
     parent: ast.Construct | None,
     *,
-    readonlyTok: int = -1,
+    readonly: bool = False,
 ) -> ast.MaplikeMember | None:
     """Parse `["readonly"] "maplike" "<" TypeWithExtAttrs "," TypeWithExtAttrs ">" ";"`."""
     kwTok = stream.pos
@@ -1300,7 +1276,7 @@ def _parseMaplike(
         keywordTok=kwTok,
         keyType=keyType,
         valueType=valType,
-        readonlyTok=readonlyTok,
+        readonly=readonly,
         parent=parent,
         extendedAttributes=extAttrs,
     )
@@ -1314,7 +1290,7 @@ def _parseSetlike(
     extAttrs: ast.ExtendedAttributeList | None,
     parent: ast.Construct | None,
     *,
-    readonlyTok: int = -1,
+    readonly: bool = False,
 ) -> ast.SetlikeMember | None:
     """Parse `["readonly"] "setlike" "<" TypeWithExtAttrs ">" ";"`."""
     kwTok = stream.pos
@@ -1334,7 +1310,7 @@ def _parseSetlike(
         stream.pos,
         keywordTok=kwTok,
         elemType=elemType,
-        readonlyTok=readonlyTok,
+        readonly=readonly,
         parent=parent,
         extendedAttributes=extAttrs,
     )
@@ -1388,10 +1364,10 @@ def _parseInterfaceMember(stream: TokenStream, parent: ast.Construct) -> ast.Con
             nxt = texts[pos + 1]
             if nxt == "maplike":
                 stream.pos = pos + 1
-                member = _parseMaplike(stream, startTok, extAttrs, parent, readonlyTok=pos)
+                member = _parseMaplike(stream, startTok, extAttrs, parent, readonly=True)
             elif nxt == "setlike":
                 stream.pos = pos + 1
-                member = _parseSetlike(stream, startTok, extAttrs, parent, readonlyTok=pos)
+                member = _parseSetlike(stream, startTok, extAttrs, parent, readonly=True)
             elif nxt == "attribute":
                 member = _parseAttributeRest(stream, startTok, extAttrs, parent)
     elif kw == "maplike":
@@ -1400,7 +1376,7 @@ def _parseInterfaceMember(stream: TokenStream, parent: ast.Construct) -> ast.Con
         member = _parseSetlike(stream, startTok, extAttrs, parent)
     elif kw == "inherit":
         stream.pos = pos + 1
-        member = _parseAttributeRest(stream, startTok, extAttrs, parent, inheritTok=pos)
+        member = _parseAttributeRest(stream, startTok, extAttrs, parent)
     elif kw == "attribute":
         member = _parseAttributeRest(stream, startTok, extAttrs, parent)
     elif kw in SPECIAL_KEYWORDS:
@@ -1497,9 +1473,9 @@ def _parseDictionaryMember(stream: TokenStream, parent: ast.Construct) -> ast.Co
             stream.pos = startTok
             return _parseSyntaxError(stream, parent)
 
-    requiredTok = -1
+    required = False
     if kinds[stream.pos] == TOK_KEYWORD and texts[stream.pos] == "required":
-        requiredTok = stream.pos
+        required = True
         stream.pos += 1
 
     memberType = _parseType(stream, withExtAttrs=True, parent=None)
@@ -1522,7 +1498,7 @@ def _parseDictionaryMember(stream: TokenStream, parent: ast.Construct) -> ast.Co
         memberType=memberType,
         nameTok=nameTok,
         name=stripLeadingUnderscore(texts[nameTok]),
-        requiredTok=requiredTok,
+        required=required,
         default=default,
         parent=parent,
         extendedAttributes=extAttrs,
@@ -1536,9 +1512,8 @@ def _parseInterfaceBody(
     startTok: int,
     extAttrs: ast.ExtendedAttributeList | None,
     *,
-    partialTok: int,
-    interfaceTok: int,
-    mixinTok: int,
+    partial: bool,
+    isMixin: bool,
     ownerParent: ast.Construct | None = None,
 ) -> ast.Interface | None:
     """Parse `Identifier [Inheritance] "{" Member* "}" ";"` for `interface` or `interface mixin`."""
@@ -1557,12 +1532,11 @@ def _parseInterfaceBody(
         stream,
         startTok,
         stream.pos,
-        interfaceTok=interfaceTok,
         nameTok=nameTok,
         name=stripLeadingUnderscore(texts[nameTok]),
         members=[],
-        partialTok=partialTok,
-        mixinTok=mixinTok,
+        partial=partial,
+        isMixin=isMixin,
         inheritance=inheritance,
         parent=ownerParent,
         extendedAttributes=extAttrs if ownerParent is None else None,
@@ -1571,7 +1545,7 @@ def _parseInterfaceBody(
         _setExtAttrParent(extAttrs, iface)
     memberParent: ast.Construct = ownerParent if ownerParent is not None else iface
 
-    parseMember = _parseMixinMember if mixinTok >= 0 else _parseInterfaceMember
+    parseMember = _parseMixinMember if isMixin else _parseInterfaceMember
     while stream.pos < stream.n:
         if kinds[stream.pos] == TOK_PUNCT and texts[stream.pos] == "}":
             stream.pos += 1
@@ -1587,8 +1561,7 @@ def _parseNamespace(
     startTok: int,
     extAttrs: ast.ExtendedAttributeList | None,
     *,
-    partialTok: int,
-    namespaceTok: int,
+    partial: bool,
 ) -> ast.Namespace | None:
     """Parse `Identifier "{" NamespaceMember* "}" ";"`."""
     kinds = stream.kinds
@@ -1605,11 +1578,10 @@ def _parseNamespace(
         stream,
         startTok,
         stream.pos,
-        namespaceTok=namespaceTok,
         nameTok=nameTok,
         name=stripLeadingUnderscore(texts[nameTok]),
         members=[],
-        partialTok=partialTok,
+        partial=partial,
         extendedAttributes=extAttrs,
     )
     _setExtAttrParent(extAttrs, ns)
@@ -1628,8 +1600,7 @@ def _parseDictionary(
     startTok: int,
     extAttrs: ast.ExtendedAttributeList | None,
     *,
-    partialTok: int,
-    dictionaryTok: int,
+    partial: bool,
 ) -> ast.Dictionary | None:
     """Parse `Identifier [Inheritance] "{" DictionaryMember* "}" ";"`."""
     kinds = stream.kinds
@@ -1647,11 +1618,10 @@ def _parseDictionary(
         stream,
         startTok,
         stream.pos,
-        dictionaryTok=dictionaryTok,
         nameTok=nameTok,
         name=stripLeadingUnderscore(texts[nameTok]),
         members=[],
-        partialTok=partialTok,
+        partial=partial,
         inheritance=inheritance,
         extendedAttributes=extAttrs,
     )
@@ -1704,7 +1674,6 @@ def _parseEnum(
         stream,
         startTok,
         stream.pos,
-        enumTok=enumTok,
         nameTok=nameTok,
         name=stripLeadingUnderscore(texts[nameTok]),
         valueToks=valueToks,
@@ -1734,7 +1703,6 @@ def _parseTypedef(
         stream,
         startTok,
         stream.pos,
-        typedefTok=typedefTok,
         targetType=targetType,
         nameTok=nameTok,
         name=stripLeadingUnderscore(stream.texts[nameTok]),
@@ -1757,17 +1725,17 @@ def _parseCallback(
 
     # callback [partial] interface [mixin] ...
     if kinds[pos] == TOK_KEYWORD and texts[pos] in ("partial", "interface"):
-        partialTok = -1
+        partial = False
+        ifaceStartTok = pos
         if texts[pos] == "partial":
-            partialTok = pos
+            partial = True
             pos += 1
         if kinds[pos] != TOK_KEYWORD or texts[pos] != "interface":
             return None
-        ifaceTok = pos
         pos += 1
-        mixinTok = -1
+        isMixin = False
         if kinds[pos] == TOK_KEYWORD and texts[pos] == "mixin":
-            mixinTok = pos
+            isMixin = True
             pos += 1
         stream.pos = pos
         # Pre-create callback so interface members get callback as their parent (matching widlparser).
@@ -1778,7 +1746,6 @@ def _parseCallback(
             stream,
             startTok,
             pos,
-            callbackTok=callbackTok,
             nameTok=pos,
             name=cbName,
             extendedAttributes=extAttrs,
@@ -1786,11 +1753,10 @@ def _parseCallback(
         _setExtAttrParent(extAttrs, cb)
         iface = _parseInterfaceBody(
             stream,
-            ifaceTok if partialTok < 0 else partialTok,
+            ifaceStartTok,
             None,
-            partialTok=partialTok,
-            interfaceTok=ifaceTok,
-            mixinTok=mixinTok,
+            partial=partial,
+            isMixin=isMixin,
             ownerParent=cb,
         )
         if iface is None:
@@ -1823,7 +1789,6 @@ def _parseCallback(
         stream,
         startTok,
         stream.pos,
-        callbackTok=callbackTok,
         nameTok=nameTok,
         name=stripLeadingUnderscore(texts[nameTok]),
         returnType=retType,
@@ -1862,47 +1827,45 @@ def _parseTopLevel(stream: TokenStream) -> ast.Construct:
             if kinds[nxt] == TOK_KEYWORD:
                 ntok = texts[nxt]
                 if ntok == "interface":
-                    mixinTok = -1
+                    isMixin = False
                     after = nxt + 1
                     if kinds[after] == TOK_KEYWORD and texts[after] == "mixin":
-                        mixinTok = after
+                        isMixin = True
                         after += 1
                     stream.pos = after
                     construct = _parseInterfaceBody(
                         stream,
                         startTok,
                         extAttrs,
-                        partialTok=pos,
-                        interfaceTok=nxt,
-                        mixinTok=mixinTok,
+                        partial=True,
+                        isMixin=isMixin,
                     )
                 elif ntok == "namespace":
                     stream.pos = nxt + 1
-                    construct = _parseNamespace(stream, startTok, extAttrs, partialTok=pos, namespaceTok=nxt)
+                    construct = _parseNamespace(stream, startTok, extAttrs, partial=True)
                 elif ntok == "dictionary":
                     stream.pos = nxt + 1
-                    construct = _parseDictionary(stream, startTok, extAttrs, partialTok=pos, dictionaryTok=nxt)
+                    construct = _parseDictionary(stream, startTok, extAttrs, partial=True)
         elif tok == "interface":
-            mixinTok = -1
+            isMixin = False
             after = pos + 1
             if kinds[after] == TOK_KEYWORD and texts[after] == "mixin":
-                mixinTok = after
+                isMixin = True
                 after += 1
             stream.pos = after
             construct = _parseInterfaceBody(
                 stream,
                 startTok,
                 extAttrs,
-                partialTok=-1,
-                interfaceTok=pos,
-                mixinTok=mixinTok,
+                partial=False,
+                isMixin=isMixin,
             )
         elif tok == "namespace":
             stream.pos = pos + 1
-            construct = _parseNamespace(stream, startTok, extAttrs, partialTok=-1, namespaceTok=pos)
+            construct = _parseNamespace(stream, startTok, extAttrs, partial=False)
         elif tok == "dictionary":
             stream.pos = pos + 1
-            construct = _parseDictionary(stream, startTok, extAttrs, partialTok=-1, dictionaryTok=pos)
+            construct = _parseDictionary(stream, startTok, extAttrs, partial=False)
         elif tok == "enum":
             construct = _parseEnum(stream, startTok, extAttrs, pos)
         elif tok == "typedef":
@@ -1924,7 +1887,6 @@ def _parseTopLevel(stream: TokenStream) -> ast.Construct:
                     stream.pos,
                     nameTok=pos,
                     name=stripLeadingUnderscore(tok),
-                    keywordTok=kwPos,
                     implementsTok=rhsPos,
                     implements=stripLeadingUnderscore(texts[rhsPos]),
                     extendedAttributes=extAttrs,
@@ -1940,7 +1902,6 @@ def _parseTopLevel(stream: TokenStream) -> ast.Construct:
                     stream.pos,
                     nameTok=pos,
                     name=stripLeadingUnderscore(tok),
-                    keywordTok=kwPos,
                     includesTok=rhsPos,
                     includes=stripLeadingUnderscore(texts[rhsPos]),
                 )
