@@ -225,8 +225,7 @@ def matchRawBlockStart(
     """Classify a non-blank line's raw-text Markdown block opener at `cStart`."""
     chars = s.chars
     ch = chars[cStart]
-    # Check `ch >= "\x80"` so Unicode digits matched by `_NUMBERED_START_RE`'s `\d` are not skipped.
-    if ch not in _RAW_BLOCK_START_CHARS and (ch < "\x80" or not ch.isdigit()):
+    if ch not in _RAW_BLOCK_START_CHARS:
         return None, None
     if ch == "=" and _EQUALS_LINE_RE.match(chars, cStart, lineEnd):
         return "equals-line", None
@@ -236,7 +235,7 @@ def matchRawBlockStart(
         return "heading", match
     if ch in ("*", "-", "_") and lists.RULE_RE.match(chars, cStart, lineEnd):
         return "rule", None
-    if ch in _LIST_ITEM_START_CHARS or ch >= "\x80":
+    if ch in _LIST_ITEM_START_CHARS:
         listKind, listMatch = lists.matchListItemStart(chars, cStart, lineEnd, checkRule=False)
         if listKind is not None:
             return listKind, listMatch
@@ -517,8 +516,7 @@ def parseParagraph(
                 break
         elif absIndent - minIndent < initialRelIndent:
             break
-        # Check `firstCh >= "\x80"` too for Unicode digits in ordered list markers (`_NUMBERED_START_RE`).
-        if firstCh in rawBlockStartChars or firstCh >= "\x80":
+        if firstCh in rawBlockStartChars:
             rawKind, _ = matchRawBlockStart(s, cStart, lineEnd, cfg)
             if rawKind is not None:
                 break
@@ -1048,8 +1046,7 @@ def parseBlocks(
                 relIndent = absIndent - minIndent
 
         firstCh = chars[cStart]
-        # Check `firstCh >= "\x80"` too for Unicode digits in ordered list markers (`_NUMBERED_START_RE`).
-        if firstCh in rawBlockStartChars or firstCh >= "\x80":
+        if firstCh in rawBlockStartChars:
             rawKind, rawMatch = matchRawBlockStart(s, cStart, lineEnd, cfg)
         else:
             rawKind, rawMatch = None, None

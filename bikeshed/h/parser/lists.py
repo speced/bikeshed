@@ -53,7 +53,7 @@ if t.TYPE_CHECKING:
 
 
 RULE_RE = re.compile(r"(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$")
-_NUMBERED_START_RE = re.compile(r"(-?\d+)\.(?:[ \t]+|$)")
+_NUMBERED_START_RE = re.compile(r"(-?[0-9]+)\.(?:[ \t]+|$)")
 _BULLETED_START_RE = re.compile(r"[*+-](?:[ \t]+|$)")
 _DL_START_RE = re.compile(r"(:{1,2})(?:[ \t]+|$)")
 
@@ -116,7 +116,7 @@ def matchListItemStart(
     ch = chars[cStart]
     if checkRule and ch in ("*", "-") and RULE_RE.match(chars, cStart, lineEnd):
         return None, None
-    if (ch == "-" or ch.isdigit()) and (match := _NUMBERED_START_RE.match(chars, cStart, lineEnd)):
+    if (ch == "-" or "0" <= ch <= "9") and (match := _NUMBERED_START_RE.match(chars, cStart, lineEnd)):
         return "numbered", match
     if ch in ("*", "+", "-") and (match := _BULLETED_START_RE.match(chars, cStart, lineEnd)):
         return "bulleted", match
