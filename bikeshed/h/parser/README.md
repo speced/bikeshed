@@ -9,7 +9,8 @@ This package implements Bikeshed's unified single-pass parser, turning raw spec 
 - [`lists.py`](lists.py) — Markdown and mixed HTML/Markdown list parsing (`ListStop`, `shouldStopForList`, `blankEndsList`, `matchHtmlListParent`, `parseHtmlListItem`, `parseList`).
 - [`indents.py`](indents.py) — Line/indentation scanning primitives (`skipHws`, `findLineEnd`, `scanLineIndent`, `consumeIndentAt`) and mixed-indentation linter (`IndentChecker`).
 - [`metadata.py`](metadata.py) — Bounded front-of-document metadata block and fallback `<h1>` extraction (`ExtractedMetadata`, `extractMetadata`).
-- [`parser.py`](parser.py) — Core inline stream driver (`parseInlineNodes`, `_parseRawHtmlNodes`, `nodesFromStream`, `parseAnything`, `generateResults`, `generateExperimentalNodes`), top-level syntax dispatchers (`parseNode`, `parseAngleStart`, `parseLToEnd`, `parseBsMacro`), and `closeOpenElements`.
+- [`parser.py`](parser.py) — Top-level syntax dispatchers (`parseNode`, `parseAngleStart`, `parseLToEnd`, `parseBsMacro`), stream entrypoints (`parseInlineNodes`, `nodesFromStream`, `parseAnything`, `generateResults`, `generateExperimentalNodes`), and `closeOpenElements`.
+- [`inline.py`](inline.py) — Core inline scanning loop (`parseInlineNodes`, `_parseRawHtmlNodes`), scan-mode regex tables (`_INLINE_MODE_TABLE`, `_resolveInlineScanMode`), and fast-path HTML/autolink emission.
 - [`html.py`](html.py) — HTML lexical and tag-level parsing: tags, attributes, Bikeshed attribute shortcut canonicalization, character references, comments, doctypes, lookahead helpers (`peekHtmlTagAt`, `trySkipCommentOrDoctypeAt`), raw-text elements (`<script>`, `<style>`, `<xmp>`, `<title>`, datablock `<pre>`), `<bs-macro>` balanced body scanning, datablocks, and metadata blocks.
 - [`autolinks.py`](autolinks.py) — Non-CSS Bikeshed autolinks and shorthands (`[=dfn=]`, `[$abstract$]`, `[:Header:]`, `{{idl}}`, `{^cddl^}`, `<{element}>`, `|var|`, `[[biblio]]` / `[[#section]]`, `<#123>` / `<org/repo#123>`), plus shared target parsing and `parseLinkText`.
 - [`css.py`](css.py) — CSS autolink shorthands (`<<production>>`, `''maybe''` declarations/values, `'propdesc'`) and `.prod` production grammar symbol links (`parseCSSProductionGrammar()`, `parseCSSProductionGrammarInText()`).
@@ -37,10 +38,11 @@ result, preds
                           │     └─> metadata (also imports html)
                           └─> autolinks
                                 └─> css
-                                      └─> parser (also imports html, macros, markdown, autolinks)
-                                            └─> lists (also imports indents, html)
-                                                  └─> blocks (also imports indents, html, macros, markdown, lists)
-                                                        └─> main (also imports indents, parser)
+                                      └─> inline (also imports markdown, autolinks)
+                                            └─> parser (also imports html, macros, markdown, autolinks, css)
+                                                  └─> lists (also imports indents, html)
+                                                        └─> blocks (also imports indents, html, macros, markdown, lists)
+                                                              └─> main (also imports indents, parser)
 ```
 
 ---
@@ -74,7 +76,7 @@ When `config.markdownBlock` is enabled, `initialDocumentParse()` runs **`parseBl
    - Inline text checks **`peekSetextUnderline()`** (`===` / `---` → **`buildMultiLineHeading()`**); otherwise, if `canStartParagraph` is true, enters **`parseParagraph()`**.
    - **`parseParagraph()`** handles admonition prefixes (`Note:`, `Issue:`, `Assert:`, `Advisement:`) and consumes continuation lines via **`parseInlineNodes(..., stopAtNewline=True)`** until a blank line, list exit, raw block opener, or block HTML line (handing any already-parsed non-paragraph line back as a `PendingLine` so `parseBlocks()` does not re-parse it).
 
-### 3. Inline Parsing Loop (`parser.py`, `nodes.py`)
+### 3. Inline Parsing Loop (`inline.py`, `nodes.py`)
 
 Both `parseBlocks()` (with `stopAtNewline=True`) and `nodesFromStream()` (whole stream) call **`parseInlineNodes()`** (which delegates immediately to **`_parseRawHtmlNodes()`** when `config.rawHtml` is true).
 

@@ -804,7 +804,7 @@ class TagStack:
     # O(1) counters avoiding linear stack scans on hot paths:
     # - `_containerCount`: open `_DIRECT_PARENT_CONTAINERS` (`ol`/`ul`/`dl`/`div`), skipping `verifyDirectParent`.
     # - `_pCount`: open `<p>` tags, skipping `AUTO_CLOSE_P_*` checks.
-    # NOTE: Counter updates are inlined in `pushEntry()`, `popEntry()`, `update()`, and `parser.parseInlineNodes()`;
+    # NOTE: Counter updates are inlined in `pushEntry()`, `popEntry()`, `update()`, and `inline.parseInlineNodes()`;
     # any new counter must be kept in sync across all four sites.
     _opaqueCount: int = 0
     _prodCount: int = 0
