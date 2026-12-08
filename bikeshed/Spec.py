@@ -55,6 +55,29 @@ if t.TYPE_CHECKING:
 _DEFAULT_INFORMATIVE_CLASSES: frozenset[str] = frozenset(("note", "example", "non-normative", "informative"))
 
 
+@dataclasses.dataclass(slots=True)
+class IdlCddlState:
+    """Pass-handoff state for WebIDL and CDDL markup/processing on a `Spec`."""
+
+    widl: IDLParser | None = None
+    pendingIdlBlocks: list[PendingIdlBlock] = dataclasses.field(default_factory=list)
+    pendingParsedIdlBlocks: list[PendingParsedIdlBlock] = dataclasses.field(default_factory=list)
+    normativeIdlBlocks: list[t.ElementT] = dataclasses.field(default_factory=list)
+    preResolvedRefs: dict[t.ElementT, refs.Ref] = dataclasses.field(default_factory=dict)
+    pendingCddlEls: list[t.ElementT] = dataclasses.field(default_factory=list)
+
+    def clearIdl(self) -> None:
+        self.pendingIdlBlocks.clear()
+        self.pendingParsedIdlBlocks.clear()
+        self.normativeIdlBlocks.clear()
+        self.preResolvedRefs.clear()
+
+    def clear(self) -> None:
+        self.widl = None
+        self.clearIdl()
+        self.pendingCddlEls.clear()
+
+
 @dataclasses.dataclass
 class PhaseRecord:
     name: str
@@ -155,12 +178,7 @@ class Spec:
         self.macros: t.DefaultDict[str, str] = defaultdict(defaultMacro)
         self.nodeMacros: dict[str, list[h.ParserNode]] = {}
 
-        self._widl: IDLParser | None = None
-        self.pendingIdlBlocks: list[PendingIdlBlock] = []
-        self.pendingParsedIdlBlocks: list[PendingParsedIdlBlock] = []
-        self.normativeIdlBlocks: list[t.ElementT] = []
-        self.preResolvedRefs: dict[t.ElementT, refs.Ref] = {}
-        self.pendingCddlEls: list[t.ElementT] = []
+        self.idlCddl: IdlCddlState = IdlCddlState()
 
         self.languages: dict[str, language.Language] = fetchLanguages(self.dataFile)
         self.doctypes: doctypes.DoctypeManager = fetchDoctypes(self.dataFile)
@@ -258,18 +276,18 @@ class Spec:
     @property
     def hasWidl(self) -> bool:
         """Return True if the WebIDL parser has been instantiated for this spec (without triggering lazy import)."""
-        return self._widl is not None
+        return self.idlCddl.widl is not None
 
     @property
     def widl(self) -> IDLParser:
         """Lazily create the spec's `IDLParser` so non-WebIDL specs avoid importing `bikeshed.idl.queries`/`parser`."""
-        if self._widl is None:
-            self._widl = idl.getParser()
-        return self._widl
+        if self.idlCddl.widl is None:
+            self.idlCddl.widl = idl.getParser()
+        return self.idlCddl.widl
 
     @widl.setter
     def widl(self, val: IDLParser) -> None:
-        self._widl = val
+        self.idlCddl.widl = val
 
     def preprocess(self) -> Spec:
         self.transitiveDependencies.clear()
@@ -377,7 +395,7 @@ class Spec:
             admonitions.processIssuesAndExamples(self)
         with self.timer.phase("processDocument: IDL & CDDL markup"):
             idl.markupIDL(self)
-            self.pendingCddlEls.clear()
+            self.idlCddl.pendingCddlEls.clear()
             if h.findByClass(self, "cddl", ordered=False):
                 from . import cddl
 
@@ -391,7 +409,7 @@ class Spec:
         with self.timer.phase("processDocument: dfns"):
             dfns.processDfns(self)
             idl.processIDL(self)
-            if self.pendingCddlEls:
+            if self.idlCddl.pendingCddlEls:
                 from . import cddl
 
                 cddl.processCDDL(self)
@@ -476,15 +494,12 @@ class Spec:
         refsMgr = getattr(self, "refs", None)
         if refsMgr is not None:
             refsMgr.close()
-        self._widl = None
+        idlCddl = getattr(self, "idlCddl", None)
+        if idlCddl is not None:
+            idlCddl.clear()
         for attr in (
             "nodes",
             "nodeMacros",
-            "pendingIdlBlocks",
-            "pendingParsedIdlBlocks",
-            "normativeIdlBlocks",
-            "preResolvedRefs",
-            "pendingCddlEls",
             "cachedLinksFromHref",
             "cachedLinkSectionNames",
             "fillContainers",

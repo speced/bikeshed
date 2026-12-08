@@ -96,33 +96,33 @@ Every node uses `__slots__` and carries `(stream, startTok, endTok)` token spans
 
 Called from `Spec.processDocument()` before local dfns are collected:
 
-1. Finds all `<pre class="idl">`, `<xmp class="idl">` (without `bs-no-idl`), and `<script type="idl">` (rewritten to `<pre class="idl">`), recording normative blocks in `doc.normativeIdlBlocks` (reused later by `boilerplate.addIDLSection()`).
+1. Finds all `<pre class="idl">`, `<xmp class="idl">` (without `bs-no-idl`), and `<script type="idl">` (rewritten to `<pre class="idl">`), recording normative blocks in `doc.idlCddl.normativeIdlBlocks` (reused later by `boilerplate.addIDLSection()`).
 2. **Parse phase**: Parses every normative block once via `doc.widl.parse(text, ui=IDLUI.fromEl(el, buffered=True))` (accounting for `bs-line-number-content-adjustment` for exact source lines) so every block's symbols are registered in `doc.widl.symbolTable` before dictionary validation runs.
 3. **Validation & deferral**: Flushes buffered parse diagnostics in document order and runs `validateIDLConstructs()` (`[Constructor]` deprecation and required-dictionary-argument checks with exact line numbers):
-   - **Plain-text blocks (the common case, `!el.hasChildElements()`):** Queues `(el, ui, blockConstructs)` in `doc.pendingParsedIdlBlocks` — deferring DOM emission until after `dfns.processDfns()` so no intermediate `<idl>` elements are created.
-   - **Blocks with manual author HTML (`el.hasChildElements()`):** Eagerly builds `<idl>` placeholders via `IDLBuilder`, merges them with author HTML via `mergeMarkup()` before `dfns.processDfns()`, and queues remaining `<idl>` elements in `doc.pendingIdlBlocks`.
+   - **Plain-text blocks (the common case, `!el.hasChildElements()`):** Queues `(el, ui, blockConstructs)` in `doc.idlCddl.pendingParsedIdlBlocks` — deferring DOM emission until after `dfns.processDfns()` so no intermediate `<idl>` elements are created.
+   - **Blocks with manual author HTML (`el.hasChildElements()`):** Eagerly builds `<idl>` placeholders via `IDLBuilder`, merges them with author HTML via `mergeMarkup()` before `dfns.processDfns()`, and queues remaining `<idl>` elements in `doc.idlCddl.pendingIdlBlocks`.
 
 ### 2. Direct DOM Emission & Definition Registration (`main.py:processIDL`, `builtins.py`, `builders.py`)
 
 Called from `Spec.processDocument()` right after manual `<dfn>` elements are indexed in `doc.refs.localRefs`:
 
-1. For each deferred plain-text block in `doc.pendingParsedIdlBlocks`, **`IDLBuilder.buildDirectInto()`** walks the AST once with monotonic line tracking (`_curLine`), building detached nodes via `Element.newEmpty()` and bulk-attaching once via `container.setFreshChildren()`:
+1. For each deferred plain-text block in `doc.idlCddl.pendingParsedIdlBlocks`, **`IDLBuilder.buildDirectInto()`** walks the AST once with monotonic line tracking (`_curLine`), building detached nodes via `Element.newEmpty()` and bulk-attaching once via `container.setFreshChildren()`:
    - Every emitted `<a>` and `<dfn>` receives its exact source `lineNumber` and `parseContext`.
    - Defining names check `findLocalManualDfn()` against `doc.refs.localRefs` in O(1):
-     - If matched to a manual `<dfn>` (unless forced via `bs-dfn-force`), merges only genuinely new linking texts via `mergeManualDfnLinkingTexts()` (avoiding redundant re-classification and duplicate `Ref` entries), emits the final `<a>`, and records exact matches in `doc.preResolvedRefs`.
+     - If matched to a manual `<dfn>` (unless forced via `bs-dfn-force`), merges only genuinely new linking texts via `mergeManualDfnLinkingTexts()` (avoiding redundant re-classification and duplicate `Ref` entries), emits the final `<a>`, and records exact matches in `doc.idlCddl.preResolvedRefs`.
      - Otherwise emits the final `<dfn>` (with `data-dfn-type`, `data-lt`, `data-dfn-for`, `id` / `bs-alternate-id`, `data-export`/`data-noexport`, and inner `<code bs-nohighlight>`) directly from AST metadata and block-level inherited attributes.
-   - Built-in WebIDL types (`DOMString`, `boolean`, `unsigned long`, `Promise`, `sequence`, etc.) are pre-resolved via `resolveWebIDLBuiltin()` into `doc.preResolvedRefs` whenever safe (not building WebIDL itself and not overridden locally, via `<pre class=anchors>`, or via `link-defaults`).
-2. Any merged blocks in `doc.pendingIdlBlocks` run through `markupIDLBlock()` + `dfns.classifyDfns()`.
+   - Built-in WebIDL types (`DOMString`, `boolean`, `unsigned long`, `Promise`, `sequence`, etc.) are pre-resolved via `resolveWebIDLBuiltin()` into `doc.idlCddl.preResolvedRefs` whenever safe (not building WebIDL itself and not overridden locally, via `<pre class=anchors>`, or via `link-defaults`).
+2. Any merged blocks in `doc.idlCddl.pendingIdlBlocks` run through `markupIDLBlock()` + `dfns.classifyDfns()`.
 3. Runs `h.dedupIDs(doc)` once, then registers new IDL `<dfn>`s directly via `doc.refs.addIdlLocalDfns()` and newly added manual-dfn aliases via `doc.refs.addLocalDfnTexts()`.
 
 ### 3. Other Bikeshed Consumers
 
-- [`Spec.py`](../Spec.py) — Lazily instantiates `doc.widl` via `idl.getParser()`, holds `pendingParsedIdlBlocks`, `normativeIdlBlocks`, and `preResolvedRefs`, and invokes `idl.markupIDL(self)` and `idl.processIDL(self)`.
-- [`links.py`](../links.py) (`processAutolinks`) — Consumes `doc.preResolvedRefs` to skip `classifyLink` / `getRef` for pre-resolved manual-dfn and WebIDL built-in links while preserving document-order `ref-for-*` numbering and `refsJSON` ref-hints.
+- [`Spec.py`](../Spec.py) — Lazily instantiates `doc.widl` via `idl.getParser()`, holds IDL/CDDL pass state in `doc.idlCddl` (`IdlCddlState`), and invokes `idl.markupIDL(self)` and `idl.processIDL(self)`.
+- [`links.py`](../links.py) (`processAutolinks`) — Consumes `doc.idlCddl.preResolvedRefs` to skip `classifyLink` / `getRef` for pre-resolved manual-dfn and WebIDL built-in links while preserving document-order `ref-for-*` numbering and `refsJSON` ref-hints.
 - [`dfns/attributeInfo.py`](../dfns/attributeInfo.py) (`fillAttributeInfoSpans`) — Queries `doc.widl.findTypedMembers()` directly for `attribute-info` and `dict-member-info` spans.
 - [`datablocks/defs.py`](../datablocks/defs.py) (`formatArgumentdefTables`) — Resolves methods via `doc.widl.findMethods()`, checks `arg.type.nullable`, and renders parameter types via `idl.nodesFromType(arg.type)`.
 - [`dfns/main.py`](../dfns/main.py) (`classifyDfns`) — Calls `doc.widl.normalizedMethodNames()` for `<dfn method>` and inferred `<dfn argument>` linking texts.
-- [`boilerplate/indexes.py`](../boilerplate/indexes.py) (`addIDLSection`) — Reuses `doc.normativeIdlBlocks` and builds a detached `<pre>` via `_buildIndexPre()` (shared with `addCDDLSection`) before attaching once.
+- [`boilerplate/indexes.py`](../boilerplate/indexes.py) (`addIDLSection`) — Reuses `doc.idlCddl.normativeIdlBlocks` and builds a detached `<pre>` via `_buildIndexPre()` (shared with `addCDDLSection`) before attaching once.
 - [`lint/missingExposed.py`](../lint/missingExposed.py) — Inspects `doc.widl.constructs` for `[Exposed]` / `[NoInterfaceObject]` / `[LegacyNoInterfaceObject]` on non-partial namespaces, non-mixin interfaces, and callback interfaces with constants, emitting exact line numbers via `construct.nameLineNum`.
 
 ---

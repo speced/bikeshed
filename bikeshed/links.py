@@ -409,7 +409,7 @@ def processAutolinks(doc: t.SpecT) -> None:
     defaultRefStatus = doc.md.defaultRefStatus
     # Populated by `idl.processIDL()` for WebIDL built-in types and matched local manual `<dfn>`s
     # when no ancestor link-override attrs apply; bypasses `classifyLink()` and `doc.refs.getRef()`.
-    preResolvedRefs = doc.preResolvedRefs
+    preResolvedRefs = doc.idlCddl.preResolvedRefs
     for el in autolinks:
         if preResolvedRefs and (preRef := preResolvedRefs.pop(el, None)) is not None:
             linkType = el.attrs.get("data-link-type", "idl") if el.attrs is not None else "idl"

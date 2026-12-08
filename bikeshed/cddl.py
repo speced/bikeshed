@@ -363,7 +363,7 @@ def findCDDLBlocks(doc: t.SpecT) -> list[t.ElementT]:
 
 
 def markupCDDL(doc: t.SpecT) -> None:
-    doc.pendingCddlEls.clear()
+    doc.idlCddl.pendingCddlEls.clear()
     cddlEls = findCDDLBlocks(doc)
     if not cddlEls:
         return
@@ -381,7 +381,7 @@ def markupCDDL(doc: t.SpecT) -> None:
                     el=el,
                 )
         el.addClass("highlight")
-    doc.pendingCddlEls = builder.cddlElements
+    doc.idlCddl.pendingCddlEls = builder.cddlElements
     doc.extraJC.addCDDLHighlighting()
 
 
@@ -464,11 +464,11 @@ def combineCDDLLinkingTexts(t1: str | None, t2: str | None) -> str:
 
 
 def processCDDL(doc: t.SpecT) -> None:
-    if not doc.pendingCddlEls:
+    if not doc.idlCddl.pendingCddlEls:
         return
 
-    cddlDfns, localDfns = resolveCDDLElements(doc.pendingCddlEls, doc)
-    doc.pendingCddlEls.clear()
+    cddlDfns, localDfns = resolveCDDLElements(doc.idlCddl.pendingCddlEls, doc)
+    doc.idlCddl.pendingCddlEls.clear()
     if localDfns:
         cddlDfns.extend(localDfns)
     if not cddlDfns:

@@ -506,10 +506,10 @@ def _buildIndexPre(blocks: t.Sequence[t.ElementT], langClass: str) -> t.ElementT
 
 def addIDLSection(doc: t.SpecT) -> None:
     """Build the IDL Index `<pre>` by cloning normative IDL blocks into links."""
-    if doc.normativeIdlBlocks:
+    if doc.idlCddl.normativeIdlBlocks:
         # Filter to blocks still attached to the document (`x.index is not None`), in case an
         # intermediate pass (e.g. conditional include/exclude) removed one after `markupIDL()`.
-        idlBlocks = [x for x in doc.normativeIdlBlocks if x.index is not None]
+        idlBlocks = [x for x in doc.idlCddl.normativeIdlBlocks if x.index is not None]
     else:
         # Fallback if `addIDLSection` is called directly without `idl.markupIDL()` populating the cache.
         idlBlocks = [x for x in h.findByClass(doc, "idl") if x.tag in ("pre", "xmp") and h.isNormative(doc, x)]

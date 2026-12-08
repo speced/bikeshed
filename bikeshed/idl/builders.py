@@ -131,7 +131,7 @@ class IDLBuilder:
         self._inheritedDfnFor = container.treeAttr("data-dfn-for")
         self._canPreResolve = canPreResolveLinks(container)
         self._directDoc = doc
-        self._preResolvedRefs = doc.preResolvedRefs
+        self._preResolvedRefs = doc.idlCddl.preResolvedRefs
         self._newIdlDfns = newIdlDfns
         self._updatedLocalDfns = updatedLocalDfns
         self._builtinCache = builtinCache

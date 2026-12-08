@@ -28,10 +28,7 @@ _EXPORTS: dict[str, str] = {
 
 
 def markupIDL(doc: t.SpecT) -> None:
-    doc.pendingIdlBlocks.clear()
-    doc.pendingParsedIdlBlocks.clear()
-    doc.normativeIdlBlocks.clear()
-    doc.preResolvedRefs.clear()
+    doc.idlCddl.clearIdl()
     if not h.findByClass(doc, "idl", ordered=False) and not any(
         el.get("type") == "idl" for el in h.findByTag(doc, "script", ordered=False)
     ):
@@ -42,7 +39,7 @@ def markupIDL(doc: t.SpecT) -> None:
 
 
 def processIDL(doc: t.SpecT) -> None:
-    if not doc.pendingIdlBlocks and not doc.pendingParsedIdlBlocks:
+    if not doc.idlCddl.pendingIdlBlocks and not doc.idlCddl.pendingParsedIdlBlocks:
         return
     from .main import processIDL as _processIDL
 

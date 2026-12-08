@@ -41,10 +41,7 @@ class _ParsedBlock(t.NamedTuple):
 
 
 def markupIDL(doc: t.SpecT) -> None:
-    doc.pendingIdlBlocks.clear()
-    doc.pendingParsedIdlBlocks.clear()
-    doc.normativeIdlBlocks.clear()
-    doc.preResolvedRefs.clear()
+    doc.idlCddl.clearIdl()
     idlEls: list[t.ElementT] = []
     for el in h.findByTag(doc, "pre", "xmp", "script"):
         if el.tag == "script":
@@ -65,7 +62,7 @@ def markupIDL(doc: t.SpecT) -> None:
     parsedBlocks: list[_ParsedBlock] = []
     for el in idlEls:
         if h.isNormative(doc, el):
-            doc.normativeIdlBlocks.append(el)
+            doc.idlCddl.normativeIdlBlocks.append(el)
             extraneousXmp = checkForExtraneousXmp(el)
             text = el.textContent()
             ui = IDLUI.fromEl(el, buffered=True)
@@ -85,7 +82,7 @@ def markupIDL(doc: t.SpecT) -> None:
             # Plain-text block (the 99% case): defer DOM emission to processIDL so final
             # <dfn>/<a> nodes can be emitted directly without <idl> placeholders or
             # DocumentIndex tag/attr churn.
-            doc.pendingParsedIdlBlocks.append(PendingParsedIdlBlock(el, ui, blockConstructs))
+            doc.idlCddl.pendingParsedIdlBlocks.append(PendingParsedIdlBlock(el, ui, blockConstructs))
         elif blockConstructs:
             # Block with manual author markup inside <pre class=idl>: merge eagerly before
             # processDfns so manual <dfn>s inherit bs-idl-type / bs-idl-for.
@@ -96,7 +93,7 @@ def markupIDL(doc: t.SpecT) -> None:
             el.replaceContents(merged)
             idlChildren = list(el.iterElements("idl"))
             if idlChildren:
-                doc.pendingIdlBlocks.append(PendingIdlBlock(el, idlChildren))
+                doc.idlCddl.pendingIdlBlocks.append(PendingIdlBlock(el, idlChildren))
 
 
 def checkForExtraneousXmp(el: t.ElementT) -> t.ElementT | None:
@@ -174,7 +171,7 @@ def markupIDLBlock(
                 # ID was preset on the <idl> placeholder (e.g., stringification behavior).
                 el.removeAttr("id")
             if canPreResolve and ref.text == idlText:
-                doc.preResolvedRefs[el] = ref
+                doc.idlCddl.preResolvedRefs[el] = ref
     return newDfns, localDfns
 
 
@@ -192,16 +189,17 @@ def getParser() -> IDLParser:
 
 
 def processIDL(doc: t.SpecT) -> None:
-    if not doc.pendingIdlBlocks and not doc.pendingParsedIdlBlocks:
+    idlCddl = doc.idlCddl
+    if not idlCddl.pendingIdlBlocks and not idlCddl.pendingParsedIdlBlocks:
         return
 
     newIdlDfns: list[NewIdlDfn] = []
     updatedLocalDfns: dict[t.ElementT, list[str]] = {}
     builtinCache: dict[tuple[str, str], Ref | None] = {}
 
-    if doc.pendingParsedIdlBlocks:
+    if idlCddl.pendingParsedIdlBlocks:
         builder = IDLBuilder()
-        for pre, ui, blockConstructs in doc.pendingParsedIdlBlocks:
+        for pre, ui, blockConstructs in idlCddl.pendingParsedIdlBlocks:
             builder.buildDirectInto(
                 pre,
                 blockConstructs,
@@ -211,14 +209,14 @@ def processIDL(doc: t.SpecT) -> None:
                 updatedLocalDfns=updatedLocalDfns,
                 builtinCache=builtinCache,
             )
-        doc.pendingParsedIdlBlocks.clear()
+        idlCddl.pendingParsedIdlBlocks.clear()
 
     mergedNewDfns: list[t.ElementT] = []
-    if doc.pendingIdlBlocks:
-        for pre, idlEls in doc.pendingIdlBlocks:
+    if idlCddl.pendingIdlBlocks:
+        for pre, idlEls in idlCddl.pendingIdlBlocks:
             blockNewDfns, _ = markupIDLBlock(pre, doc, idlEls, updatedLocalDfns=updatedLocalDfns)
             mergedNewDfns.extend(blockNewDfns)
-        doc.pendingIdlBlocks.clear()
+        idlCddl.pendingIdlBlocks.clear()
 
     if mergedNewDfns:
         from .. import dfns  # noqa: PLC0415  # pylint: disable=cyclic-import
