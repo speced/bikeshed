@@ -3,7 +3,7 @@ from __future__ import annotations
 from .. import config, h, t
 from .. import messages as m
 from . import ast
-from .builders import DebugIDLBuilder, IDLBuilder, IDLTreeBuilder, NewIdlDfn
+from .builders import IDLBuilder, NewIdlDfn
 from .builtins import (
     canPreResolveLinks,
     findLocalManualDfn,
@@ -79,37 +79,19 @@ def markupIDL(doc: t.SpecT) -> None:
         if extraneousXmp is not None:
             m.warn("Instead of nesting an <xmp> inside of <pre>, just use an <xmp> directly.", el=extraneousXmp)
         ui.flush()
-        if doc.debug:
-            builder: IDLTreeBuilder = DebugIDLBuilder()
-            if not el.hasChildElements():
-                builder.buildIntoConstructs(el, blockConstructs, symbolTable=symbolTable, ui=ui)
-            elif blockConstructs:
-                from .merge import mergeMarkup  # noqa: PLC0415
-
-                parsed = builder.buildNodesFromConstructs(blockConstructs, symbolTable=symbolTable, ui=ui)
-                merged = mergeMarkup(el, parsed)
-                el.replaceContents(merged)
-            continue
+        validateIDLConstructs(blockConstructs, symbolTable=symbolTable, ui=ui)
 
         if not el.hasChildElements():
-            # Plain-text block (the 99% case): validate semantics now (in document order before
-            # processDfns), and defer DOM emission to processIDL so final <dfn>/<a> nodes can be
-            # emitted directly without <idl> placeholders or DocumentIndex tag/attr churn.
-            validateIDLConstructs(blockConstructs, symbolTable=symbolTable, ui=ui)
+            # Plain-text block (the 99% case): defer DOM emission to processIDL so final
+            # <dfn>/<a> nodes can be emitted directly without <idl> placeholders or
+            # DocumentIndex tag/attr churn.
             doc.pendingParsedIdlBlocks.append(PendingParsedIdlBlock(el, ui, blockConstructs))
         elif blockConstructs:
             # Block with manual author markup inside <pre class=idl>: merge eagerly before
             # processDfns so manual <dfn>s inherit bs-idl-type / bs-idl-for.
             from .merge import mergeMarkup  # noqa: PLC0415
 
-            idlBuilder = IDLBuilder()
-            parsed = idlBuilder.buildNodesFromConstructs(blockConstructs, symbolTable=symbolTable, ui=ui)
-            if idlBuilder.errors:
-                for err in idlBuilder.errors:
-                    if err.lineNum is not None:
-                        m.die(err.message, lineNum=err.lineNum)
-                    else:
-                        m.die(err.message, el=el)
+            parsed = IDLBuilder().buildNodesFromConstructs(blockConstructs, ui=ui)
             merged = mergeMarkup(el, parsed)
             el.replaceContents(merged)
             idlChildren = list(el.iterElements("idl"))

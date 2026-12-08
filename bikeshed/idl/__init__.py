@@ -3,7 +3,7 @@ from __future__ import annotations
 from .. import h, t
 
 if t.TYPE_CHECKING:
-    from .builders import DebugIDLBuilder, IDLBuilder, IDLTreeBuilder
+    from .builders import IDLBuilder
     from .builtins import normalizeIdlWhitespace
     from .main import (
         getParser,
@@ -21,9 +21,7 @@ _EXPORTS: dict[str, str] = {
     "normalizeIdlWhitespace": "builtins",
     "IDLUI": "validation",
     "IDLSilent": "validation",
-    "DebugIDLBuilder": "builders",
     "IDLBuilder": "builders",
-    "IDLTreeBuilder": "builders",
     "mergeMarkup": "merge",
     "nodesFromType": "productions",
 }

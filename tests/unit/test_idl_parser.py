@@ -6,7 +6,7 @@ import unittest
 from bikeshed import InputSource, Spec, h, retrieve
 from bikeshed import messages as m
 from bikeshed.idl import ast
-from bikeshed.idl.builders import DebugIDLBuilder, IDLBuilder
+from bikeshed.idl.builders import IDLBuilder
 from bikeshed.idl.parser import parseArgumentListText
 from bikeshed.idl.productions import nodesFromType
 from bikeshed.idl.queries import IDLParser
@@ -21,7 +21,7 @@ from bikeshed.idl.tokenizer import (
     TOK_STRING,
     TokenStream,
 )
-from bikeshed.idl.validation import IDLUI
+from bikeshed.idl.validation import IDLUI, validateIDLConstructs
 
 
 class _CaptureUI:
@@ -31,9 +31,6 @@ class _CaptureUI:
 
     def error(self, detail: str, lineNum: int | None = None) -> None:
         self.errors.append((lineNum, detail))
-
-    def warn(self, msg: str) -> None:
-        self.errors.append((None, msg))
 
     def note(self, detail: str, lineNum: int | None = None) -> None:
         self.notes.append((lineNum, detail))
@@ -563,9 +560,11 @@ partial interface Host {
 
         # Lossless text preservation (aside from leading whitespace stripping)
         self.assertEqual(container.textContent(), src.lstrip())
-        # Deprecated [Constructor] recorded an error
-        self.assertEqual(len(builder.errors), 1)
-        self.assertIn("[Constructor] extended attribute (on Host) is deprecated", builder.errors[0][0])
+        # Deprecated [Constructor] diagnosed by validateIDLConstructs()
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            validateIDLConstructs(parser.constructs, symbolTable=parser.symbolTable, ui=None)
+        self.assertIn("[Constructor] extended attribute (on Host) is deprecated", buf.getvalue())
 
         # [PutForwards=value] links to Target/value (nullable suffix stripped)
         links = h.findByTag(container, "a")
@@ -694,19 +693,6 @@ Call {{Audio()}}, {{Audio(src)}}, {{Make(head)}}, or {{Make(head, ...rest)}}.
         self.assertIn('href="#dom-hasdfn-audio">Audio()</a>', html)
         self.assertIn('href="#dom-hasdfn-make">Make(head)</a>', html)
         self.assertIn('href="#dom-hasdfn-make">Make(head, ...rest)</a>', html)
-
-    def test_debug_builder_wraps_constructs_types_keywords_and_preserves_text(self) -> None:
-        src = "interface Foo {\n  readonly attribute unsigned long? count;\n  undefined go((DOMString or ArrayBuffer) x);\n};\n"
-        parser = IDLParser(src)
-        container = h.Element("pre")
-        DebugIDLBuilder().buildInto(container, parser)
-        self.assertEqual(container.textContent(), src)
-        html = h.innerHTML(container)
-        self.assertIn("<construct-interface>", html)
-        self.assertIn('<primitive for="attribute" idltype="unsigned long">', html)
-        self.assertIn('<string for="argument" idltype="DOMString">', html)
-        self.assertIn('<buffer for="argument" idltype="ArrayBuffer">', html)
-        self.assertIn('<keyword idltype="argument">or</keyword>', html)
 
     def test_nodesFromType_covers_all_type_shapes(self) -> None:
         parser = IDLParser(
