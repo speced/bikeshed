@@ -1170,13 +1170,6 @@ class Element:
             cur = cur.parent
         return None
 
-    def filterAncestors(self, pred: t.Callable[[Element], bool]) -> t.Iterator[Element]:
-        cur = self.parent
-        while cur is not None:
-            if pred(cur):
-                yield cur
-            cur = cur.parent
-
     def hasAncestor(self, pred: t.Callable[[Element], bool]) -> bool:
         cur = self.parent
         while cur is not None:
@@ -1195,15 +1188,6 @@ class Element:
                 return True
             cur = cur.parent
         return False
-
-    def nodeIter(self, *, clear: bool = False) -> t.Iterator[Element | str]:
-        yield self
-        children = self.clearChildren() if clear else list(self.children)
-        for c in children:
-            if isinstance(c, Element):
-                yield from c.nodeIter(clear=clear)
-            else:
-                yield c
 
     def iterElements(self, *tags: str) -> t.Iterator[Element]:
         """Pre-order DFS yielding `self` and all descendant Elements, optionally filtered by `tags`."""
@@ -1308,18 +1292,6 @@ class Element:
         if len(parts) == 1:
             return parts[0]
         return "".join(parts)
-
-    def fixSurroundingTypography(self) -> Element:
-        parent = self.parent
-        if parent is None:
-            return self
-        children = parent.children
-        idx = children.index(self)
-        if idx + 1 < len(children):
-            nxt = children[idx + 1]
-            if isinstance(nxt, str) and nxt.startswith("'"):
-                children[idx + 1] = "’" + nxt[1:]
-        return self
 
     def dispose(self) -> None:
         """

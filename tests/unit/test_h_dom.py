@@ -7,7 +7,14 @@ import unittest
 
 from bikeshed import h
 from bikeshed import messages as m
-from bikeshed.h.dom import DuplicatedLinkText, E, SortableLineNumber, validUrlUnit
+from bikeshed.h.dom import (
+    DuplicatedLinkText,
+    E,
+    _serializeTag,
+    _SortableLineNumber,
+    _sortableLineNumber,
+    _validUrlUnit,
+)
 from bikeshed.h.index import DocumentIndex
 from bikeshed.h.tree import Element
 
@@ -256,43 +263,43 @@ class TestOuterInnerHtmlAndEscaping(unittest.TestCase):
 
     def test_serializeTag_and_printNodeTree(self) -> None:
         el = Element("div", {"id": "x", "data-long": "a" * 50, "bs-lt": "foo"})
-        self.assertEqual(h.serializeTag(el, includeBs=False), f'<div data-long="{"a" * 50}" id="x">')
-        self.assertIn('bs-lt="foo"', h.serializeTag(el, includeBs=True))
-        self.assertIn("[...]", h.serializeTag(el, shortenAttrs=True))
+        self.assertEqual(_serializeTag(el, includeBs=False), f'<div data-long="{"a" * 50}" id="x">')
+        self.assertIn('bs-lt="foo"', _serializeTag(el, includeBs=True))
+        self.assertIn("[...]", _serializeTag(el, shortenAttrs=True))
         tree = h.printNodeTree(el)
         self.assertIn("<div", tree)
         self.assertIn('bs-lt="foo"', tree)
 
     def test_validUrlUnit_and_escapeUrlFrag(self) -> None:
         # ASCII allowed & disallowed
-        self.assertTrue(validUrlUnit("a"))
-        self.assertTrue(validUrlUnit("~"))
-        self.assertTrue(validUrlUnit("!"))
-        self.assertFalse(validUrlUnit(" "))
-        self.assertFalse(validUrlUnit('"'))
-        self.assertFalse(validUrlUnit("#"))
-        self.assertFalse(validUrlUnit("<"))
-        self.assertFalse(validUrlUnit("\x7f"))
+        self.assertTrue(_validUrlUnit("a"))
+        self.assertTrue(_validUrlUnit("~"))
+        self.assertTrue(_validUrlUnit("!"))
+        self.assertFalse(_validUrlUnit(" "))
+        self.assertFalse(_validUrlUnit('"'))
+        self.assertFalse(_validUrlUnit("#"))
+        self.assertFalse(_validUrlUnit("<"))
+        self.assertFalse(_validUrlUnit("\x7f"))
 
         # BMP noncharacters and surrogates
-        self.assertFalse(validUrlUnit("\ud800"))
-        self.assertFalse(validUrlUnit("\udfff"))
-        self.assertFalse(validUrlUnit("\ufdd0"))
-        self.assertFalse(validUrlUnit("\ufdef"))
-        self.assertFalse(validUrlUnit("\ufffe"))
-        self.assertFalse(validUrlUnit("\uffff"))
+        self.assertFalse(_validUrlUnit("\ud800"))
+        self.assertFalse(_validUrlUnit("\udfff"))
+        self.assertFalse(_validUrlUnit("\ufdd0"))
+        self.assertFalse(_validUrlUnit("\ufdef"))
+        self.assertFalse(_validUrlUnit("\ufffe"))
+        self.assertFalse(_validUrlUnit("\uffff"))
 
         # Regression test for Review Item 6 (`& 0xFFFF` vs `% 0xFFFF`):
         # Supplementary-plane noncharacters U+1FFFE..U+10FFFF must be rejected,
         # while U+1FFFD and U+20000 must be allowed!
         for plane in range(1, 17):
             base = plane << 16
-            self.assertFalse(validUrlUnit(chr(base | 0xFFFE)), f"U+{base | 0xFFFE:X} must be invalid")
-            self.assertFalse(validUrlUnit(chr(base | 0xFFFF)), f"U+{base | 0xFFFF:X} must be invalid")
-            self.assertTrue(validUrlUnit(chr(base | 0xFFFD)), f"U+{base | 0xFFFD:X} must be valid")
-        self.assertTrue(validUrlUnit(chr(0x1FFFD)))
-        self.assertTrue(validUrlUnit(chr(0x20000)))
-        self.assertTrue(validUrlUnit("é"))
+            self.assertFalse(_validUrlUnit(chr(base | 0xFFFE)), f"U+{base | 0xFFFE:X} must be invalid")
+            self.assertFalse(_validUrlUnit(chr(base | 0xFFFF)), f"U+{base | 0xFFFF:X} must be invalid")
+            self.assertTrue(_validUrlUnit(chr(base | 0xFFFD)), f"U+{base | 0xFFFD:X} must be valid")
+        self.assertTrue(_validUrlUnit(chr(0x1FFFD)))
+        self.assertTrue(_validUrlUnit(chr(0x20000)))
+        self.assertTrue(_validUrlUnit("é"))
 
         # escapeUrlFrag fast path and percent-encoding
         self.assertEqual(h.escapeUrlFrag("simple-frag_1.0"), "simple-frag_1.0")
@@ -320,10 +327,6 @@ class TestOuterInnerHtmlAndEscaping(unittest.TestCase):
         self.assertEqual(h.unescape("&lt;&amp;&quot;"), '<&"')
         self.assertEqual(h.foldWhitespace("a  \n\t\xa0 b"), "a b")
         self.assertEqual(h.unfixTypography("foo’s—<wbr>bar"), "foo's--bar")
-        self.assertTrue(h.emptyText(None))
-        self.assertTrue(h.emptyText("  \n ", wsAllowed=True))
-        self.assertFalse(h.emptyText(" ", wsAllowed=False))
-        self.assertTrue(h.emptyText("", wsAllowed=False))
 
         self.assertEqual(h.circledDigits(0), "⓪")
         self.assertEqual(h.circledDigits(42), "④②")
@@ -337,19 +340,16 @@ class TestOuterInnerHtmlAndEscaping(unittest.TestCase):
         self.assertIsNone(h.parseLineNumber(child))
         self.assertEqual(h.contentLineOffset(parent), 11)
         self.assertIsNone(h.contentLineOffset(child))
-        self.assertEqual(h.formatElementLineNum(parent, 3), "14")
-        self.assertIsNone(h.formatElementLineNum(child, 3))
         dedented = Element(
             "pre",
             {"bs-line-number": "10", "bs-line-number-content-adjustment": "2", "bs-parse-context": "inc.bs"},
         )
         self.assertEqual(h.contentLineOffset(dedented), 11)
-        self.assertEqual(h.formatElementLineNum(dedented, 4), "15 of inc.bs")
         self.assertEqual(h.approximateLineNumber(child), "~12:4")
         self.assertEqual(child.lineNumber, "~12:4")
-        self.assertEqual(h.sortableLineNumber("~12:4"), SortableLineNumber(12, 4))
-        self.assertEqual(h.sortableLineNumber("bad"), SortableLineNumber(0, 0))
-        self.assertEqual(h.sortableLineNumber(None), SortableLineNumber(0, 0))
+        self.assertEqual(_sortableLineNumber("~12:4"), _SortableLineNumber(12, 4))
+        self.assertEqual(_sortableLineNumber("bad"), _SortableLineNumber(0, 0))
+        self.assertEqual(_sortableLineNumber(None), _SortableLineNumber(0, 0))
 
         # hashContents normalizes whitespace
         e1 = E.p("hello   \n world")
@@ -394,7 +394,7 @@ class TestLinkTextsMacrosSectionsAndIds(unittest.TestCase):
         self.assertEqual(out, "[UNKNOWN]")
         self.assertIn("unmatched text macro [UNKNOWN]", buf.getvalue())
 
-    def test_sectionName_and_collectLinksWithSectionNames(self) -> None:
+    def test_collectLinksWithSectionNames(self) -> None:
         spec = makeSpec(
             """
             <a id="a0">before heading</a>
@@ -412,11 +412,6 @@ class TestLinkTextsMacrosSectionsAndIds(unittest.TestCase):
         a2 = h.find("#a2", spec)  # type: ignore[arg-type]
         a3 = h.find("#a3", spec)  # type: ignore[arg-type]
         assert a0 and a1 and a1Nested and a2 and a3
-
-        self.assertEqual(h.sectionName(spec, a0), "Unnamed section")  # type: ignore[arg-type]
-        self.assertEqual(h.sectionName(spec, a1), "Section  One")  # type: ignore[arg-type]
-        self.assertEqual(h.sectionName(spec, a2), "Sub Section")  # type: ignore[arg-type]
-        self.assertIsNone(h.sectionName(spec, a3))  # type: ignore[arg-type]
 
         # headingLevelOfElement & relevantHeadings
         self.assertEqual(h.headingLevelOfElement(a2), "1.1")

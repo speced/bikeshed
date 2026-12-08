@@ -607,18 +607,12 @@ class TestElementMutationsAndInvariants(unittest.TestCase):
         self.assertIs(c1.closestAncestorTag("section", "div"), parent)
         self.assertEqual(list(c1.iterAncestors(includeSelf=True)), [c1, parent])
 
-        # removeTrailingWhitespaceSibling and fixSurroundingTypography
+        # removeTrailingWhitespaceSibling
         p = Element("p")
         code = Element("code")
         p.appendChild(code, "   ", Element("b"))
         code.removeTrailingWhitespaceSibling()
         self.assertEqual([type(c) for c in p.children], [Element, Element])
-
-        p2 = Element("p")
-        var = Element("var")
-        p2.appendChild(var, "'s value")
-        var.fixSurroundingTypography()
-        self.assertEqual(p2.children[1], "’s value")
 
 
 class TestDocumentIndexAndLifecycle(unittest.TestCase):

@@ -219,7 +219,7 @@ def escapeUrlFrag(val: str) -> str:
         return val
     result = ""
     for char in val:
-        if validUrlUnit(char):
+        if _validUrlUnit(char):
             result += char
         else:
             for b in char.encode("utf-8"):
@@ -227,7 +227,7 @@ def escapeUrlFrag(val: str) -> str:
     return result
 
 
-def validUrlUnit(char: str) -> bool:
+def _validUrlUnit(char: str) -> bool:
     c = ord(char)
     if c < 0xA0:
         # ASCII range
@@ -362,7 +362,7 @@ def printNodeTree(node: t.NodeT, maxDepth: int | None = None, depth: int = 0) ->
             content = content[:60] + " [...]"
         return "#text: " + content
     subLines: list[list[str]] = []
-    s = f"{serializeTag(node, includeBs=True, shortenAttrs=True)}"
+    s = f"{_serializeTag(node, includeBs=True, shortenAttrs=True)}"
     if len(s) > 60:
         s = f"<{node._tag} [...]>"
         subLines.append([])
@@ -445,7 +445,7 @@ def firstLinkTextFromElement(el: t.ElementT) -> str | None:
     return texts[0] if len(texts) > 0 else None
 
 
-def serializeTag(el: t.ElementT, includeBs: bool = False, shortenAttrs: bool = False) -> str:
+def _serializeTag(el: t.ElementT, includeBs: bool = False, shortenAttrs: bool = False) -> str:
     # Serialize *just* the opening tag for the element.
     # Use when you want to output the HTML,
     # but it might be a container with a lot of content.
@@ -456,12 +456,6 @@ def serializeTag(el: t.ElementT, includeBs: bool = False, shortenAttrs: bool = F
         tag += f' {n!s}="{escapeAttr(str(v))}"'
     tag += ">"
     return tag
-
-
-def tagName(el: t.ElementT | None) -> str | None:
-    if el is None:
-        return None
-    return el._tag
 
 
 _FOLD_WS_RE = re.compile(r"[\s\xa0]+")
@@ -524,14 +518,6 @@ def escapeAttr(text: str) -> str:
     return text.replace("&", "&amp;").replace("'", "&apos;").replace('"', "&quot;")
 
 
-def parentElement(el: t.ElementT | None, depth: int = 1) -> t.ElementT | None:
-    for _ in range(depth):
-        if el is None:
-            return None
-        el = el.parent
-    return el
-
-
 def headingLevelOfElement(el: t.ElementT) -> str | None:
     for heading in relevantHeadings(el, levels=[2, 3, 4, 5, 6]):
         if heading.attrs is not None and "data-level" in heading.attrs:
@@ -544,48 +530,13 @@ def relevantHeadings(startEl: t.ElementT, levels: list[int] | None = None) -> t.
         levels = [1, 2, 3, 4, 5, 6]
     tagNames = ["h" + str(level) for level in levels]
     currentHeadingLevel = float("inf")
-    for el in scopingElements(startEl, tagNames):
+    for el in _scopingElements(startEl, tagNames):
         tagLevel = int(el._tag[1])
         if tagLevel < currentHeadingLevel:
             yield el
             currentHeadingLevel = tagLevel
         if tagLevel == 2:
             return
-
-
-def sectionName(doc: t.SpecT, el: t.ElementT) -> str | None:  # pylint: disable=unused-argument
-    """
-    Return the name of the nearest section to el,
-    or None if that section isn't meant to be referenced.
-    """
-    headingEls = elements.HEADING_ELEMENTS
-    heading: Element | None = None
-    sib = el._prevEl
-    while sib is not None:
-        if sib._tag in headingEls:
-            heading = sib
-            break
-        sib = sib._prevEl
-    if heading is None:
-        cur = el.parent
-        while cur is not None:
-            if cur._tag in headingEls:
-                heading = cur
-                break
-            sib = cur._prevEl
-            while sib is not None:
-                if sib._tag in headingEls:
-                    heading = sib
-                    break
-                sib = sib._prevEl
-            if heading is not None:
-                break
-            cur = cur.parent
-    if heading is None:
-        return "Unnamed section"
-    if heading.classes is not None and "no-ref" in heading.classes:
-        return None
-    return heading.textContent()
 
 
 def collectLinksWithSectionNames(
@@ -627,7 +578,7 @@ def collectLinksWithSectionNames(
                 nxt = cur._nextEl
                 if nxt is not None:
                     # Save `(nxt, curName)` so headings nested inside `cur` don't leak past `cur`,
-                    # matching `sectionName()`/`scopingElements()` scoping rules.
+                    # matching `_scopingElements()` scoping rules.
                     stack.append((nxt, curName))
                 cur = firstChild
                 continue
@@ -638,7 +589,7 @@ def collectLinksWithSectionNames(
     return links
 
 
-def scopingElements(startEl: t.ElementT, tags: list[str]) -> t.Generator[t.ElementT, None, None]:
+def _scopingElements(startEl: t.ElementT, tags: list[str]) -> t.Generator[t.ElementT, None, None]:
     # Elements that could form a "scope" for the startEl
     # Ancestors, and preceding siblings of ancestors.
     # Maps to the things that can establish a counter scope.
@@ -659,10 +610,6 @@ def scopingElements(startEl: t.ElementT, tags: list[str]) -> t.Generator[t.Eleme
 
 def isElement(node: t.Any) -> t.TypeIs[t.ElementT]:
     return isinstance(node, Element)
-
-
-def isNode(node: t.Any) -> t.TypeIs[t.NodeT]:
-    return isinstance(node, (Element, str))
 
 
 def isNormative(doc: t.SpecT, el: t.ElementT) -> bool:
@@ -706,14 +653,6 @@ def unfixTypography(text: str) -> str:
     if "—<wbr>" in text:
         text = text.replace("—<wbr>", "--")
     return text
-
-
-def emptyText(text: str | None, wsAllowed: bool = True) -> bool:
-    if text is None:
-        return True
-    if not wsAllowed:
-        return text == ""
-    return text.strip() == ""
 
 
 def hashContents(el: t.ElementT) -> str:
@@ -787,13 +726,13 @@ class _DupeGroup(t.NamedTuple):
 
 
 class _ElLocation(t.NamedTuple):
-    sortKey: SortableLineNumber
+    sortKey: _SortableLineNumber
     el: Element
     approxLine: str | None
 
 
 class _DupeComplaint(t.NamedTuple):
-    sortKey: SortableLineNumber
+    sortKey: _SortableLineNumber
     message: str
 
 
@@ -878,7 +817,7 @@ def dedupIDs(doc: t.SpecT) -> None:
         if len(complaintEls) > 1:
             elLocations = sorted(
                 (
-                    _ElLocation(sortableLineNumber(approx := approximateLineNumber(el)), el, approx)
+                    _ElLocation(_sortableLineNumber(approx := approximateLineNumber(el)), el, approx)
                     for el in complaintEls
                 ),
                 key=lambda x: x.sortKey,
@@ -910,15 +849,15 @@ def approximateLineNumber(el: t.ElementT, setIntermediate: bool = True) -> str |
     return approx
 
 
-class SortableLineNumber(t.NamedTuple):
+class _SortableLineNumber(t.NamedTuple):
     line: int = 0
     col: int = 0
 
 
-_ZERO_LINE_NUMBER = SortableLineNumber()
+_ZERO_LINE_NUMBER = _SortableLineNumber()
 
 
-def sortableLineNumber(approx: str | None) -> SortableLineNumber:
+def _sortableLineNumber(approx: str | None) -> _SortableLineNumber:
     if not approx:
         return _ZERO_LINE_NUMBER
     lineStr, _, colStr = approx.lstrip("~").partition(":")
@@ -930,7 +869,7 @@ def sortableLineNumber(approx: str | None) -> SortableLineNumber:
         col = int(colStr)
     except ValueError:
         col = 0
-    return SortableLineNumber(line, col)
+    return _SortableLineNumber(line, col)
 
 
 def parseLineNumber(el: t.ElementT) -> int | None:
@@ -963,21 +902,6 @@ def contentLineOffset(el: t.ElementT) -> int | None:
         except ValueError:
             adj = 0
     return lineNum + adj - 1
-
-
-def formatElementLineNum(el: t.ElementT, localLine: int = 1) -> str | None:
-    """
-    Format a 1-based line number inside `el`'s content into a document line reference
-    (including `bs-parse-context` if present), or `None` if `el` has no line number.
-    """
-    base = contentLineOffset(el)
-    if base is None:
-        return None
-    ret = str(base + localLine)
-    context = el.get("bs-parse-context")
-    if context:
-        ret += f" of {context}"
-    return ret
 
 
 _CIRCLED_DIGITS_TABLE = str.maketrans("0123456789", "⓪①②③④⑤⑥⑦⑧⑨")
@@ -1177,7 +1101,7 @@ def createElement(
 
 if t.TYPE_CHECKING:
 
-    class ElementCreatorFnT(t.Protocol):
+    class _ElementCreatorFnT(t.Protocol):
         def __call__(
             self,
             attrsOrChild: t.Mapping[str, str | None] | t.NodeT | None = None,
@@ -1185,8 +1109,8 @@ if t.TYPE_CHECKING:
         ) -> t.ElementT: ...
 
 
-class ElementCreationHelper:
-    def __getattr__(self, name: str) -> ElementCreatorFnT:
+class _ElementCreationHelper:
+    def __getattr__(self, name: str) -> _ElementCreatorFnT:
         attrName = name
         if name in ("inline", "block"):
             name = "bs-" + name
@@ -1242,4 +1166,4 @@ class ElementCreationHelper:
         return _creater
 
 
-E = ElementCreationHelper()
+E = _ElementCreationHelper()
