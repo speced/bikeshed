@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from collections import OrderedDict
-
 from .. import h, t
 from .. import messages as m
 from ..translate import _t
@@ -10,7 +8,7 @@ from ..translate import _t
 def addDfnPanels(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
     # Constructs "dfn panels" which show all the local references to a term
     # Gather all the <a href>s together
-    linksFromTargetId: OrderedDict[str, list[t.ElementT]] = OrderedDict()
+    linksFromTargetId: dict[str, list[t.ElementT]] = {}
     sectionNameFromLink = h.collectLinksWithSectionNames(doc)
     for a in sectionNameFromLink:
         attrs = a.attrs
@@ -27,7 +25,7 @@ def addDfnPanels(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
         if not id:
             # Something went wrong, bail.
             continue
-        refsFromSection: OrderedDict[str, list[t.ElementT]] = OrderedDict()
+        refsFromSection: dict[str, list[t.ElementT]] = {}
         for link in linksFromTargetId.get(id, []):
             sectionName = sectionNameFromLink.get(link)
             if sectionName is not None:
@@ -84,7 +82,7 @@ def addExternalDfnPanel(termEl: t.ElementT, ref: t.Ref, doc: t.SpecT) -> None:
     # Group the relevant links according to the section they're in.
     sectionNames = doc.cachedLinkSectionNames
     unnumberedSection = _t("Unnumbered Section")
-    refsFromSection: OrderedDict[str, list[t.ElementT]] = OrderedDict()
+    refsFromSection: dict[str, list[t.ElementT]] = {}
     for link in doc.cachedLinksFromHref[ref.url]:
         section = sectionNames.get(link) or unnumberedSection
         refsFromSection.setdefault(section, []).append(link)

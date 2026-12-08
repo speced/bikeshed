@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from collections import OrderedDict
 from datetime import datetime
 
 from .. import h, t
@@ -127,10 +126,7 @@ def validateCanIUseURLs(doc: t.SpecT, canIUseData: CIUData, elements: list[t.Ele
 class CIUData:
     def __init__(self, dataFile: t.DataFileRequester) -> None:
         self.dataFile = dataFile
-        data = json.loads(
-            self.dataFile.fetch("caniuse", "data.json", str=True),
-            object_pairs_hook=OrderedDict,
-        )
+        data = json.loads(self.dataFile.fetch("caniuse", "data.json", str=True))
         self.updated = t.cast(int, data["updated"])
         self.classFromBrowser = t.cast("dict[str, str]", data["agents"])
         self.urlFromFeatureName = t.cast("dict[str, str]", data["features"])
@@ -146,10 +142,7 @@ class CIUData:
             return None
         data = CIUFeature.fromJSON(
             self,
-            json.loads(
-                self.dataFile.fetch("caniuse", f"feature-{featureName}.json", str=True),
-                object_pairs_hook=OrderedDict,
-            ),
+            json.loads(self.dataFile.fetch("caniuse", f"feature-{featureName}.json", str=True)),
         )
         self.features[featureName] = data
         return data

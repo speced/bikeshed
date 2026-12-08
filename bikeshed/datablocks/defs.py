@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from collections import OrderedDict
 from dataclasses import dataclass, replace
 
 from .. import config, h, idl, t
@@ -59,7 +58,7 @@ def transformSimpleDef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | 
 def transformPropdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | None:
     """Transform a `propdef` datablock into a CSS property definition table."""
     parsedAttrs = parseDefBlock(data, "propdef", el, doc)
-    attrs: OrderedDict[str, str | None] = OrderedDict()
+    attrs: dict[str, str | None] = {}
     # Displays entries in the order specified in attrs,
     # then if there are any unknown parsedAttrs values,
     # they're displayed afterward in the order they were specified.
@@ -227,7 +226,7 @@ def transformElementdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT |
         # Give a dummy value to signal that it was specified
         parsedAttrs["Attributes"] = DefBlockEntry(key=["Attributes"], val=[])
 
-    attrs: OrderedDict[str, str | None] = OrderedDict()
+    attrs: dict[str, str | None] = {}
     attrs["Name"] = None
     attrs["Categories"] = None
     attrs["Contexts"] = None
@@ -321,7 +320,7 @@ def parseDefBlock(
     el: t.ElementT,
     doc: t.SpecT,
     capitalizeKeys: bool = True,
-) -> OrderedDict[str, DefBlockEntry]:
+) -> dict[str, DefBlockEntry]:
     """Parse a `key: val` def block into an ordered mapping of parsed DOM node fragments."""
     # Concatenates values (with a newline) from lines with the same key
     vals: dict[str, _RawDefValue] = {}
@@ -333,7 +332,7 @@ def parseDefBlock(
     if lines and lines[-1].strip() == "":
         lines = lines[:-1]
     if not lines:
-        return OrderedDict()
+        return {}
     lastKey = None
     for lineNum, line in enumerate(lines, startLine):
         if "<!--" in line:
@@ -368,7 +367,7 @@ def parseDefBlock(
             vals[key].text += "\n" + val
         else:
             vals[key] = _RawDefValue(lineNum, val)
-    retVals: OrderedDict[str, DefBlockEntry] = OrderedDict()
+    retVals: dict[str, DefBlockEntry] = {}
     keyConfig = h.ParseConfig.fromSpec(doc, "the line's key (before the colon)")
     valConfig = h.ParseConfig.fromSpec(doc, "the line's value (after the colon)")
     # `Value`/`New values` cells contain CSS value-definition grammar, so enable `inProd` shorthands.
@@ -421,8 +420,8 @@ def wrapCommaList(text: str, tagName: str, type: str) -> list[t.NodeT]:
 
 
 def canonicalizeAttrs(
-    parsedAttrs: OrderedDict[str, DefBlockEntry],
-    attrs: OrderedDict[str, str | None],
+    parsedAttrs: dict[str, DefBlockEntry],
+    attrs: dict[str, str | None],
     type: str,
     el: t.ElementT,
 ) -> list[tuple[str, DefBlockEntry]]:

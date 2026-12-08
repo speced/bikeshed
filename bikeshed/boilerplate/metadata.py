@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
-
 from .. import h, t
 from .. import messages as m
 from ..translate import _t
@@ -109,7 +107,7 @@ def addSpecMetadataSection(doc: t.SpecT) -> None:
             return None
         return h.E.a({"href": dated.url, "rel": "prev"}, dated.url)
 
-    md: OrderedDict[str, list[MetadataValueT]] = OrderedDict()
+    md: dict[str, list[MetadataValueT]] = {}
     mac = doc.macros
     if "VERSION" in mac:
         md.setdefault("This version", []).append(h.E.a({"href": mac["VERSION"], "class": "u-url"}, mac["VERSION"]))
@@ -189,7 +187,7 @@ def addSpecMetadataSection(doc: t.SpecT) -> None:
 
     # Merge "custom" metadata into non-custom, when they match up
     # and upgrade html-text values into real elements
-    otherMd: OrderedDict[str, list[MetadataValueT]] = OrderedDict()
+    otherMd: dict[str, list[MetadataValueT]] = {}
     for k, vs in doc.md.otherMetadata.items():
         parsed: list[t.NodeT | None] = []
         for v in vs:

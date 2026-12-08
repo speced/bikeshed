@@ -3,7 +3,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
-from collections import Counter, OrderedDict, defaultdict
+from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 
 from .. import config, h, repository, t
@@ -148,7 +148,7 @@ class MetadataManager:
         self.wptPathPrefix: str | None = None
         self.imgAutoSize: bool = True
 
-        self.otherMetadata: OrderedDict[str, list[t.NodeT]] = OrderedDict()
+        self.otherMetadata: dict[str, list[t.NodeT]] = {}
 
         self.manuallySetKeys: set[str] = set()
 
@@ -729,7 +729,7 @@ def fromCommandLine(overrides: list[str]) -> MetadataManager:
 def fromJson(data: str, source: str) -> MetadataManager:
     md = MetadataManager()
     try:
-        defaults = json.loads(data, object_pairs_hook=OrderedDict)
+        defaults = json.loads(data)
     except Exception as e:
         if data != "":
             if source == "computed-metadata":

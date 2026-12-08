@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-from collections import OrderedDict
 
 import requests
 
@@ -19,7 +18,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
         return None
 
     try:
-        data = response.json(object_pairs_hook=OrderedDict)
+        data = response.json()
     except Exception as e:
         m.die(f"The MDN Spec Links data wasn't valid JSON for some reason. Try downloading again?\n{e}")
         return None

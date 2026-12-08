@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections import OrderedDict, defaultdict
+from collections import defaultdict
 
 from .. import config, dfnpanels, h, t
 from .. import messages as m
@@ -235,7 +235,7 @@ def addExplicitIndexes(doc: t.SpecT) -> None:
 
 def htmlFromIndexTerms(entries: t.Mapping[str, list[IndexTerm]]) -> t.ElementT:
     """Render a mapping of `linkText -> [IndexTerm]` into a sorted `<ul class="index">`."""
-    # entries: dict (preferably OrderedDict, if you want stability) of linkText=>{url, label, disambiguator}
+    # entries: mapping of linkText=>{url, label, disambiguator}
     # label is used for the actual link (normally heading level), disambiguator is phrase to use when there are collisions
 
     def entryKey(x: tuple[str, t.Any]) -> tuple[str, str, str]:
@@ -248,7 +248,7 @@ def htmlFromIndexTerms(entries: t.Mapping[str, list[IndexTerm]]) -> t.ElementT:
             x[0],
         )
 
-    entries = OrderedDict(sorted(entries.items(), key=entryKey))
+    entries = dict(sorted(entries.items(), key=entryKey))
 
     topList = h.E.ul({"class": "index"})
     for text, items in entries.items():

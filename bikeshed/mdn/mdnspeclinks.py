@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from collections import OrderedDict
 
 from .. import h, t
 from .. import messages as m
@@ -97,7 +96,7 @@ def loadMdnData(doc: t.SpecT) -> MdnDataT:
                 m.die(f"Couldn't find the MDN data for '{doc.md.vshortname}' nor '{doc.md.shortname}'.")
                 return {}
     try:
-        data = t.cast("MdnDataT", json.loads(datafile, object_pairs_hook=OrderedDict))
+        data = t.cast("MdnDataT", json.loads(datafile))
         return data
     except Exception as e:
         m.die(f"Couldn't parse MDN data for this spec.\n{e}")

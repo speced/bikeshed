@@ -9,7 +9,7 @@ import os
 import sys
 import time
 import urllib.parse
-from collections import OrderedDict, defaultdict
+from collections import defaultdict
 from datetime import datetime
 
 from . import (
@@ -170,7 +170,7 @@ class Spec:
 
         self.typeExpansions: dict[str, str | None] = {}
 
-        self.cachedLinksFromHref: OrderedDict[str, list[t.ElementT]] = OrderedDict()
+        self.cachedLinksFromHref: dict[str, list[t.ElementT]] = {}
         self.cachedLinkSectionNames: dict[t.ElementT, str | None] | None = None
         self.informativeClassSet: frozenset[str] = _DEFAULT_INFORMATIVE_CLASSES
 
