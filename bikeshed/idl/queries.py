@@ -52,14 +52,6 @@ class IDLParser:
         if text:
             self.parse(text)
 
-    def reset(self) -> None:
-        """Clear all parsed constructs and query indices."""
-        self.constructs = []
-        self._constructsByName = {}
-        self._methodsByName = None
-        self._typedMembersByFull = None
-        self._typedMembersByNoFor = None
-
     def parse(self, text: str, ui: IDLUIProtocol | None = None) -> list[ast.Construct]:
         """Parse `text`, append constructs and register top-level symbols, and return the new constructs."""
         activeUi = ui if ui is not None else self.ui

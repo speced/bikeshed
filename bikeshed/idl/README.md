@@ -10,13 +10,13 @@ All internal submodules are lazy-loaded behind [`__init__.py`](__init__.py) so s
 - [`tokenizer.py`](tokenizer.py) — Single-pass regex lexer (`TokenStream` with `formatLineAt()`), integer token kind constants (`TOK_EOF`..`TOK_OTHER`), WebIDL keyword/type classification sets (`KEYWORDS`, `BUFFER_TYPES`, `STRING_TYPES`, `OBJECT_TYPES`, `ARGUMENT_NAME_KEYWORDS`, etc.), `stripLeadingUnderscore()`, and `IDLUIProtocol`.
 - [`ast.py`](ast.py) — Compact `__slots__` WebIDL AST (`IdlType` with `.nullable` / `.unattributedNonNullText`, `DefaultValue` with `.valueText`, `Inheritance`, `ArgumentList`, `ExtendedAttributeList`, `Construct` with `.lineNum`, and concrete construct classes).
 - [`parser.py`](parser.py) — Single-pass LL(1)/LL(k) recursive-descent grammar parser (`parseConstructs`), error recovery, legacy WebIDL compatibility, and fast-pathed `parseArgumentListText()`.
-- [`queries.py`](queries.py) — `IDLParser` symbol table and indexed symbol/method/member query API (`parse`, `reset`, `find`, `findAll`, `findMethods`, `normalizedMethodNames`, `findTypedMembers`).
+- [`queries.py`](queries.py) — `IDLParser` symbol table and indexed symbol/method/member query API (`parse`, `find`, `findAll`, `findMethods`, `normalizedMethodNames`, `findTypedMembers`).
 - [`validation.py`](validation.py) — Semantic validation (`checkDictionaryArguments`, `validateIDLConstructs`) and diagnostic adapters (`IDLUI`, `IDLSilent`).
 - [`builtins.py`](builtins.py) — Pre-populated WebIDL built-in `Ref` fast path (`resolveWebIDLBuiltin`), local manual-dfn lookup (`findLocalManualDfn`), linking-text merging (`mergeManualDfnLinkingTexts`), and IDL block attribute helpers (`parseForcedInterfaces`, `canPreResolveLinks`, `normalizeIdlWhitespace`).
 - [`builders.py`](builders.py) — Direct AST-to-DOM builders (`IDLTreeBuilder`, `IDLBuilder` with direct detached `<dfn>`/`<a>` emission and monotonic exact line-number tracking, `DebugIDLBuilder`) and `NewIdlDfn`.
 - [`merge.py`](merge.py) — Conservative markup merger (`mergeMarkup`) that interleaves author-written HTML inside `<pre class=idl>` blocks with parser-generated `<a>`/`<idl>` elements when valid, or drops misnested author markup with errors.
 - [`productions.py`](productions.py) — `nodesFromType()` renderer turning an `ast.IdlType` into a linked `<code class="idl">` element for `argumentdef` tables.
-- [`main.py`](main.py) — Spec-level passes (`markupIDL`, `processIDL`, `markupIDLBlock`), `checkForExtraneousXmp()`, `combineIdlLinkingTexts()`, and `getParser()`.
+- [`main.py`](main.py) — Spec-level passes (`markupIDL`, `processIDL`, `markupIDLBlock`), `checkForExtraneousXmp()`, and `getParser()`.
 
 ### Module Dependency Order
 

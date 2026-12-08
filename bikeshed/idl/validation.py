@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import dataclasses
-import re
 
 from .. import h, t
 from .. import messages as m
@@ -130,14 +129,6 @@ class IDLUI:
             ret += f" of {self.parseContext}"
         return ret
 
-    def formatMessage(self, msg: str) -> m.MessageOptions:
-        match = re.match(r".*?LINE: (\d+) - (.*)", msg.strip())
-        if not match:
-            return m.MessageOptions(msg.rstrip())
-        localLineNum = int(match[1])
-        detail = match[2]
-        return m.MessageOptions(detail, lineNum=self.formatLineNum(localLineNum))
-
     def error(self, detail: str, lineNum: int | None = None) -> None:
         opts = m.MessageOptions(detail, lineNum=self.formatLineNum(lineNum) if lineNum is not None else None)
         if self.buffered:
@@ -145,18 +136,8 @@ class IDLUI:
         else:
             opts.die()
 
-    def warn(self, msg: str) -> None:
-        opts = self.formatMessage(msg)
-        if self.buffered:
-            self.messages.append(_BufferedMessage(True, opts))
-        else:
-            opts.die()
-
     def note(self, detail: str, lineNum: int | None = None) -> None:
-        if lineNum is not None:
-            opts = m.MessageOptions(detail, lineNum=self.formatLineNum(lineNum))
-        else:
-            opts = self.formatMessage(detail)
+        opts = m.MessageOptions(detail, lineNum=self.formatLineNum(lineNum) if lineNum is not None else None)
         if self.buffered:
             self.messages.append(_BufferedMessage(False, opts))
         else:
@@ -173,9 +154,6 @@ class IDLUI:
 
 class IDLSilent:
     def error(self, detail: str, lineNum: int | None = None) -> None:
-        pass
-
-    def warn(self, msg: str) -> None:
         pass
 
     def note(self, detail: str, lineNum: int | None = None) -> None:

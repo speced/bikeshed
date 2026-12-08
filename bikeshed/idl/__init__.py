@@ -6,7 +6,6 @@ if t.TYPE_CHECKING:
     from .builders import DebugIDLBuilder, IDLBuilder, IDLTreeBuilder
     from .builtins import normalizeIdlWhitespace
     from .main import (
-        combineIdlLinkingTexts,
         getParser,
         markupIDLBlock,
     )
@@ -17,7 +16,6 @@ if t.TYPE_CHECKING:
 
 _EXPORTS: dict[str, str] = {
     "IDLParser": "queries",
-    "combineIdlLinkingTexts": "main",
     "getParser": "main",
     "markupIDLBlock": "main",
     "normalizeIdlWhitespace": "builtins",

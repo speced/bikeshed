@@ -575,7 +575,7 @@ partial interface Host {
         self.assertEqual(putForwardsLinks[0].get("bs-link-for"), "Target")
 
         # [LegacyWindowAlias] emits <idl bs-idl-type=interface> for both AliasA and AliasB
-        aliasEls = [el for el in builder.idlElements if el.textContent() in ("AliasA", "AliasB")]
+        aliasEls = [el for el in container.iterElements("idl") if el.textContent() in ("AliasA", "AliasB")]
         self.assertEqual(len(aliasEls), 2)
         self.assertTrue(all(el.get("bs-idl-type") == "interface" for el in aliasEls))
 
@@ -624,7 +624,7 @@ partial interface Host {
         indirectBuilder.buildInto(indirectPre, parser)
         ctorSpecs = {
             el.textContent(): el.get("bs-lt")
-            for el in indirectBuilder.idlElements
+            for el in indirectPre.iterElements("idl")
             if el.get("bs-idl-type") == "constructor"
         }
         self.assertEqual(ctorSpecs["Make"], "Make(head, ...rest)|Make(head)")
@@ -736,15 +736,18 @@ Call {{Audio()}}, {{Audio(src)}}, {{Make(head)}}, or {{Make(head, ...rest)}}.
         self.assertIn(">Window</a>, ", rendered[5])
         self.assertIn(">Custom</a>=Val", rendered[5])
 
-    def test_idlui_direct_and_legacy_message_formatting(self) -> None:
+    def test_idlui_buffered_message_formatting(self) -> None:
         ui = IDLUI(lineStart=10, parseContext="test.bs", buffered=True)
         ui.error("bad token", 3)
-        ui.note("legacy", 4)
-        ui.warn("IDL SYNTAX ERROR LINE: 5 - expected ';'\n")
+        ui.note("context note", 4)
+        ui.note("no line")
         self.assertEqual(len(ui.messages), 3)
-        self.assertEqual(ui.messages[0][1].lineNum, "13 of test.bs")
-        self.assertEqual(ui.messages[1][1].lineNum, "14 of test.bs")
-        self.assertEqual(ui.messages[2][1].lineNum, "15 of test.bs")
+        self.assertTrue(ui.messages[0].isError)
+        self.assertEqual(ui.messages[0].opts.lineNum, "13 of test.bs")
+        self.assertFalse(ui.messages[1].isError)
+        self.assertEqual(ui.messages[1].opts.lineNum, "14 of test.bs")
+        self.assertFalse(ui.messages[2].isError)
+        self.assertIsNone(ui.messages[2].opts.lineNum)
 
     def test_indexed_queries_nullable_and_default_value_text(self) -> None:
         parser = IDLParser(

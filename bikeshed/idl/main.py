@@ -178,7 +178,7 @@ def markupIDLBlock(
             if updatedLocalDfns is not None:
                 mergeManualDfnLinkingTexts(dfn, linkingTexts, updatedLocalDfns)
             else:
-                lts = combineIdlLinkingTexts(el.get("bs-lt"), dfn.get("data-lt"))
+                lts = _combineIdlLinkingTexts(el.get("bs-lt"), dfn.get("data-lt"))
                 dfn.set("data-lt", lts)
             localDfns.add(dfn)
 
@@ -196,7 +196,7 @@ def markupIDLBlock(
     return newDfns, localDfns
 
 
-def combineIdlLinkingTexts(t1: str | None, t2: str | None) -> str:
+def _combineIdlLinkingTexts(t1: str | None, t2: str | None) -> str:
     t1s = [normalizeIdlWhitespace(x) for x in (t1 or "").split("|")]
     t2s = [normalizeIdlWhitespace(x) for x in (t2 or "").split("|")]
     for lt in t2s:

@@ -82,7 +82,6 @@ class IDLTreeBuilder:
         self._parseContext: str | None = None
         self._curLine: int = 1
         self._curLineStr: str | None = None
-        self.idlElements: list[t.ElementT] = []
 
     def buildInto(self, container: t.ElementT, widl: IDLParser) -> None:
         self.buildIntoConstructs(container, widl.constructs, symbolTable=widl.symbolTable)
@@ -110,7 +109,6 @@ class IDLTreeBuilder:
         self._ui = ui
         self._lineBase = ui.lineStart if ui is not None else None
         self._parseContext = ui.parseContext if ui is not None else None
-        self.idlElements = []
 
         useFast = not self._isDebug
         if useFast:
@@ -234,8 +232,6 @@ class IDLTreeBuilder:
         text = self._raw[startChar:endChar]
         if text:
             child.children.append(text)
-        if tag == "idl":
-            self.idlElements.append(child)
         self._appendLeafElement(child, text, endChar)
 
     def _pushWrapper(self, spec: ElementSpecT, startChar: int) -> t.ElementT | None:
