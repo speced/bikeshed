@@ -904,7 +904,7 @@ class TestCGRedesign(unittest.TestCase):
 
         # 3. Non-GitHub Repository (or disabled repository-issue-tracking) falls back to repository.url.
         doc3, _, _ = self._makeDoc("CG-SNAPSHOT")
-        doc3.md.repository = repository.Repository(url="https://code.example.com/test-cg")  # type: ignore[attr-defined]
+        doc3.md.repository = repository.UnknownRepository(url="https://code.example.com/test-cg")  # type: ignore[attr-defined]
         doc3.md.computeImplicitMetadata(doc3)  # type: ignore[attr-defined]
         doc3.md.fillTextMacros(doc3.macros, doc3)  # type: ignore[attr-defined]
         self.assertEqual(doc3.macros["CG-ISSUES-URL"], "https://code.example.com/test-cg")  # type: ignore[attr-defined]

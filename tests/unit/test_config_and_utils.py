@@ -584,6 +584,21 @@ class TestVcsHelpers(unittest.TestCase):
         assert isinstance(parsedShorthand, repository.GithubRepository)
         self.assertEqual(parsedShorthand.name, "w3c/w3c.github.io")
 
+    def test_repository_formatIssueUrl_and_abc(self) -> None:
+        ghRepo = repository.GithubRepository("com", "w3c", "w3c.github.io")
+        self.assertEqual(ghRepo.formatIssueUrl(), "https://github.com/w3c/w3c.github.io/issues/")
+        self.assertEqual(ghRepo.formatIssueUrl("42"), "https://github.com/w3c/w3c.github.io/issues/42")
+
+        parsedUnknown = metadata.parsers.parseRepository("Repository", "https://code.example.com/spec", None)
+        self.assertIsInstance(parsedUnknown, repository.UnknownRepository)
+        assert parsedUnknown is not None
+        self.assertEqual(parsedUnknown.formatIssueUrl(), "https://code.example.com/spec")
+        self.assertEqual(parsedUnknown.formatIssueUrl("42"), "https://code.example.com/spec")
+
+        with self.assertRaises(TypeError):
+            # pylint: disable=abstract-class-instantiated
+            repository.Repository(url="https://code.example.com/spec")  # type: ignore[abstract]
+
 
 if __name__ == "__main__":
     unittest.main()

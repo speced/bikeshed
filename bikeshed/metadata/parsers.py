@@ -474,7 +474,7 @@ def parseRepository(key: str, val: str, lineNum: str | int | None) -> repository
     val = val.strip()
     pieces = val.split(None, 1)
     if len(pieces) == 2:
-        return repository.Repository(url=pieces[0], name=pieces[1])
+        return repository.UnknownRepository(url=pieces[0], name=pieces[1])
     if len(pieces) == 1:
         # Try to recognize a GitHub url
         ghRepo = repository.parseGithubRepositoryUrl(val)
@@ -486,7 +486,7 @@ def parseRepository(key: str, val: str, lineNum: str | int | None) -> repository
         if match and match.group(2) not in (".", ".."):
             return repository.GithubRepository("com", *match.groups())
         # Otherwise just use the url as the shortname
-        return repository.Repository(url=val)
+        return repository.UnknownRepository(url=val)
     m.die(f"Repository must be a url, optionally followed by a shortname. Got '{val}'", lineNum=lineNum)
     return None
 

@@ -312,11 +312,16 @@ class Repository(metaclass=abc.ABCMeta):
     type: str = "unknown"
     name: str | None = None
 
+    @abc.abstractmethod
+    def formatIssueUrl(self, id: str | None = None) -> str:
+        raise NotImplementedError
+
 
 class UnknownRepository(Repository):
-    def formatIssueUrl(self) -> str:  # pylint: disable=unused-argument
+    def formatIssueUrl(self, id: str | None = None) -> str:
         # Dunno how to format an arbitrary issue url,
         # so give up and just point to the repo.
+        del id
         return self.url
 
 
