@@ -10,7 +10,7 @@ from ... import messages as m
 from ... import t
 from .. import elements
 from ..tree import Element
-from .html import CharRefContext, isDatablockClass, parseCharRef
+from .html import CharRefContext, parseCharRef
 from .indents import findLineEnd, skipHws
 from .nodes import (
     EmphDelim,
@@ -27,6 +27,7 @@ from .nodes import (
 )
 from .preds import isControl, isWhitespace
 from .result import Err, Ok
+from .shortcuts import isDatablockClass
 from .stream import Stream
 from .tagstack import _AUTO_CLOSE_END_TAGS, _AUTO_CLOSE_START_TAGS
 

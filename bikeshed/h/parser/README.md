@@ -9,14 +9,15 @@ This package implements Bikeshed's unified single-pass parser, turning raw spec 
 - [`blockquotes.py`](blockquotes.py) — Markdown blockquote parsing (`parseBlockquote`, `bqLineAllowsLazyContinuation`, `matchFenceAt`).
 - [`lists.py`](lists.py) — Markdown and mixed HTML/Markdown list parsing (`ListStop`, `shouldStopForList`, `blankEndsList`, `matchHtmlListParent`, `parseHtmlListItem`, `parseList`).
 - [`indents.py`](indents.py) — Line/indentation scanning primitives (`skipHws`, `findLineEnd`, `scanLineIndent`, `consumeIndentAt`) and mixed-indentation linter (`IndentChecker`).
-- [`metadata.py`](metadata.py) — Bounded front-of-document metadata block and fallback `<h1>` extraction (`ExtractedMetadata`, `extractMetadata`).
+- [`metadata.py`](metadata.py) — Bounded front-of-document metadata block and fallback `<h1>` extraction (`ExtractedMetadata`, `extractMetadata`, `isMetadataBlock`, `parseMetadataBlockToEnd`).
 - [`parser.py`](parser.py) — Top-level syntax dispatchers (`parseNode`, `parseAngleStart`, `parseLToEnd`, `parseBsMacro`), stream entrypoints (`parseInlineNodes`, `nodesFromStream`, `parseAnything`, `generateResults`, `generateExperimentalNodes`), and `closeOpenElements`.
 - [`inline.py`](inline.py) — Core inline scanning loop (`parseInlineNodes`, `_parseRawHtmlNodes`), scan-mode regex tables (`_INLINE_MODE_TABLE`, `_resolveInlineScanMode`), and fast-path HTML/autolink emission.
-- [`html.py`](html.py) — HTML lexical and tag-level parsing: tags, attributes, Bikeshed attribute shortcut canonicalization, character references, comments, doctypes, lookahead helpers (`peekHtmlTagAt`, `trySkipCommentOrDoctypeAt`), raw-text elements (`<script>`, `<style>`, `<xmp>`, `<title>`, datablock `<pre>`), `<bs-macro>` balanced body scanning, datablocks, and metadata blocks.
+- [`html.py`](html.py) — HTML lexical and tag-level parsing: tags, attributes, character references, comments, doctypes, lookahead helpers (`peekHtmlTagAt`, `trySkipCommentOrDoctypeAt`), and raw-text element bodies (`<script>`, `<style>`, `<xmp>`, `<title>`, datablock `<pre>`).
+- [`shortcuts.py`](shortcuts.py) — Bikeshed attribute-shortcut canonicalization (`ATTR_SHORTCUTS`, `canonicalizeShortcuts`) and datablock class helpers (`isDatablock`, `isDatablockClass`).
 - [`autolinks.py`](autolinks.py) — Non-CSS Bikeshed autolinks and shorthands (`[=dfn=]`, `[$abstract$]`, `[:Header:]`, `{{idl}}`, `{^cddl^}`, `<{element}>`, `|var|`, `[[biblio]]` / `[[#section]]`, `<#123>` / `<org/repo#123>`), plus shared target parsing and `parseLinkText`.
 - [`css.py`](css.py) — CSS autolink shorthands (`<<production>>`, `''maybe''` declarations/values, `'propdesc'`) and `.prod` production grammar symbol links (`parseCSSProductionGrammar()`, `parseCSSProductionGrammarInText()`).
 - [`markdown.py`](markdown.py) — Inline Markdown constructs and fenced code blocks (CommonMark `*`/`**` emphasis via `parseEmphasisRun()` and `resolveEmphasis()`, backtick code spans, fenced code blocks, `[text](dest "title")` links, backslash escapes).
-- [`macros.py`](macros.py) — `[MACRO]` / `[MACRO?]` and `<bs-macro>` lookup and expansion in node, block, attribute-list, and plain-text contexts.
+- [`macros.py`](macros.py) — `[MACRO]` / `[MACRO?]` and `<bs-macro>` balanced body scanning (`parseBsMacroToEnd`), lookup, and expansion in node, block, attribute-list, and plain-text contexts.
 - [`nodes.py`](nodes.py) — `ParserNode` AST types (`RawText`, `EmphDelim`, `SafeText`, `StartTag`, `EndTag`, `SelfClosedTag`, `Comment`, `Doctype`, `RawElement`, `SafeElement`), `PreparsedNodes` / `cloneParserNodes()` for pre-parsed metadata macros, pre-built `Element` helpers (`buildElementFromRawAttrs`, `makeStartTag`), and HTML/attribute escaping.
 - [`tagstack.py`](tagstack.py) — Stateful open-element stack (`TagStack`, `TagStackEntry`, `TagStackShorthandEntry`, `TagStackSyntheticEntry`, `ParentContext`, `BlockParent`), HTML auto-closing rules, opacity/prod counters, and direct-parent / ancestor context validation.
 - [`stream.py`](stream.py) — `ParseConfig` and `Stream` (character buffer, O(1) sequential / O(log N) bisect line/column mapping, `subStream`, and open-element delegation).
@@ -34,15 +35,16 @@ result, preds
         ├─> treebuilder
         └─> tagstack (TYPE_CHECKING -> stream)
               └─> stream
-              ├─> indents
-              └─> macros
-                    └─> html (also imports indents)
-                          ├─> markdown
-                          │     └─> metadata (also imports html)
+                    ├─> shortcuts
+                    ├─> indents
+                    │     └─> macros (also imports indents)
+                    └─> html (also imports shortcuts, indents, macros)
+                          ├─> markdown (also imports shortcuts)
+                          │     └─> metadata (also imports html, shortcuts)
                           └─> autolinks
                                 └─> css
                                       └─> inline (also imports markdown, autolinks)
-                                            └─> parser (also imports html, macros, markdown, autolinks, css)
+                                            └─> parser (also imports html, shortcuts, macros, markdown, metadata, autolinks, css)
                                                   └─> lists (also imports indents, html)
                                                         └─> blockquotes (also imports indents, html, markdown)
                                                               └─> blocks (also imports indents, html, macros, markdown, lists)
@@ -100,8 +102,8 @@ Both `parseBlocks()` (with `stopAtNewline=True`) and `nodesFromStream()` (whole 
 - **`<`**: **`parseAngleStart()`**:
   - `<!` → `html.parseDoctype()` / `html.parseComment()`.
   - `</` → `html.parseEndTag()`.
-  - `<tag...` → **`html.parseStartTag()`** (`parseTagName()` → `parseAttributeList()` → `canonicalizeShortcuts()`; also delegates `<org/` to `autolinks.parseRepositoryLink()`).
-    - Special elements consume their bodies immediately: `<l>` → **`parseLToEnd()`** (dispatches any autolink + `</l>`), `<bs-macro>` → **`parseBsMacro()`** (reads balanced body via `html.parseBsMacroToEnd()`, resolves macro or fallback via `macros.resolveBsMacro()`, and parses via `s.blockParser` when `markdownBlock` is enabled), `<title>` → `html.parseTitleToEnd()`, `<pre/xmp class=metadata>` → `html.parseMetadataBlockToEnd()` (stripped from output), datablock `<pre>` → `html.parseDatablockPreToEnd()`, and `<script>`/`<style>`/`<xmp>` → `html.parseRawElementToEnd()` (with optional `bs-macros` expansion via `macros.replaceMacrosInText()`).
+  - `<tag...` → **`html.parseStartTag()`** (`parseTagName()` → `parseAttributeList()` → `shortcuts.canonicalizeShortcuts()`; also delegates `<org/` to `autolinks.parseRepositoryLink()`).
+    - Special elements consume their bodies immediately: `<l>` → **`parseLToEnd()`** (dispatches any autolink + `</l>`), `<bs-macro>` → **`parseBsMacro()`** (reads balanced body via `macros.parseBsMacroToEnd()`, resolves macro or fallback via `macros.resolveBsMacro()`, and parses via `s.blockParser` when `markdownBlock` is enabled), `<title>` → `html.parseTitleToEnd()`, `<pre/xmp class=metadata>` → `metadata.parseMetadataBlockToEnd()` (stripped from output), datablock `<pre>` → `html.parseDatablockPreToEnd()`, and `<script>`/`<style>`/`<xmp>` → `html.parseRawElementToEnd()` (with optional `bs-macros` expansion via `macros.replaceMacrosInText()`).
   - Fallback `<#123>` → `autolinks.parseRepositoryLink()`; `<<` and `<{` fall through to CSS/markup shorthands below; any other unrecognized `<` is emitted as escaped `SafeText`.
 - **`` ` `` / `~`**: **`markdown.parseFencedCodeBlock()`** and **`markdown.parseCodeSpan()`**.
 - **`''` / `'` / `<<` / `.prod` grammar symbols**: **`css.parseCSSMaybe()`** (`parseMaybeDecl()` / `parseMaybeValue()`), **`css.parseCSSPropdesc()`**, **`css.parseCSSProduction()`**, and (when `css` is enabled inside `<pre class=prod>`, `<xmp class=prod>`, ```` ```prod ````, or `propdef`/`descdef` `Value` cells via `ParseConfig.inProd`) **`css.parseCSSProductionGrammar()`** / **`css.parseCSSProductionGrammarInText()`**.

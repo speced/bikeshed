@@ -7,16 +7,63 @@ import io
 import re
 
 from ... import messages as m
+from ... import t
 from .. import elements
-from . import html, markdown
+from . import html, markdown, shortcuts
 from .nodes import RawElement, StartTag
+from .result import Err, Ok
 from .stream import MetadataSpansT, ParseConfig, Stream
+
+if t.TYPE_CHECKING:
+    from .result import ResultT
 
 _METADATA_SCAN_RE = re.compile(
     r"<!--|<(?P<tag>pre|xmp|script|style|h1)(?=[\t\n\x0c />])|^[ \t]*(?:`{3,}|~{3,})",
     re.I | re.M,
 )
 _H1_LINE_RE = re.compile(r"<h1[^>]*>(.*?)</h1>", re.I)
+_METADATA_PRE_END_RE = re.compile(r"</pre>(.*)")
+_METADATA_XMP_END_RE = re.compile(r"</xmp>(.*)")
+
+
+def isMetadataBlock(startTag: StartTag) -> bool:
+    """Return True if `startTag` is a `<pre class=metadata>` or `<xmp class=metadata>` opener."""
+    if startTag.tag not in ("pre", "xmp"):
+        return False
+    return "metadata" in startTag.getClasses()
+
+
+def parseMetadataBlockToEnd(s: Stream, start: int, startTag: StartTag, i: int) -> ResultT[RawElement]:
+    """Consume an unindented `<pre/xmp class=metadata>` block through its closing tag."""
+    if start != s.currentLineStart(start) or s.col(start) != 1:
+        # Metadata blocks must have their start/end tags
+        # on the left margin, completely unindented.
+        return Err(start)
+    line, i, _ = s.skipToNextLine(i)
+    if line.strip() != "":
+        m.die("Significant text on the same line as the metadata start tag isn't allowed.", lineNum=s.loc(start))
+    contents = line
+    endPattern = _METADATA_PRE_END_RE if startTag.tag == "pre" else _METADATA_XMP_END_RE
+    while True:
+        if s.eof(i):
+            m.die("Hit EOF while trying to parse a metadata block.", lineNum=s.loc(start))
+            break
+        line, i, _ = s.skipToNextLine(i)
+        match = endPattern.match(line)
+        if not match:
+            contents += line
+            continue
+        # Hit the end tag
+        # Back up one char so we're actually ending at the end
+        # of the construct, rather than on the next line.
+        if line.endswith("\n"):
+            i -= 1
+        if match.group(1).strip() != "":
+            m.die("Significant text on the same line as the metadata end tag isn't allowed.", lineNum=s.loc(i))
+        break
+
+    el = RawElement.fromStream(s, start, i, startTag, contents)
+    return Ok(el, i)
 
 
 @dataclasses.dataclass
@@ -87,9 +134,9 @@ def extractMetadata(text: str, config: ParseConfig | None = None) -> ExtractedMe
                 i = tagEnd if startTag is not None else match.end()
                 continue
 
-            if tagLower in ("pre", "xmp") and html.isMetadataBlock(startTag) and pos == s.currentLineStart(pos):
+            if tagLower in ("pre", "xmp") and isMetadataBlock(startTag) and pos == s.currentLineStart(pos):
                 with m.usingMessageState(savedState):
-                    el, nextI, _ = html.parseMetadataBlockToEnd(s, pos, startTag, tagEnd)
+                    el, nextI, _ = parseMetadataBlockToEnd(s, pos, startTag, tagEnd)
                 if el is not None:
                     result.blocks.append(el)
                     result.spans[el.start] = el.end
@@ -100,7 +147,7 @@ def extractMetadata(text: str, config: ParseConfig | None = None) -> ExtractedMe
 
             if tagLower in elements.RAW_ELEMENTS:
                 _, i, _ = html.parseRawElementToEnd(s, tagEnd, tagLower)
-            elif tagLower == "pre" and html.isDatablock(startTag, s.loc(tagEnd)):
+            elif tagLower == "pre" and shortcuts.isDatablock(startTag, s.loc(tagEnd)):
                 _, nextI, _ = html.parseDatablockPreToEnd(s, tagEnd)
                 i = nextI if nextI > tagEnd else tagEnd
             else:

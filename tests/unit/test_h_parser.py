@@ -5,7 +5,6 @@ import unittest
 
 from bikeshed import config
 from bikeshed import messages as m
-from bikeshed.h.parser.html import _NON_SHORTCUT_ATTRS, ATTR_SHORTCUTS, canonicalizeShortcuts
 from bikeshed.h.parser.indents import IndentChecker, consumeIndentAt, scanLineIndent
 from bikeshed.h.parser.inline import _INLINE_MODE_TABLE, _getInlineMode
 from bikeshed.h.parser.main import initialDocumentParse, parseText, parseTitle, strFromNodes
@@ -19,6 +18,7 @@ from bikeshed.h.parser.nodes import (
     sortAttrs,
 )
 from bikeshed.h.parser.parser import closeOpenElements, parseInlineNodes
+from bikeshed.h.parser.shortcuts import _NON_SHORTCUT_ATTRS, ATTR_SHORTCUTS, canonicalizeShortcuts
 from bikeshed.h.parser.stream import ParseConfig, Stream
 from bikeshed.h.parser.tagstack import TagStack, TagStackEntry
 from bikeshed.h.parser.treebuilder import buildDocument

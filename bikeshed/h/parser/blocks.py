@@ -640,7 +640,7 @@ def parseBlockBsMacro(
             fallbackOut.append(_NEWLINE_NODE)
         return fallbackOut, nextI, True
 
-    fallbackText, afterClose, _ = html.parseBsMacroToEnd(s, afterStart, startTag)
+    fallbackText, afterClose, _ = macros.parseBsMacroToEnd(s, afterStart, startTag)
     if fallbackText is None:
         return [], s.length, False
 

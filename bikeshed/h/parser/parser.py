@@ -7,7 +7,7 @@ import re
 from ... import messages as m
 from ... import t
 from .. import elements
-from . import autolinks, css, html, inline, macros, markdown
+from . import autolinks, css, html, inline, macros, markdown, metadata, shortcuts
 from .inline import (
     ACTUAL_NODE_START_SET,
     EMPH_NODE_START_SET,
@@ -414,7 +414,7 @@ def parseNode(
     if first1 in ("`", "~"):
         el, i, _ = markdown.parseFencedCodeBlock(s, start, atLineStart=atLineStart)
         if el is not None:
-            if blockType := html.isDatablock(el.startTag, s.loc(i)):
+            if blockType := shortcuts.isDatablock(el.startTag, s.loc(i)):
                 el.startTag.setAttr("bs-datablock-type", blockType)
                 return Ok(el, i)
             if cfg.css and "prod" in el.startTag.getClasses():
@@ -551,12 +551,12 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
                 return Ok(els, i)
         elif (
             tag in ("pre", "xmp")
-            and html.isMetadataBlock(startTag)
+            and metadata.isMetadataBlock(startTag)
             and not s.inOpaqueElement()
             and start == s.currentLineStart(start)
             and s.col(start) == 1
         ):
-            el, endI, _ = html.parseMetadataBlockToEnd(s, start, startTag, i)
+            el, endI, _ = metadata.parseMetadataBlockToEnd(s, start, startTag, i)
             if el is not None:
                 if s.metadataSpans is not None:
                     m.die(
@@ -567,7 +567,7 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
                 rawText = RawText.fromStream(s, start, endI, "")
                 return Ok(rawText, endI)
         elif tag == "pre":
-            if blockType := html.isDatablock(startTag, s.loc(i)):
+            if blockType := shortcuts.isDatablock(startTag, s.loc(i)):
                 text, i, _ = html.parseDatablockPreToEnd(s, i)
                 if text is None:
                     return Err(start)
@@ -587,7 +587,7 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
                     start,
                     context=f"<{tag}> contents",
                 )
-            if blockType := html.isDatablock(startTag, s.loc(i)):
+            if blockType := shortcuts.isDatablock(startTag, s.loc(i)):
                 startTag.setAttr("bs-datablock-type", blockType)
             el = RawElement.fromStream(s, start, i, startTag, text)
             return Ok(el, i)
@@ -600,7 +600,7 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
             hasMacros = startTag.hasAttr("bs-macros")
             if hasMacros:
                 text = macros.replaceMacrosInText(text, s, start, context="<xmp> contents")
-            if blockType := html.isDatablock(startTag, s.loc(i)):
+            if blockType := shortcuts.isDatablock(startTag, s.loc(i)):
                 startTag.setAttr("bs-datablock-type", blockType)
             elif s.config.css and "prod" in startTag.getClasses():
                 bodyNodes = css.parseCSSProductionGrammarInText(s, bodyStart, text, exactOffsets=not hasMacros)
@@ -696,7 +696,7 @@ def parseLToEnd(s: Stream, start: int, lTag: StartTag) -> ResultT[ParserNode | l
 
 def parseBsMacro(s: Stream, startTag: StartTag, bodyStart: int) -> ResultT[list[ParserNode]]:
     """Consume a `<bs-macro>` body through `</bs-macro>` and expand the macro or its fallback into nodes."""
-    fallbackText, endI, _ = html.parseBsMacroToEnd(s, bodyStart, startTag)
+    fallbackText, endI, _ = macros.parseBsMacroToEnd(s, bodyStart, startTag)
     if fallbackText is None:
         return Ok([], s.length)
     resolved = macros.resolveBsMacro(s, startTag, fallbackText, bodyStart)

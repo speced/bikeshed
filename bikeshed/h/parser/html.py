@@ -1,4 +1,4 @@
-"""HTML lexical and tag-level parsing: tags, attributes, shortcuts, char refs, comments, doctypes, raw elements, and datablocks."""
+"""HTML lexical and tag-level parsing: tags, attributes, char refs, comments, doctypes, lookahead, and raw element bodies."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ from .nodes import (
     Doctype,
     EndTag,
     ParserNode,
-    RawElement,
     SafeText,
     SelfClosedTag,
     StartTag,
@@ -24,92 +23,12 @@ from .nodes import (
 )
 from .preds import charRefs
 from .result import Err, Ok
+from .shortcuts import canonicalizeShortcuts
 from .stream import Stream
 
 if t.TYPE_CHECKING:
     from .result import OkT, ResultT
 
-
-_DATABLOCK_CLASSES = frozenset(
-    (
-        "simpledef",
-        "propdef",
-        "descdef",
-        "elementdef",
-        "argumentdef",
-        "railroad",
-        "biblio",
-        "anchors",
-        "link-defaults",
-        "ignored-specs",
-        "info",
-        "highlight-grammar",
-        "include",
-        "include-code",
-        "include-raw",
-    ),
-)
-
-ATTR_SHORTCUTS = {
-    "export": "data-export",
-    "noexport": "data-noexport",
-    "link-spec": "bs-link-spec",
-    "data-link-spec": "bs-link-spec",
-    "spec": "bs-link-spec",
-    "link-status": "bs-link-status",
-    "data-link-status": "bs-link-status",
-    "status": "bs-link-status",
-    "dfn-for": "data-dfn-for",
-    "link-for": "bs-link-for",
-    "data-link-for": "bs-link-for",
-    "link-for-hint": "bs-link-for-hint",
-    "data-link-for-hint": "bs-link-for-hint",
-    "dfn-type": "data-dfn-type",
-    "dfn-force": "bs-dfn-force",
-    "data-dfn-force": "bs-dfn-force",
-    "force": "bs-dfn-force",
-    "section": "bs-section",
-    "data-section": "bs-section",
-    "attribute-info": "bs-attribute-info",
-    "data-attribute-info": "bs-attribute-info",
-    "dict-member-info": "bs-dict-member-info",
-    "data-dict-member-info": "bs-dict-member-info",
-    "local-lt": "data-local-lt",
-    "algorithm": "data-algorithm",
-    "ignore": "bs-ignore",
-    "data-var-ignore": "bs-ignore",
-    "highlight": "bs-highlight",
-    "nohighlight": "bs-nohighlight",
-    "line-numbers": "bs-line-numbers",
-    "no-line-numbers": "bs-no-line-numbers",
-    "line-start": "bs-line-start",
-    "line-highlight": "bs-line-highlight",
-    "nocrossorigin": "bs-nocrossorigin",
-    "data-opaque": "bs-opaque",
-    "caniuse": "bs-caniuse",
-    "no-autosize": "bs-no-autosize",
-    "include-if": "bs-include-if",
-    "exclude-if": "bs-exclude-if",
-    "tracking-vector": "bs-tracking-vector",
-    "heading": "bs-heading",
-    "oldids": "bs-oldids",
-    "assert": "bs-assert",
-    "skip-existence-check": "bs-skip-existence-check",
-    "pathprefix": "bs-pathprefix",
-    "data-remote-issue-id": "bs-remote-issue-id",
-    "data-no-self-link": "bs-no-self-link",
-    "data-silently-dedup": "bs-silently-dedup",
-    "data-okay-to-fail": "bs-okay-to-fail",
-    "data-biblio-type": "bs-biblio-type",
-    "data-biblio-status": "bs-biblio-status",
-    "data-biblio-display": "bs-biblio-display",
-    "data-biblio-obsolete": "bs-biblio-obsolete",
-    "boilerplate": "bs-boilerplate",
-    "data-no-idl": "bs-no-idl",
-    "data-no-cddl": "bs-no-cddl",
-    "data-cddl-module": "bs-cddl-module",
-    "data-deco": "bs-deco",
-}
 
 _ASCII_TAGNAME_RE = re.compile(r"[a-zA-Z][a-zA-Z0-9._-]*")
 _HTML_TAG_PEEK_RE = re.compile(r"<(/?)([a-zA-Z][a-zA-Z0-9._-]*)")
@@ -123,14 +42,6 @@ _UNQUOTED_ATTR_STOP_RE = re.compile(r"[\t\n\x0c >\"'<`&]")
 _COMMENT_END_RE = re.compile(r"--(!?)>")
 _SVG_DOCTYPE_RE = re.compile(r"\s+svg(?![\w-])", re.I)
 _DATABLOCK_PRE_STOP_RE = re.compile(r"</pre>|&")
-_BS_MACRO_SCAN_RE = re.compile(
-    r"<!--|<(?P<tag>[a-zA-Z][a-zA-Z0-9._-]*)(?=[\t\n\x0c />])|</bs-macro>|^[ \t]*(?P<fence>`{3,}|~{3,})",
-    re.I | re.M,
-)
-_BS_MACRO_RAW_CLOSE_RES: dict[str, t.Pattern] = {tag: re.compile(rf"</{tag}>", re.I) for tag in elements.RAW_ELEMENTS}
-_BS_MACRO_OPAQUE_SCAN_RES: dict[str, t.Pattern] = {}
-_METADATA_PRE_END_RE = re.compile(r"</pre>(.*)")
-_METADATA_XMP_END_RE = re.compile(r"</xmp>(.*)")
 
 
 class HtmlTagPeek(t.NamedTuple):
@@ -139,32 +50,6 @@ class HtmlTagPeek(t.NamedTuple):
     isClose: bool
     tagName: str
     afterName: int
-
-
-def isDatablock(tag: StartTag, loc: str) -> str | None:
-    """Return the single Bikeshed datablock class on `tag`, or `None` (logging an error if multiple match)."""
-    classes = tag.getClasses()
-    if not classes:
-        return None
-    types = [x for x in classes if isDatablockClass(x)]
-    if len(types) == 0:
-        return None
-    elif len(types) == 1:
-        return types[0]
-    else:
-        m.die(
-            "Found {} classes on the <{}>, so can't tell which to process the block as. Please use only one.".format(
-                config.englishFromList((f"'{x}'" for x in types), "and"),
-                tag.tag,
-            ),
-            lineNum=loc,
-        )
-        return None
-
-
-def isDatablockClass(text: str) -> bool:
-    """Return True if `text` is a recognized Bikeshed datablock class name."""
-    return text in _DATABLOCK_CLASSES
 
 
 def parseStartTag(
@@ -265,105 +150,6 @@ def parseStartTag(
     else:
         m.die(f"While trying to parse a <{tagname}> start tag, ran into some unparseable stuff.", lineNum=s.loc(i))
     return Err(start)
-
-
-# Common HTML attributes that can never be Bikeshed shortcuts, allowing single-attr tags to skip
-# `canonicalizeShortcuts()`. Invariant: every entry must stay disjoint from `ATTR_SHORTCUTS`,
-# `config.dfnTypes`, `config.linkTypes`, and contextual attrs (`for`, `lt`, `data-lt`, `link-type`,
-# `data-link-type`, `type`).
-_NON_SHORTCUT_ATTRS = frozenset(
-    (
-        "class",
-        "id",
-        "href",
-        "src",
-        "style",
-        "rel",
-        "alt",
-        "colspan",
-        "rowspan",
-        "role",
-        "aria-label",
-        "lang",
-        "dir",
-        "tabindex",
-    ),
-)
-
-
-def canonicalizeShortcuts(tag: str, attrs: dict[str, str], s: Stream, start: int) -> None:
-    """Rewrite Bikeshed shorthand attributes (like `export`, `for`, `lt`, and boolean dfn/link types) to canonical `bs-*`/`data-*` names in place."""
-    if not attrs:
-        return
-    if len(attrs) == 1 and next(iter(attrs)) in _NON_SHORTCUT_ATTRS:
-        return
-    # NOTE: Ordering matters below — `ATTR_SHORTCUTS` renames (`ignore` -> `bs-ignore`,
-    # `attribute-info` -> `bs-attribute-info`, etc.) and `dfnTypes` expansion (`data-dfn-type`)
-    # must run before the contextual `for` checks at the bottom.
-    toRename: list[tuple[str, str]] | None = None
-    for oldAttr in attrs:
-        if (newAttr := ATTR_SHORTCUTS.get(oldAttr)) is not None:
-            if toRename is None:
-                toRename = [(oldAttr, newAttr)]
-            else:
-                toRename.append((oldAttr, newAttr))
-    if toRename is not None:
-        for oldAttr, newAttr in toRename:
-            attrs[newAttr] = attrs.pop(oldAttr)
-
-    # Some of these attrs conflict with existing real attributes on some elements.
-    # Instead, limit the search/transforms to the relevant elements.
-    if tag in config.dfnElements:
-        for dfnType, val in attrs.items():
-            if dfnType in config.dfnTypes:
-                if val == "":
-                    del attrs[dfnType]
-                    attrs["data-dfn-type"] = dfnType
-                    break
-                elif dfnType == "type" and val in config.dfnTypes:
-                    m.die(
-                        f"You used type={val}, which isn't valid. Instead use just {val} as a boolean attribute, or dfn-type={val}.",
-                        lineNum=s.loc(start),
-                    )
-                    del attrs["type"]
-                    break
-
-    if tag in ("a", "l"):
-        for linkType in attrs:
-            if linkType in config.linkTypes:
-                del attrs[linkType]
-                attrs["data-link-type"] = linkType
-                break
-
-    if tag in ("a", "l", "bs-link"):
-        if "link-type" in attrs:
-            attrs["data-link-type"] = attrs.pop("link-type")
-    else:
-        if "link-type" in attrs:
-            attrs["bs-link-type"] = attrs.pop("link-type")
-        if "data-link-type" in attrs:
-            attrs["bs-link-type"] = attrs.pop("data-link-type")
-
-    if tag in config.dfnElements:
-        if "lt" in attrs:
-            attrs["data-lt"] = attrs.pop("lt")
-    else:
-        if "lt" in attrs:
-            attrs["bs-lt"] = attrs.pop("lt")
-        if "data-lt" in attrs:
-            attrs["bs-lt"] = attrs.pop("data-lt")
-
-    if tag in ("a", "l") and "for" in attrs:
-        attrs["bs-link-for"] = attrs.pop("for")
-
-    if (
-        (tag == "dfn" and "bs-ignore" not in attrs)
-        or (tag in ("h2", "h3", "h4", "h5", "h6") and "data-dfn-type" in attrs)
-    ) and "for" in attrs:
-        attrs["data-dfn-for"] = attrs.pop("for")
-
-    if tag == "span" and ("bs-attribute-info" in attrs or "bs-dict-member-info" in attrs) and "for" in attrs:
-        attrs["bs-for"] = attrs.pop("for")
 
 
 def parseTagName(s: Stream, start: int) -> ResultT[str]:
@@ -891,146 +677,6 @@ def parseRawElementToEnd(s: Stream, start: int, tag: str) -> OkT[str]:
     return Ok(s.slice(start, i), i + len(endTag))
 
 
-def _skipFencedCodeBlockInScan(chars: str, length: int, fence: str, afterFence: int) -> int:
-    """Advance past a fenced code block starting with `fence` if closed; otherwise return `afterFence`."""
-    lineEnd = chars.find("\n", afterFence)
-    if lineEnd == -1:
-        return afterFence
-    if "`" in chars[afterFence:lineEnd]:
-        return afterFence
-    fenceChar = fence[0]
-    scanPos = lineEnd + 1
-    while scanPos < length:
-        nextLineEnd = chars.find("\n", scanPos)
-        if nextLineEnd == -1:
-            nextLineEnd = length
-        cPos = skipHws(chars, scanPos, nextLineEnd)
-        if chars.startswith(fence, cPos):
-            fEnd = cPos + len(fence)
-            while fEnd < nextLineEnd and chars[fEnd] == fenceChar:
-                fEnd += 1
-            return fEnd
-        scanPos = nextLineEnd + 1
-    # Unclosed fence: resume after the opener so `parseBsMacroToEnd` still finds a later `</bs-macro>`.
-    return afterFence
-
-
-def _scanTagEndAndOpaqueAttr(chars: str, length: int, pos: int) -> tuple[int, bool, bool]:
-    """Advance past a start tag's attribute list and closing `>`, returning `(afterGt, isSelfClosed, hasOpaqueAttr)`."""
-    hasOpaqueAttr = False
-    while pos < length:
-        while pos < length and chars[pos] in " \t\n\r\f":
-            pos += 1
-        if pos >= length:
-            return pos, False, hasOpaqueAttr
-        ch = chars[pos]
-        if ch == ">":
-            return pos + 1, False, hasOpaqueAttr
-        if ch == "/":
-            if pos + 1 < length and chars[pos + 1] == ">":
-                return pos + 2, True, hasOpaqueAttr
-            pos += 1
-            continue
-        nameStart = pos
-        while pos < length and chars[pos] not in " \t\n\r\f=/>":
-            pos += 1
-        if pos == nameStart:
-            pos += 1
-            continue
-        if chars[nameStart:pos].lower() in ("bs-opaque", "data-opaque"):
-            hasOpaqueAttr = True
-        while pos < length and chars[pos] in " \t\n\r\f":
-            pos += 1
-        if pos < length and chars[pos] == "=":
-            pos += 1
-            while pos < length and chars[pos] in " \t\n\r\f":
-                pos += 1
-            if pos < length and chars[pos] in ('"', "'"):
-                quote = chars[pos]
-                qEnd = chars.find(quote, pos + 1)
-                pos = length if qEnd == -1 else qEnd + 1
-            else:
-                while pos < length and chars[pos] not in " \t\n\r\f>":
-                    pos += 1
-    return pos, False, hasOpaqueAttr
-
-
-def _skipOpaqueTagInScan(chars: str, length: int, start: int, tagName: str) -> int:
-    """Advance past the matching `</tagName>` for an opaque element opened at `start`, or return `start` if unclosed."""
-    if rawCloseRe := _BS_MACRO_RAW_CLOSE_RES.get(tagName):
-        closeMatch = rawCloseRe.search(chars, start)
-        return closeMatch.end() if closeMatch is not None else start
-    scanRe = _BS_MACRO_OPAQUE_SCAN_RES.get(tagName)
-    if scanRe is None:
-        scanRe = re.compile(rf"<!--|<(/?){re.escape(tagName)}(?=[\t\n\x0c />])", re.I)
-        _BS_MACRO_OPAQUE_SCAN_RES[tagName] = scanRe
-    depth = 1
-    pos = start
-    while True:
-        match = scanRe.search(chars, pos)
-        if match is None:
-            return start
-        if match.group(0) == "<!--":
-            endComment = chars.find("-->", match.end())
-            if endComment == -1:
-                return start
-            pos = endComment + 3
-        elif match.group(1):
-            gt = chars.find(">", match.end())
-            if gt == -1:
-                return start
-            depth -= 1
-            pos = gt + 1
-            if depth == 0:
-                return pos
-        else:
-            afterGt, isSelfClosed, _ = _scanTagEndAndOpaqueAttr(chars, length, match.end())
-            if not isSelfClosed:
-                depth += 1
-            pos = afterGt
-
-
-def parseBsMacroToEnd(s: Stream, start: int, startTag: StartTag) -> ResultT[str]:
-    """Read a `<bs-macro>` body from `start` through its matching `</bs-macro>`, skipping comments, opaque elements, and code fences."""
-    chars = s.chars
-    length = s.length
-    opaqueTags = s.openEls.opaqueTags
-    depth = 1
-    pos = start
-    while True:
-        match = _BS_MACRO_SCAN_RE.search(chars, pos)
-        if match is None:
-            m.die("<bs-macro> element was never closed.", lineNum=startTag.loc)
-            return Err(start)
-        tok = match.group(0).lower()
-        if tok == "<!--":
-            endComment = chars.find("-->", match.end())
-            if endComment == -1:
-                m.die("<bs-macro> element was never closed.", lineNum=startTag.loc)
-                return Err(start)
-            pos = endComment + 3
-        elif tok == "</bs-macro>":
-            depth -= 1
-            if depth == 0:
-                return Ok(s.slice(start, match.start()), match.end())
-            pos = match.end()
-        elif (fence := match.group("fence")) is not None:
-            pos = _skipFencedCodeBlockInScan(chars, length, fence, match.end())
-        else:
-            tagName = match.group("tag").lower()
-            afterGt, isSelfClosed, hasOpaqueAttr = _scanTagEndAndOpaqueAttr(chars, length, match.end())
-            if tagName == "bs-macro":
-                if not isSelfClosed:
-                    depth += 1
-                pos = afterGt
-            elif (
-                (tagName in opaqueTags or hasOpaqueAttr) and not isSelfClosed and tagName not in elements.VOID_ELEMENTS
-            ):
-                pos = _skipOpaqueTagInScan(chars, length, afterGt, tagName)
-            else:
-                pos = afterGt
-
-
 def parseTitleToEnd(s: Stream, start: int) -> ResultT[str]:
     """Read `<title>` contents through `</title>`, normalizing HTML character references and expanding text macros."""
     i = start
@@ -1087,43 +733,3 @@ def parseDatablockPreToEnd(s: Stream, start: int) -> ResultT[str]:
             continue
         val += s.slice(startSeg, startRef) + printChAsCharRef(ch)
         startSeg = i
-
-
-def isMetadataBlock(startTag: StartTag) -> bool:
-    """Return True if `startTag` is a `<pre class=metadata>` or `<xmp class=metadata>` opener."""
-    if startTag.tag not in ("pre", "xmp"):
-        return False
-    return "metadata" in startTag.getClasses()
-
-
-def parseMetadataBlockToEnd(s: Stream, start: int, startTag: StartTag, i: int) -> ResultT[RawElement]:
-    """Consume an unindented `<pre/xmp class=metadata>` block through its closing tag."""
-    if start != s.currentLineStart(start) or s.col(start) != 1:
-        # Metadata blocks must have their start/end tags
-        # on the left margin, completely unindented.
-        return Err(start)
-    line, i, _ = s.skipToNextLine(i)
-    if line.strip() != "":
-        m.die("Significant text on the same line as the metadata start tag isn't allowed.", lineNum=s.loc(start))
-    contents = line
-    endPattern = _METADATA_PRE_END_RE if startTag.tag == "pre" else _METADATA_XMP_END_RE
-    while True:
-        if s.eof(i):
-            m.die("Hit EOF while trying to parse a metadata block.", lineNum=s.loc(start))
-            break
-        line, i, _ = s.skipToNextLine(i)
-        match = endPattern.match(line)
-        if not match:
-            contents += line
-            continue
-        # Hit the end tag
-        # Back up one char so we're actually ending at the end
-        # of the construct, rather than on the next line.
-        if line.endswith("\n"):
-            i -= 1
-        if match.group(1).strip() != "":
-            m.die("Significant text on the same line as the metadata end tag isn't allowed.", lineNum=s.loc(i))
-        break
-
-    el = RawElement.fromStream(s, start, i, startTag, contents)
-    return Ok(el, i)
