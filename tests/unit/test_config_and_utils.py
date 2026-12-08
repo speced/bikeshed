@@ -533,6 +533,35 @@ class TestVcsHelpers(unittest.TestCase):
                 assert repo is not None
                 self.assertEqual(repo.name, "w3c/csswg-drafts")
 
+    def test_nearest_vcs_wins_for_nested_git_and_hg(self) -> None:
+        outerSha = "a" * 40
+        innerSha = "b" * 40
+        hgRev = "1234567890abcdef"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # Outer .git with inner .hg -> inner .hg must win
+            outerGit = os.path.join(tmpdir, ".git")
+            os.makedirs(outerGit)
+            with open(os.path.join(outerGit, "HEAD"), "w", encoding="utf-8") as fh:
+                fh.write(outerSha + "\n")
+
+            innerHgRoot = os.path.join(tmpdir, "hg-child")
+            os.makedirs(os.path.join(innerHgRoot, ".hg"))
+            hgSubdir = os.path.join(innerHgRoot, "sub")
+            os.makedirs(hgSubdir)
+
+            with mock.patch("subprocess.check_output", return_value=f"{hgRev}\n".encode()) as mocked:
+                self.assertEqual(repository.getVcsRevision(hgSubdir), hgRev)
+                mocked.assert_called_once()
+                self.assertEqual(mocked.call_args.args[0][0], "hg")
+
+            # Nested .git inside that .hg -> innermost .git must win without calling hg
+            innerGitRoot = os.path.join(hgSubdir, "git-grandchild")
+            os.makedirs(os.path.join(innerGitRoot, ".git"))
+            with open(os.path.join(innerGitRoot, ".git", "HEAD"), "w", encoding="utf-8") as fh:
+                fh.write(innerSha + "\n")
+            with mock.patch("subprocess.check_output", side_effect=AssertionError("should not spawn subprocess")):
+                self.assertEqual(repository.getVcsRevision(innerGitRoot), innerSha)
+
 
 if __name__ == "__main__":
     unittest.main()

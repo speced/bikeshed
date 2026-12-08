@@ -25,6 +25,38 @@ class GitDirs(t.NamedTuple):
     commonDir: str
 
 
+def _gitDirsIn(directory: str) -> GitDirs | None:
+    """Return `GitDirs(gitDir, commonDir)` if `directory` itself is a Git root or worktree, else `None`."""
+    dotGit = os.path.join(directory, ".git")
+    gitDir: str | None = None
+    if os.path.isdir(dotGit):
+        gitDir = dotGit
+    elif os.path.isfile(dotGit):
+        try:
+            with open(dotGit, encoding="utf-8", errors="replace") as fh:
+                firstLine = fh.readline().strip()
+            if firstLine.startswith("gitdir:"):
+                rawTarget = firstLine[7:].strip()
+                candidate = os.path.normpath(os.path.join(directory, rawTarget))
+                if os.path.isdir(candidate):
+                    gitDir = candidate
+        except OSError:
+            pass
+    if gitDir is None:
+        return None
+    commonDir = gitDir
+    commonDirFile = os.path.join(gitDir, "commondir")
+    if os.path.isfile(commonDirFile):
+        try:
+            with open(commonDirFile, encoding="utf-8", errors="replace") as fh:
+                relCommon = fh.readline().strip()
+            if relCommon:
+                commonDir = os.path.normpath(os.path.join(gitDir, relCommon))
+        except OSError:
+            pass
+    return GitDirs(gitDir, commonDir)
+
+
 def findGitDirs(startDir: str) -> GitDirs | None:
     """
     Walk upward from `startDir` looking for a `.git` directory or gitdir pointer file.
@@ -32,33 +64,9 @@ def findGitDirs(startDir: str) -> GitDirs | None:
     """
     cur = os.path.abspath(startDir)
     while True:
-        dotGit = os.path.join(cur, ".git")
-        gitDir: str | None = None
-        if os.path.isdir(dotGit):
-            gitDir = dotGit
-        elif os.path.isfile(dotGit):
-            try:
-                with open(dotGit, encoding="utf-8", errors="replace") as fh:
-                    firstLine = fh.readline().strip()
-                if firstLine.startswith("gitdir:"):
-                    rawTarget = firstLine[7:].strip()
-                    candidate = os.path.normpath(os.path.join(cur, rawTarget))
-                    if os.path.isdir(candidate):
-                        gitDir = candidate
-            except OSError:
-                pass
-        if gitDir is not None:
-            commonDir = gitDir
-            commonDirFile = os.path.join(gitDir, "commondir")
-            if os.path.isfile(commonDirFile):
-                try:
-                    with open(commonDirFile, encoding="utf-8", errors="replace") as fh:
-                        relCommon = fh.readline().strip()
-                    if relCommon:
-                        commonDir = os.path.normpath(os.path.join(gitDir, relCommon))
-                except OSError:
-                    pass
-            return GitDirs(gitDir, commonDir)
+        dirs = _gitDirsIn(cur)
+        if dirs is not None:
+            return dirs
         parent = os.path.dirname(cur)
         if parent == cur:
             return None
@@ -165,26 +173,31 @@ def getGitHeadRevision(startDir: str, *, dirs: GitDirs | None = None) -> str | N
 
 def getVcsRevision(startDir: str) -> str | None:
     """Return the current Git or Mercurial revision for `startDir`, or `None` if not in a repo."""
-    gitDirs = findGitDirs(startDir)
-    if gitDirs is not None:
-        return getGitHeadRevision(startDir, dirs=gitDirs)
-    if findHgDir(startDir) is not None:
-        import subprocess  # noqa: PLC0415
+    cur = os.path.abspath(startDir)
+    while True:
+        gitDirs = _gitDirsIn(cur)
+        if gitDirs is not None:
+            return getGitHeadRevision(startDir, dirs=gitDirs)
+        if os.path.isdir(os.path.join(cur, ".hg")):
+            import subprocess  # noqa: PLC0415
 
-        try:
-            return (
-                subprocess.check_output(
-                    ["hg", "parent", "--temp={node}"],
-                    stderr=subprocess.DEVNULL,
-                    cwd=startDir,
+            try:
+                return (
+                    subprocess.check_output(
+                        ["hg", "parent", "--temp={node}"],
+                        stderr=subprocess.DEVNULL,
+                        cwd=startDir,
+                    )
+                    .decode(encoding="utf-8")
+                    .strip()
+                    or None
                 )
-                .decode(encoding="utf-8")
-                .strip()
-                or None
-            )
-        except (subprocess.CalledProcessError, OSError):
+            except (subprocess.CalledProcessError, OSError):
+                return None
+        parent = os.path.dirname(cur)
+        if parent == cur:
             return None
-    return None
+        cur = parent
 
 
 def _gitRemotesViaSubprocess(startDir: str) -> dict[str, list[str]] | None:
