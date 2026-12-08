@@ -15,13 +15,12 @@ from bikeshed.h.parser.nodes import (
     RawText,
     SafeText,
     StartTag,
-    TagStack,
-    TagStackEntry,
     buildElementFromRawAttrs,
     sortAttrs,
 )
 from bikeshed.h.parser.parser import closeOpenElements, parseInlineNodes
 from bikeshed.h.parser.stream import ParseConfig, Stream
+from bikeshed.h.parser.tagstack import TagStack, TagStackEntry
 from bikeshed.h.parser.treebuilder import buildDocument
 
 

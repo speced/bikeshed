@@ -7,10 +7,11 @@ from dataclasses import dataclass
 
 from ... import constants, t
 from ... import messages as m
-from .nodes import ParserNode, RawText, StartTag, TagStack, cloneParserNodes
+from .nodes import ParserNode, RawText, StartTag, cloneParserNodes
 from .preds import WHITESPACE_CHARS
 from .result import Err, Ok
 from .stream import Stream
+from .tagstack import TagStack
 
 if t.TYPE_CHECKING:
     from .result import ResultT

@@ -17,7 +17,8 @@ This package implements Bikeshed's unified single-pass parser, turning raw spec 
 - [`css.py`](css.py) — CSS autolink shorthands (`<<production>>`, `''maybe''` declarations/values, `'propdesc'`) and `.prod` production grammar symbol links (`parseCSSProductionGrammar()`, `parseCSSProductionGrammarInText()`).
 - [`markdown.py`](markdown.py) — Inline Markdown constructs and fenced code blocks (CommonMark `*`/`**` emphasis via `parseEmphasisRun()` and `resolveEmphasis()`, backtick code spans, fenced code blocks, `[text](dest "title")` links, backslash escapes).
 - [`macros.py`](macros.py) — `[MACRO]` / `[MACRO?]` and `<bs-macro>` lookup and expansion in node, block, attribute-list, and plain-text contexts.
-- [`nodes.py`](nodes.py) — `ParserNode` AST types (`RawText`, `EmphDelim`, `SafeText`, `StartTag`, `EndTag`, `SelfClosedTag`, `Comment`, `Doctype`, `RawElement`, `SafeElement`), `PreparsedNodes` / `cloneParserNodes()` for pre-parsed metadata macros, pre-built `Element` helpers (`buildElementFromRawAttrs`, `makeStartTag`), HTML/attribute escaping, and `TagStack`.
+- [`nodes.py`](nodes.py) — `ParserNode` AST types (`RawText`, `EmphDelim`, `SafeText`, `StartTag`, `EndTag`, `SelfClosedTag`, `Comment`, `Doctype`, `RawElement`, `SafeElement`), `PreparsedNodes` / `cloneParserNodes()` for pre-parsed metadata macros, pre-built `Element` helpers (`buildElementFromRawAttrs`, `makeStartTag`), and HTML/attribute escaping.
+- [`tagstack.py`](tagstack.py) — Stateful open-element stack (`TagStack`, `TagStackEntry`, `TagStackShorthandEntry`, `TagStackSyntheticEntry`, `ParentContext`, `BlockParent`), HTML auto-closing rules, opacity/prod counters, and direct-parent / ancestor context validation.
 - [`stream.py`](stream.py) — `ParseConfig` and `Stream` (character buffer, O(1) sequential / O(log N) bisect line/column mapping, `subStream`, and open-element delegation).
 - [`treebuilder.py`](treebuilder.py) — Direct Python DOM `TreeBuilder` (`buildDocument`, `buildFragment`, `consumeNodes`).
 - [`preds.py`](preds.py) — Character classification predicates, SVG/MathML tag table, and HTML named character reference table.
@@ -31,7 +32,8 @@ The parser modules form an acyclic dependency graph (recursive inline sub-parser
 result, preds
   └─> nodes (TYPE_CHECKING -> stream)
         ├─> treebuilder
-        └─> stream
+        └─> tagstack (TYPE_CHECKING -> stream)
+              └─> stream
               ├─> indents
               └─> macros
                     └─> html (also imports indents)
@@ -78,7 +80,7 @@ When `config.markdownBlock` is enabled, `initialDocumentParse()` runs **`parseBl
    - Inline text checks **`peekSetextUnderline()`** (`===` / `---` → **`buildMultiLineHeading()`**); otherwise, if `canStartParagraph` is true, enters **`parseParagraph()`**.
    - **`parseParagraph()`** handles admonition prefixes (`Note:`, `Issue:`, `Assert:`, `Advisement:`) and consumes continuation lines via **`parseInlineNodes(..., stopAtNewline=True)`** until a blank line, list exit, raw block opener, or block HTML line (handing any already-parsed non-paragraph line back as a `PendingLine` so `parseBlocks()` does not re-parse it).
 
-### 3. Inline Parsing Loop (`inline.py`, `nodes.py`)
+### 3. Inline Parsing Loop (`inline.py`, `tagstack.py`)
 
 Both `parseBlocks()` (with `stopAtNewline=True`) and `nodesFromStream()` (whole stream) call **`parseInlineNodes()`** (which delegates immediately to **`_parseRawHtmlNodes()`** when `config.rawHtml` is true).
 
@@ -86,7 +88,7 @@ Both `parseBlocks()` (with `stopAtNewline=True`) and `nodesFromStream()` (whole 
 
 - Contiguous plain text is accumulated via `textStart`, dedented after newlines when `minIndent > 0` (`_stripIndentAfterNewlines()`), curlified (`RawText.curlifyApostrophes()`), and merged into adjacent `RawText` nodes whenever their emitted newlines match their source line span.
 - At each candidate start character, it invokes **`parseNode()`**:
-  - `openEls.update()` / `s.observeNodes()` (and inlined fast-path updates in `parseInlineNodes()`) update `s.openEls` (`TagStack` in `nodes.py`) for every emitted node, maintaining O(1) counters (`_opaqueCount`, `_prodCount`, `_containerCount`, `_pCount`, `_tagCounts`) and `_blockParents`, checking required ancestor contexts (`verifyTagContext()`), and applying HTML auto-closing rules (`autoCloseStart()` / `autoCloseEnd()`).
+  - `openEls.update()` / `s.observeNodes()` (and inlined fast-path updates in `parseInlineNodes()`) update `s.openEls` (`TagStack` in `tagstack.py`) for every emitted node, maintaining O(1) counters (`_opaqueCount`, `_prodCount`, `_containerCount`, `_pCount`, `_tagCounts`) and `_blockParents`, checking required ancestor contexts (`verifyTagContext()`), and applying HTML auto-closing rules (`autoCloseStart()` / `autoCloseEnd()`).
   - Macro expansions (identified because their nodes belong to a child `Stream`) are forwarded to `onMacroNodes` (`IndentChecker.checkMacroNodes()`).
 
 ### 4. Syntax Dispatch from `parseNode()`

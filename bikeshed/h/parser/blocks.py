@@ -24,22 +24,20 @@ from .indents import (
 )
 from .lists import ListItemKind, ListStop, blankEndsList, effectivePrevNodes, parseList, shouldStopForList
 from .nodes import (
-    _DIRECT_PARENT_CONTAINERS,
     Comment,
     Doctype,
     EndTag,
-    ParentContext,
     ParserNode,
     RawText,
     SelfClosedTag,
     StartTag,
-    TagStackEntry,
     isInlineTag,
     isTag,
     makeStartTag,
 )
 from .parser import parseInlineNodes
 from .stream import ParseConfig, Stream
+from .tagstack import _DIRECT_PARENT_CONTAINERS, ParentContext, TagStackEntry
 
 if t.TYPE_CHECKING:
     from .stream import MacroNodesCallback

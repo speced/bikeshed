@@ -10,10 +10,6 @@ from .. import elements
 from ..tree import Element
 from . import autolinks, css, markdown
 from .nodes import (
-    _AUTO_CLOSE_END_TAGS,
-    _AUTO_CLOSE_START_TAGS,
-    _DIRECT_PARENT_CONTAINERS,
-    _TAG_CONTEXT_REQS,
     Comment,
     Doctype,
     EmphDelim,
@@ -23,10 +19,16 @@ from .nodes import (
     RawText,
     SafeText,
     StartTag,
-    TagStackEntry,
 )
 from .result import isOk
 from .stream import Stream
+from .tagstack import (
+    _AUTO_CLOSE_END_TAGS,
+    _AUTO_CLOSE_START_TAGS,
+    _DIRECT_PARENT_CONTAINERS,
+    _TAG_CONTEXT_REQS,
+    TagStackEntry,
+)
 
 if t.TYPE_CHECKING:
     from .result import ResultT

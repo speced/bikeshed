@@ -9,8 +9,6 @@ from ... import messages as m
 from ... import t
 from .. import elements
 from .nodes import (
-    _AUTO_CLOSE_END_TAGS,
-    _AUTO_CLOSE_START_TAGS,
     EndTag,
     ParserNode,
     RawElement,
@@ -20,6 +18,7 @@ from .nodes import (
     StartTag,
 )
 from .stream import Stream
+from .tagstack import _AUTO_CLOSE_END_TAGS, _AUTO_CLOSE_START_TAGS
 
 _MIXED_INDENT_TAB_AFTER_SPACE_RE = re.compile(r"\t* +\t")
 _SPACES_CACHE: dict[int, str] = {i: " " * i for i in range(1, 9)}

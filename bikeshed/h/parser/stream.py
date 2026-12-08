@@ -5,8 +5,9 @@ import dataclasses
 from dataclasses import dataclass, field
 
 from ... import t
-from .nodes import Comment, Doctype, EmphDelim, PreparsedNodes, RawText, SafeText, ShorthandSigils, TagStack
+from .nodes import Comment, Doctype, EmphDelim, PreparsedNodes, RawText, SafeText
 from .result import Err, Ok, isOk
+from .tagstack import ShorthandSigils, TagStack
 
 # Pre-extracted metadata block spans mapping opening-tag start offset -> closing-tag end offset.
 type MetadataSpansT = dict[int, int]

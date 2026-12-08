@@ -13,8 +13,6 @@ from ..tree import Element
 from .html import CharRefContext, isDatablockClass, parseCharRef
 from .indents import findLineEnd, skipHws
 from .nodes import (
-    _AUTO_CLOSE_END_TAGS,
-    _AUTO_CLOSE_START_TAGS,
     EmphDelim,
     EndTag,
     ParserNode,
@@ -30,6 +28,7 @@ from .nodes import (
 from .preds import isControl, isWhitespace
 from .result import Err, Ok
 from .stream import Stream
+from .tagstack import _AUTO_CLOSE_END_TAGS, _AUTO_CLOSE_START_TAGS
 
 if t.TYPE_CHECKING:
     from .result import ResultT
