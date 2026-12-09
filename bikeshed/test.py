@@ -256,6 +256,9 @@ def discoverUnitTests(filters: TestFilter) -> list[unittest.TestCase] | None:
     unitDir = os.path.join(filters.resolvedTestDir, "unit")
     if not os.path.isdir(unitDir):
         return None
+    repoRoot = os.path.dirname(os.path.abspath(filters.resolvedTestDir))
+    if repoRoot not in sys.path:
+        sys.path.insert(0, repoRoot)
     loader = unittest.TestLoader()
     discovered = loader.discover(start_dir=unitDir, top_level_dir=unitDir)
     tests = list(_iterUnitTests(discovered))

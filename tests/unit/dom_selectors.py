@@ -5,13 +5,13 @@ import enum
 import functools
 import re
 
-from .. import t
-from ..messages import die
-from .index import INDEXED_ATTRS, INDEXED_BS_ATTRS, DocumentIndex
-from .tree import Element
+from bikeshed import t
+from bikeshed.h.index import INDEXED_ATTRS, INDEXED_BS_ATTRS, DocumentIndex
+from bikeshed.h.tree import Element
+from bikeshed.messages import die
 
 # ---------------------------------------------------------------------------
-# Pure-Python CSS selector engine (for extensions and uncommon queries)
+# Test-only pure-Python CSS selector engine (`find` / `findAll`)
 # ---------------------------------------------------------------------------
 
 _CSS_UNESCAPE_RE = re.compile(r"\\([0-9a-fA-F]{1,6}\s?|.)")
@@ -495,29 +495,3 @@ def find(sel: str, context: t.SpecT | t.ElementT) -> t.ElementT | None:
     if result:
         return result[0]
     return None
-
-
-def escapeCSSIdent(val: str) -> str:
-    if len(val) == 0:
-        die("Programming error: can't escape an empty ident.")
-        return ""
-    ident = ""
-    firstCode = ord(val[0])
-    for i, code in enumerate(ord(x) for x in val):
-        if code == 0:
-            die(f"Invalid character: the string '{val}' somehow has a NUL in it.")
-            return ""
-        if (
-            0x1 <= code <= 0x1F
-            or code == 0x7F
-            or (i == 0 and 0x30 <= code <= 0x39)
-            or (i == 1 and 0x30 <= code <= 0x39 and firstCode == 0x2D)
-        ):
-            ident += rf"\{code:x} "
-        elif (
-            code >= 0x80 or code in (0x2D, 0x5F) or 0x30 <= code <= 0x39 or 0x41 <= code <= 0x5A or 0x61 <= code <= 0x7A
-        ):
-            ident += chr(code)
-        else:
-            ident += r"\{}".format(chr(code))
-    return ident

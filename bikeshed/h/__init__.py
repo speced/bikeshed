@@ -98,6 +98,5 @@ from .parser import (
     parseTitleNodes,
     strFromNodes,
 )
-from .selectors import escapeCSSIdent, find, findAll
 from .serializer import Serializer
 from .tree import Element

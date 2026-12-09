@@ -11,6 +11,7 @@ from bikeshed.h.parser.main import initialDocumentParse, nodesFromHtml, strFromN
 from bikeshed.h.parser.stream import ParseConfig
 from bikeshed.h.parser.treebuilder import buildDocument
 from bikeshed.h.tree import Element
+from tests.unit.dom_selectors import find
 
 
 def _parseMd(
@@ -462,17 +463,17 @@ class TestMarkdownHeadingsListsAndIndents(unittest.TestCase):
         )
         body, console = _parseMd(validSrc)
         self.assertEqual(console, "")
-        wrapUl = h.find("ul.wrap-ul", body)
+        wrapUl = find("ul.wrap-ul", body)
         assert wrapUl is not None
         self.assertEqual(len(wrapUl.elementChildren()), 2)
-        wrapOl = h.find("ol.wrap-ol", body)
+        wrapOl = find("ol.wrap-ol", body)
         assert wrapOl is not None
         self.assertEqual(wrapOl.get("start"), "5")
         self.assertEqual(len(wrapOl.elementChildren()), 2)
-        wrapDl = h.find("dl.wrap-dl", body)
+        wrapDl = find("dl.wrap-dl", body)
         assert wrapDl is not None
         self.assertEqual([c.tag for c in wrapDl.elementChildren()], ["dt", "dd", "div"])
-        mixedUl = h.find("ul.mixed-ul", body)
+        mixedUl = find("ul.mixed-ul", body)
         assert mixedUl is not None
         self.assertEqual(len(mixedUl.elementChildren()), 4)
 
@@ -574,14 +575,14 @@ class TestMarkdownHeadingsListsAndIndents(unittest.TestCase):
 
         # Non-item <div> after </li> closes the synthetic <ul> first (both line-1 and line-2 closes).
         for divId, expectedText in (("d1", "after line 1"), ("d2", "after line 2")):
-            div = h.find(f"#{divId}", body)
+            div = find(f"#{divId}", body)
             assert div is not None
             self.assertIs(div.parent, body)
             self.assertEqual(div.textContent().strip(), expectedText)
 
         # Enclosing </section> on the same line as </li> closes <ul> inside <section> cleanly.
         for secId in ("s1", "s2"):
-            sec = h.find(f"#{secId}", body)
+            sec = find(f"#{secId}", body)
             assert sec is not None
             secKids = sec.elementChildren()
             self.assertEqual([el.tag for el in secKids], ["ul"])
@@ -602,7 +603,7 @@ class TestMarkdownHeadingsListsAndIndents(unittest.TestCase):
         )
 
         # Nested list: <div id=d3> exits inner <ul> and stays a direct child of outer <li>.
-        d3 = h.find("#d3", body)
+        d3 = find("#d3", body)
         assert d3 is not None
         assert d3.parent is not None
         self.assertEqual(d3.parent.tag, "li")

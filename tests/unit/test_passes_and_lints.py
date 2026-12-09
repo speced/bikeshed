@@ -9,6 +9,7 @@ import requests
 from bikeshed import InputSource, Spec, h, retrieve
 from bikeshed import messages as m
 from bikeshed.lint.brokenLinks import brokenLinks
+from tests.unit.dom_selectors import find, findAll
 
 BASE_METADATA = """<pre class=metadata>
 Title: Pass Unit Test
@@ -126,8 +127,8 @@ Let |var| be anything.
 """
         doc, console = _preprocessSpec(body)
         with doc:
-            hAlg1 = h.find("#alg1", doc)
-            hAlg2 = h.find("#alg2", doc)
+            hAlg1 = find("#alg1", doc)
+            hAlg2 = find("#alg2", doc)
             assert hAlg1 is not None and hAlg2 is not None
             self.assertEqual(hAlg1.get("data-algorithm"), "Make a string.")
             self.assertEqual(hAlg2.get("data-algorithm"), "Make a non-string.")
@@ -366,25 +367,25 @@ class TestForceCrossorigin(unittest.TestCase):
         self.assertEqual(console, "")
         with doc:
             for eid in ("i1", "v1", "a1", "s1", "l1"):
-                el = h.find(f"#{eid}", doc)
+                el = find(f"#{eid}", doc)
                 assert el is not None
                 self.assertTrue(el.hasAttr("crossorigin"), f"#{eid} should have crossorigin")
                 self.assertEqual(el.get("crossorigin"), "")
-            canonical = h.find('link[rel="canonical"]', doc)
+            canonical = find('link[rel="canonical"]', doc)
             assert canonical is not None
             self.assertTrue(canonical.hasAttr("crossorigin"))
-            anchor = h.find("#anchor1", doc)
+            anchor = find("#anchor1", doc)
             assert anchor is not None
             self.assertFalse(anchor.hasAttr("crossorigin"))
-            i2 = h.find("#i2", doc)
+            i2 = find("#i2", doc)
             assert i2 is not None
             self.assertEqual(i2.get("crossorigin"), "use-credentials")
             for eid in ("i3", "i4"):
-                el = h.find(f"#{eid}", doc)
+                el = find(f"#{eid}", doc)
                 assert el is not None
                 self.assertFalse(el.hasAttr("crossorigin"))
                 self.assertFalse(el.hasAttr("nocrossorigin"))
-            d1 = h.find("#d1", doc)
+            d1 = find("#d1", doc)
             assert d1 is not None
             self.assertFalse(d1.hasAttr("nocrossorigin"))
 
@@ -446,7 +447,7 @@ Initial: alpha
         doc, console = _preprocessSpec(body, extraMeta="Text Macro: GRAMMAR-PART foo | bar+")
         self.assertEqual(console, "")
         with doc:
-            p1 = h.find("#p1", doc)
+            p1 = find("#p1", doc)
             assert p1 is not None
             grammarTexts = {a.textContent() for a in h.findByTag(p1, "a") if a.get("data-link-type") == "grammar"}
             self.assertTrue(
@@ -454,8 +455,8 @@ Initial: alpha
                 <= grammarTexts,
             )
             # Macro expanded inside <pre class=prod> produced grammar links, while explicit <a> did not nest links
-            skip1 = h.find("#skip1", doc)
-            skip2 = h.find("#skip2", doc)
+            skip1 = find("#skip1", doc)
+            skip2 = find("#skip2", doc)
             assert skip1 is not None and skip2 is not None
             self.assertEqual(skip1.textContent(), "a | b + c?")
             self.assertEqual(h.findByTag(skip1, "a"), [skip1])
@@ -465,10 +466,10 @@ Initial: alpha
             self.assertIn("'+' '?' '|' '*' '#' '!' ',' '&&'", p1.textContent())
 
             # xmp.prod, fenced prod, propdef, partial propdef, and descdef all get grammar links
-            p2 = h.find("#p2", doc)
+            p2 = find("#p2", doc)
             assert p2 is not None
             self.assertGreaterEqual(len([a for a in h.findByTag(p2, "a") if a.get("data-link-type") == "grammar"]), 5)
-            for td in h.findAll("td.prod", doc):
+            for td in findAll("td.prod", doc):
                 self.assertGreaterEqual(
                     len([a for a in h.findByTag(td, "a") if a.get("data-link-type") == "grammar"]),
                     3,
@@ -476,7 +477,7 @@ Initial: alpha
 
             # div.prod, span.prod, code.prod, and plain <pre> do NOT get grammar links
             for eid in ("no1", "no2", "no3", "no4"):
-                el = h.find(f"#{eid}", doc)
+                el = find(f"#{eid}", doc)
                 assert el is not None
                 self.assertEqual(h.findByTag(el, "a"), [])
 
@@ -508,22 +509,22 @@ Animation type: discrete
         doc, console = _preprocessSpec(body)
         self.assertEqual(console, "")
         with doc:
-            qPre = h.find("#q-pre", doc)
+            qPre = find("#q-pre", doc)
             assert qPre is not None
             preLinks = [a.textContent() for a in h.findByTag(qPre, "a") if a.get("data-link-type") == "grammar"]
             self.assertEqual(preLinks, ["|"] * 9 + ["?", "|", "?", "|", "|", "|"])
 
-            qXmp = h.find("#q-xmp", doc)
+            qXmp = find("#q-xmp", doc)
             assert qXmp is not None
             xmpLinks = [a.textContent() for a in h.findByTag(qXmp, "a") if a.get("data-link-type") == "grammar"]
             self.assertEqual(xmpLinks, ["|"] * 8 + ["?", "|", "?", "|", "|", "|", "|"])
 
-            fenced = [el for el in h.findAll("pre.prod", doc) if el.get("id") not in ("q-pre", "q-xmp")]
+            fenced = [el for el in findAll("pre.prod", doc) if el.get("id") not in ("q-pre", "q-xmp")]
             self.assertEqual(len(fenced), 1)
             fencedLinks = [a.textContent() for a in h.findByTag(fenced[0], "a") if a.get("data-link-type") == "grammar"]
             self.assertEqual(fencedLinks, ["|", "|", "|", "?"])
 
-            td = h.find("td.prod", doc)
+            td = find("td.prod", doc)
             assert td is not None
             tdGrammar = [a.textContent() for a in h.findByTag(td, "a") if a.get("data-link-type") == "grammar"]
             self.assertEqual(tdGrammar, ["|", "|", "|", "?", "|", "||"])

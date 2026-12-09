@@ -21,6 +21,7 @@ from bikeshed.h.dom import E
 from bikeshed.h.index import DocumentIndex
 from bikeshed.h.tree import Element
 from bikeshed.stringEnum import StringEnum
+from tests.unit.dom_selectors import find
 
 
 class TestBoolSet(unittest.TestCase):
@@ -303,7 +304,7 @@ class TestConditionals(unittest.TestCase):
         )
         # No <if-wrapper> elements remain in the tree, and conditional bs-* attrs are stripped
         self.assertEqual(h.findByTag(body, "if-wrapper"), [])
-        kept = h.find("#keep-bare", body)
+        kept = find("#keep-bare", body)
         assert kept is not None
         self.assertFalse(kept.hasAttr("bs-include-if"))
         # Missing attributes on <if-wrapper> logged an error

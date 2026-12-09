@@ -17,6 +17,7 @@ from bikeshed.h.dom import (
 )
 from bikeshed.h.index import DocumentIndex
 from bikeshed.h.tree import Element
+from tests.unit.dom_selectors import find, findAll
 
 
 @dataclasses.dataclass
@@ -68,8 +69,8 @@ class TestCssSelectorEngine(unittest.TestCase):
 
     def assertSelectorMatches(self, selector: str, expectedTagsOrIds: list[str], *, byId: bool = False) -> None:
         """Verify indexed and unindexed `findAll` agree and match expected elements."""
-        resIndexed = h.findAll(selector, self.indexedSpec)  # type: ignore[arg-type]
-        resUnindexed = h.findAll(selector, self.unindexedSpec)  # type: ignore[arg-type]
+        resIndexed = findAll(selector, self.indexedSpec)  # type: ignore[arg-type]
+        resUnindexed = findAll(selector, self.unindexedSpec)  # type: ignore[arg-type]
         keyFn = (lambda el: el.get("id") or "") if byId else (lambda el: el.tag)
         gotIndexed = [keyFn(el) for el in resIndexed]
         gotUnindexed = [keyFn(el) for el in resUnindexed]
@@ -111,7 +112,7 @@ class TestCssSelectorEngine(unittest.TestCase):
         self.assertSelectorMatches("li:nth-child(0)", [])
         self.assertSelectorMatches("li:not(.second)", ["li", "li"])
         self.assertSelectorMatches("li:not([bs-ignore])", ["li", "li"])
-        firstLi = h.find("li:nth-child(2)", self.indexedSpec)  # type: ignore[arg-type]
+        firstLi = find("li:nth-child(2)", self.indexedSpec)  # type: ignore[arg-type]
         assert firstLi is not None
         self.assertEqual(firstLi.get("data-n"), "2")
 
@@ -122,27 +123,27 @@ class TestCssSelectorEngine(unittest.TestCase):
 
     def test_selector_list_deduplicates_and_preserves_document_order(self) -> None:
         # Order of branches is reversed relative to document order, and `.first` overlaps `li`.
-        res = h.findAll("span.deep, li.first, h2, li.first", self.indexedSpec)  # type: ignore[arg-type]
+        res = findAll("span.deep, li.first, h2, li.first", self.indexedSpec)  # type: ignore[arg-type]
         self.assertEqual([el.tag for el in res], ["h2", "li", "span"])
-        resUnindexed = h.findAll("span.deep, li.first, h2, li.first", self.unindexedSpec)  # type: ignore[arg-type]
+        resUnindexed = findAll("span.deep, li.first, h2, li.first", self.unindexedSpec)  # type: ignore[arg-type]
         self.assertEqual([el.tag for el in resUnindexed], ["h2", "li", "span"])
 
     def test_subtree_context_bounds_ancestor_matching(self) -> None:
         # Querying inside `#nested` with `div span` should match `.inner > span.deep`
         # (because `.inner` is inside `#nested`), NOT `#top` which is outside `#nested`.
-        nested = h.find("#nested", self.indexedSpec)  # type: ignore[arg-type]
+        nested = find("#nested", self.indexedSpec)  # type: ignore[arg-type]
         assert nested is not None
-        self.assertEqual(len(h.findAll("div span", nested)), 1)
-        self.assertEqual(h.findAll("#top span", nested), [])
+        self.assertEqual(len(findAll("div span", nested)), 1)
+        self.assertEqual(findAll("#top span", nested), [])
         # `root` itself can match an ancestor part of a combinator
-        self.assertEqual(len(h.findAll("#nested span", nested)), 1)
+        self.assertEqual(len(findAll("#nested span", nested)), 1)
 
     def test_unsupported_selector_emits_error_and_returns_empty(self) -> None:
         buf = io.StringIO()
         with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
-            self.assertEqual(h.findAll("div:hover", self.indexedSpec), [])  # type: ignore[arg-type]
-            self.assertEqual(h.findAll("div + p", self.indexedSpec), [])  # type: ignore[arg-type]
-            self.assertIsNone(h.find("div:unknown-pseudo", self.indexedSpec))  # type: ignore[arg-type]
+            self.assertEqual(findAll("div:hover", self.indexedSpec), [])  # type: ignore[arg-type]
+            self.assertEqual(findAll("div + p", self.indexedSpec), [])  # type: ignore[arg-type]
+            self.assertIsNone(find("div:unknown-pseudo", self.indexedSpec))  # type: ignore[arg-type]
         self.assertIn("Unsupported pseudo-class", buf.getvalue())
         self.assertIn("Unexpected character", buf.getvalue())
 
@@ -391,20 +392,6 @@ class TestOuterInnerHtmlAndEscaping(unittest.TestCase):
         self.assertEqual(h.escapeUrlFrag("é"), "é")
         self.assertEqual(h.escapeUrlFrag("\U0001fffe"), "%f0%9f%bf%be")
 
-    def test_escapeCSSIdent(self) -> None:
-        self.assertEqual(h.escapeCSSIdent("foo-bar_1"), "foo-bar_1")
-        self.assertEqual(h.escapeCSSIdent("1abc"), r"\31 abc")
-        self.assertEqual(h.escapeCSSIdent("-2abc"), r"-\32 abc")
-        self.assertEqual(h.escapeCSSIdent("a:b.c"), r"a\:b\.c")
-        self.assertEqual(h.escapeCSSIdent("café"), "café")
-
-        buf = io.StringIO()
-        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
-            self.assertEqual(h.escapeCSSIdent(""), "")
-            self.assertEqual(h.escapeCSSIdent("a\x00b"), "")
-        self.assertIn("empty ident", buf.getvalue())
-        self.assertIn("NUL", buf.getvalue())
-
     def test_misc_text_and_line_helpers(self) -> None:
         self.assertEqual(h.escapeHTML("a < b & c"), "a &lt; b &amp; c")
         self.assertEqual(h.escapeAttr("""a&b'c"d"""), "a&amp;b&apos;c&quot;d")
@@ -490,11 +477,11 @@ class TestLinkTextsMacrosSectionsAndIds(unittest.TestCase):
             <p><a id="a3">in no-ref</a></p>
             """,
         )
-        a0 = h.find("#a0", spec)  # type: ignore[arg-type]
-        a1 = h.find("#a1", spec)  # type: ignore[arg-type]
-        a1Nested = h.find("#a1-nested", spec)  # type: ignore[arg-type]
-        a2 = h.find("#a2", spec)  # type: ignore[arg-type]
-        a3 = h.find("#a3", spec)  # type: ignore[arg-type]
+        a0 = find("#a0", spec)  # type: ignore[arg-type]
+        a1 = find("#a1", spec)  # type: ignore[arg-type]
+        a1Nested = find("#a1-nested", spec)  # type: ignore[arg-type]
+        a2 = find("#a2", spec)  # type: ignore[arg-type]
+        a3 = find("#a3", spec)  # type: ignore[arg-type]
         assert a0 and a1 and a1Nested and a2 and a3
 
         # headingLevelOfElement & relevantHeadings

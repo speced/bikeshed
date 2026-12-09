@@ -5,6 +5,7 @@ import unittest
 
 from bikeshed import InputSource, Spec, h, retrieve
 from bikeshed import messages as m
+from tests.unit.dom_selectors import find, findAll
 
 BASE_METADATA = """<pre class=metadata>
 Title: Linking Unit Test
@@ -61,7 +62,7 @@ urlPrefix: https://example.com/spec/
         doc, console = _preprocessSpec(body)
         with doc:
             # links001: local property "flex container" does NOT shadow foreign dfn "flex container"
-            p1 = h.find("#p1", doc)
+            p1 = find("#p1", doc)
             assert p1 is not None
             a1 = h.findFirstByTag(p1, "a")
             assert a1 is not None
@@ -69,12 +70,12 @@ urlPrefix: https://example.com/spec/
             self.assertTrue((a1.get("href") or "").startswith("https://"))
 
             # links003: "link with dashes" != "link-with-dashes" (two distinct targets)
-            p2 = h.find("#p2", doc)
+            p2 = find("#p2", doc)
             assert p2 is not None
             hrefs2 = [a.get("href") for a in h.findByTag(p2, "a")]
             self.assertEqual(hrefs2, ["#link-with-dashes", "#link-with-dashes①", "#propdef-property-with-dashes"])
 
-            p3 = h.find("#p3", doc)
+            p3 = find("#p3", doc)
             assert p3 is not None
             links3 = h.findByTag(p3, "a")
             self.assertEqual(len(links3), 3)
@@ -110,11 +111,11 @@ urlPrefix: https://example.com/spec/
 """
         doc, console = _preprocessSpec(body)
         with doc:
-            pFor = h.find("#for-test", doc)
+            pFor = find("#for-test", doc)
             assert pFor is not None
             self.assertEqual([a.get("href") for a in h.findByTag(pFor, "a")], ["#foo", "#foo-bar"])
 
-            pInflect = h.find("#inflect", doc)
+            pInflect = find("#inflect", doc)
             assert pInflect is not None
             self.assertEqual(h.findByClass(pInflect, "link-error"), [])
             self.assertEqual(
@@ -139,12 +140,12 @@ urlPrefix: https://example.com/spec/
                     "#foo-the-bar",
                 ],
             )
-            pNoCross = h.find("#no-cross-type", doc)
+            pNoCross = find("#no-cross-type", doc)
             assert pNoCross is not None
             self.assertEqual(len(h.findByClass(pNoCross, "link-error")), 1)
 
             # Exact matches beat inflected stems (encode vs encoding); reverse stemming works (transcode -> transcoding)
-            pStem = h.find("#exact-vs-stem", doc)
+            pStem = find("#exact-vs-stem", doc)
             assert pStem is not None
             self.assertEqual(
                 [a.get("href") for a in h.findByTag(pStem, "a")],
@@ -182,12 +183,12 @@ url: https://www.example.com/; spec: EXAMPLE; type: dfn;
         doc, console = _preprocessSpec(body)
         with doc:
             # links008: all 4 link-default lookups fail cleanly because specs are pinned to cssom-view-1/2
-            pLd = h.find("#ld", doc)
+            pLd = find("#ld", doc)
             assert pLd is not None
             self.assertEqual(len(h.findByClass(pLd, "link-error")), 4)
 
             # links010: escaped and unescaped [[foo]] / [[bar]] inside dfn/autolinks all resolve cleanly
-            pEsc = h.find("#esc", doc)
+            pEsc = find("#esc", doc)
             assert pEsc is not None
             self.assertEqual(
                 [a.get("href") for a in h.findByTag(pEsc, "a")],
@@ -196,7 +197,7 @@ url: https://www.example.com/; spec: EXAMPLE; type: dfn;
             self.assertEqual([a.textContent() for a in h.findByTag(pEsc, "a")], ["[[foo]]"] * 4 + ["[[bar]]"] * 4)
 
             # links011: anchor-block terms sharing a URL get distinct refhint-key; local dfn aliases share target
-            pHints = h.find("#hints", doc)
+            pHints = find("#hints", doc)
             assert pHints is not None
             hintLinks = h.findByTag(pHints, "a")
             self.assertEqual(
@@ -230,10 +231,10 @@ url: https://www.example.com/; spec: EXAMPLE; type: dfn;
         )
         self.assertEqual(console, "")
         with doc:
-            pNormal = h.find("#normal", doc)
-            inPre = h.find("#in-pre", doc)
-            inCustom = h.find("#in-custom", doc)
-            inAttr = h.find("#in-attr", doc)
+            pNormal = find("#normal", doc)
+            inPre = find("#in-pre", doc)
+            inCustom = find("#in-custom", doc)
+            inAttr = find("#in-attr", doc)
             assert pNormal is not None and inPre is not None and inCustom is not None and inAttr is not None
             self.assertEqual(len(h.findByTag(pNormal, "a")), 1)
             self.assertEqual(len(h.findByTag(inPre, "a")), 2)
@@ -265,7 +266,7 @@ class TestBiblio(unittest.TestCase):
                 doc, console = _preprocessSpec(body, extraMeta=extraMeta)
                 self.assertEqual(console, "")
                 with doc:
-                    links = [h.find(f"#b{i} a", doc) for i in (1, 2, 3, 4)]
+                    links = [find(f"#b{i} a", doc) for i in (1, 2, 3, 4)]
                     assert all(a is not None for a in links)
                     a1, a2, a3, a4 = links
                     assert a1 is not None and a2 is not None and a3 is not None and a4 is not None
@@ -287,12 +288,12 @@ class TestBiblio(unittest.TestCase):
 """
         doc, console = _preprocessSpec(body)
         with doc:
-            aObs1 = h.find("#obs1 a", doc)
-            aObs2 = h.find("#obs2 a", doc)
-            aObs3 = h.find("#obs3 a", doc)
-            aNoUrl = h.find("#nourl a", doc)
-            aCustomUrl = h.find("#custom-url a", doc)
-            aCustomNoUrl = h.find("#custom-nourl a", doc)
+            aObs1 = find("#obs1 a", doc)
+            aObs2 = find("#obs2 a", doc)
+            aObs3 = find("#obs3 a", doc)
+            aNoUrl = find("#nourl a", doc)
+            aCustomUrl = find("#custom-url a", doc)
+            aCustomNoUrl = find("#custom-nourl a", doc)
             assert (
                 aObs1 is not None
                 and aObs2 is not None
@@ -336,18 +337,18 @@ class TestBiblio(unittest.TestCase):
         self.assertNotIn("Multiple elements have the same id", console)
         with doc:
             for sel in ("#b1 a", "#b2 a", "#b3 a"):
-                a = h.find(sel, doc)
+                a = find(sel, doc)
                 assert a is not None
                 self.assertEqual(a.get("href"), "#biblio-css21")
-            self.assertEqual(len(h.findAll("dt[id^=biblio-css2]", doc)), 1)
-            self.assertIsNotNone(h.find("#biblio-css21", doc))
-            self.assertIsNone(h.find("#biblio-css2", doc))
+            self.assertEqual(len(findAll("dt[id^=biblio-css2]", doc)), 1)
+            self.assertIsNotNone(find("#biblio-css21", doc))
+            self.assertIsNone(find("#biblio-css2", doc))
             self.assertEqual(
-                [el.textContent() for el in h.findAll("ul.index a[data-link-type=biblio]", doc)],
+                [el.textContent() for el in findAll("ul.index a[data-link-type=biblio]", doc)],
                 ["[CSS21]"],
             )
             self.assertEqual(
-                [el.textContent() for el in h.findAll("ul.index ul li", doc)],
+                [el.textContent() for el in findAll("ul.index ul li", doc)],
                 ["float", "z-index"],
             )
             for _ in range(3):
@@ -362,9 +363,9 @@ class TestBiblio(unittest.TestCase):
         self.assertEqual(consoleSame, "")
         self.assertEqual(docSame.refs.preferredBiblioNames, {"CSS2": "CSS21"})
         with docSame:
-            self.assertEqual(len(h.findAll("dt[id^=biblio-css2]", docSame)), 1)
+            self.assertEqual(len(findAll("dt[id^=biblio-css2]", docSame)), 1)
             for sel in ("#b1 a", "#b2 a"):
-                a = h.find(sel, docSame)
+                a = find(sel, docSame)
                 assert a is not None
                 self.assertEqual(a.get("href"), "#biblio-css21")
 
@@ -378,10 +379,10 @@ class TestBiblio(unittest.TestCase):
             1,
         )
         with docBaseFirst:
-            self.assertEqual(len(h.findAll("dt[id^=biblio-css2]", docBaseFirst)), 1)
-            self.assertIsNotNone(h.find("#biblio-css2", docBaseFirst))
+            self.assertEqual(len(findAll("dt[id^=biblio-css2]", docBaseFirst)), 1)
+            self.assertIsNotNone(find("#biblio-css2", docBaseFirst))
             for sel in ("#b1 a", "#b2 a"):
-                a = h.find(sel, docBaseFirst)
+                a = find(sel, docBaseFirst)
                 assert a is not None
                 self.assertEqual(a.get("href"), "#biblio-css2")
 
@@ -406,10 +407,10 @@ class TestBiblio(unittest.TestCase):
         )
         self.assertNotIn("Multiple elements have the same id", consoleTwo)
         with docTwo:
-            self.assertEqual(len(h.findAll("dt[id^=biblio-http]", docTwo)), 1)
-            self.assertIsNotNone(h.find("#biblio-http-auth", docTwo))
+            self.assertEqual(len(findAll("dt[id^=biblio-http]", docTwo)), 1)
+            self.assertIsNotNone(find("#biblio-http-auth", docTwo))
             for sel in ("#b1 a", "#b2 a"):
-                a = h.find(sel, docTwo)
+                a = find(sel, docTwo)
                 assert a is not None
                 self.assertEqual(a.get("href"), "#biblio-http-auth")
 
@@ -439,10 +440,10 @@ class TestSectionLinks(unittest.TestCase):
 """
         doc, console = _preprocessSpec(body)
         with doc:
-            p1 = h.find("#p1", doc)
-            p2 = h.find("#p2", doc)
-            p3 = h.find("#p3", doc)
-            pCross = h.find("#cross", doc)
+            p1 = find("#p1", doc)
+            p2 = find("#p2", doc)
+            p3 = find("#p3", doc)
+            pCross = find("#cross", doc)
             assert p1 is not None and p2 is not None and p3 is not None and pCross is not None
             self.assertEqual([a.textContent() for a in h.findByTag(p1, "a")], ["§\u202f2 Section B"] * 2)
             # Heading containing <dfn> produces plain text without cloning the <dfn> element

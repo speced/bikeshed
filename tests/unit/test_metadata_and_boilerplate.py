@@ -13,6 +13,7 @@ from bikeshed.h.dom import E
 from bikeshed.h.index import DocumentIndex
 from bikeshed.h.tree import Element
 from bikeshed.metadata import keys, parsers
+from tests.unit.dom_selectors import find, findAll
 
 
 def _preprocessSpec(bsText: str) -> tuple[Spec, str]:
@@ -212,7 +213,7 @@ Editor: Editor Two, <a href="http://example.com/company">Company</a>
         doc, console = _preprocessSpec(bs)
         with doc:
             self.assertEqual(console, "")
-            dds = h.findAll("div[data-fill-with=spec-metadata] dd.editor", doc)
+            dds = findAll("div[data-fill-with=spec-metadata] dd.editor", doc)
             self.assertEqual(len(dds), 2)
             self.assertEqual(dds[0].get("data-editor-id"), "12345")
             html0 = h.innerHTML(dds[0])
@@ -256,7 +257,7 @@ Abstract: Test multi-line metadatas.
         doc, console = _preprocessSpec(text)
         with doc:
             self.assertEqual(console, "")
-            absPs = h.findAll("div[data-fill-with=abstract] p", doc)
+            absPs = findAll("div[data-fill-with=abstract] p", doc)
             self.assertEqual(len(absPs), 2)
             self.assertIn("Second line of the paragraph.", absPs[0].textContent())
             self.assertIn("And second line in the second paragraph.", absPs[1].textContent())
@@ -527,7 +528,7 @@ Advisement: A custom advisement.
             # Custom issues get auto-generated IDs, self-links, remote issue links,
             # ISSUE: heading markers, and populate the Issues Index + metadata link.
             self.assertIn(("Inline In Spec", "#issues-index"), doc.md.issues)
-            issuesHeading = h.find("#issues-index", doc)
+            issuesHeading = find("#issues-index", doc)
             assert issuesHeading is not None
             issuesIndexDiv = issuesHeading.nextSiblingElement()
             assert issuesIndexDiv is not None
@@ -608,11 +609,11 @@ Editor: Example Editor
         doc, console = _preprocessSpec(bs)
         with doc:
             self.assertEqual(console, "")
-            p = h.find("#macros", doc)
+            p = find("#macros", doc)
             assert p is not None
             self.assertEqual(p.textContent(), "foo-2.1 / 2.1")
 
-            metaDl = h.find("div[data-fill-with=spec-metadata] dl", doc)
+            metaDl = find("div[data-fill-with=spec-metadata] dl", doc)
             assert metaDl is not None
             dtTexts = [dt.textContent().rstrip(":") for dt in h.findByTag(metaDl, "dt")]
             self.assertEqual(dtTexts, ["This version", "Editor", "Foo", "Bar", "Baz", "Aaa", "Zzz"])
@@ -653,14 +654,14 @@ Introduction {#intro}
         doc, console = _preprocessSpec(bs)
         with doc:
             self.assertEqual(console, "")
-            metaDl = h.find("div[data-fill-with=spec-metadata] dl", doc)
+            metaDl = find("div[data-fill-with=spec-metadata] dl", doc)
             assert metaDl is not None
             dtTexts = [dt.textContent().rstrip(":") for dt in h.findByTag(metaDl, "dt")]
             self.assertEqual(dtTexts, ["Version History", "Bar", "This version", "Bar2", "Baz"])
             # Check mixed inline elements and section link in Bar
             barDd = metaDl.elementChildren()[4]
             self.assertEqual(barDd.tag, "dd")
-            inlines = h.findAll("a, b", barDd)
+            inlines = findAll("a, b", barDd)
             self.assertEqual([c.tag for c in inlines], ["a", "b", "b"])
             self.assertEqual(inlines[0].get("href"), "#intro")
 
@@ -681,10 +682,10 @@ Editor: Example Editor
         doc, console = _preprocessSpec(bsEd)
         with doc:
             self.assertEqual(console, "")
-            canon = h.find("link[rel=canonical]", doc)
+            canon = find("link[rel=canonical]", doc)
             assert canon is not None
             self.assertEqual(canon.get("href"), "https://example.com/TR/foo")
-            self.assertIn("Latest published version:", h.find("div[data-fill-with=spec-metadata]", doc).textContent())  # type: ignore[union-attr]
+            self.assertIn("Latest published version:", find("div[data-fill-with=spec-metadata]", doc).textContent())  # type: ignore[union-attr]
 
         # WD with Canonical URL: ED
         bsWd = """<pre class=metadata>
@@ -703,10 +704,10 @@ Editor: Example Editor
 """
         docWd, _ = _preprocessSpec(bsWd)
         with docWd:
-            canon = h.find("link[rel=canonical]", docWd)
+            canon = find("link[rel=canonical]", docWd)
             assert canon is not None
             self.assertEqual(canon.get("href"), "http://example.com/foo")
-            metaText = h.find("div[data-fill-with=spec-metadata]", docWd).textContent()  # type: ignore[union-attr]
+            metaText = find("div[data-fill-with=spec-metadata]", docWd).textContent()  # type: ignore[union-attr]
             self.assertIn("Editor's Draft:", metaText)
             self.assertIn("https://www.w3.org/TR/1970/WD-foo-1-19700101/", metaText)
 
@@ -727,10 +728,10 @@ Editor: Example Editor
 """
         docUn, _ = _preprocessSpec(bsUnleveled)
         with docUn:
-            canon = h.find("link[rel=canonical]", docUn)
+            canon = find("link[rel=canonical]", docUn)
             assert canon is not None
             self.assertEqual(canon.get("href"), "http://example.com/")
-            metaText = h.find("div[data-fill-with=spec-metadata]", docUn).textContent()  # type: ignore[union-attr]
+            metaText = find("div[data-fill-with=spec-metadata]", docUn).textContent()  # type: ignore[union-attr]
             self.assertIn("https://www.w3.org/TR/1970/WD-foo-19700101/", metaText)
 
     def test_multiple_metadata_blocks_and_late_metadata_error(self) -> None:
@@ -880,7 +881,7 @@ Editor: Example Editor
 """ + self.BIBLIO_BLOCK
         doc, console = _preprocessSpec(bs)
         with doc:
-            prevLinks = [a.get("href") or "" for a in h.findAll("div[data-fill-with=spec-metadata] a[rel=prev]", doc)]
+            prevLinks = [a.get("href") or "" for a in findAll("div[data-fill-with=spec-metadata] a[rel=prev]", doc)]
         return prevLinks, console
 
     def test_previous_version_biblio_resolution(self) -> None:
@@ -961,21 +962,21 @@ class TestTrackingVector(unittest.TestCase):
     def test_tracking_vector_options(self) -> None:
         # Default SVG sprite + <use>
         body = self._runFingerprint()
-        self.assertIsNotNone(h.find("svg defs path#b732b3fe", body))
-        link = h.find("p > a.fingerprinting-vector", body)
+        self.assertIsNotNone(find("svg defs path#b732b3fe", body))
+        link = find("p > a.fingerprinting-vector", body)
         assert link is not None
-        useEl = h.find("svg > use", link)
+        useEl = find("svg > use", link)
         assert useEl is not None
         self.assertEqual(useEl.get("href"), "#b732b3fe")
 
         # Tracking Vector Class: none disables injection entirely
         bodyOff = self._runFingerprint(trackingVectorClass=None)
-        self.assertIsNone(h.find("a", bodyOff))
-        self.assertIsNone(h.find("svg", bodyOff))
+        self.assertIsNone(find("a", bodyOff))
+        self.assertIsNone(find("svg", bodyOff))
 
         # Custom class name
         bodyCls = self._runFingerprint(trackingVectorClass="foo")
-        self.assertIsNotNone(h.find("p > a.foo", bodyCls))
+        self.assertIsNotNone(find("p > a.foo", bodyCls))
 
         # Custom image URL + dimensions + alt text -> <img> and no hidden SVG sprite
         bodyImg = self._runFingerprint(
@@ -984,8 +985,8 @@ class TestTrackingVector(unittest.TestCase):
             trackingVectorImageHeight="100",
             trackingVectorAltText="You're welcome!",
         )
-        self.assertIsNone(h.find("svg", bodyImg))
-        img = h.find("p > a > img", bodyImg)
+        self.assertIsNone(find("svg", bodyImg))
+        img = find("p > a > img", bodyImg)
         assert img is not None
         self.assertEqual(img.get("src"), "https://xanthir.com/pony")
         self.assertEqual(img.get("width"), "100")
@@ -994,7 +995,7 @@ class TestTrackingVector(unittest.TestCase):
 
         # Custom title with HTML/script is safely serialized as escaped text in <title>
         bodyTitle = self._runFingerprint(trackingVectorTitle='Custom <script>alert("xss")</script>.')
-        titleEl = h.find("p > a > svg > title", bodyTitle)
+        titleEl = find("p > a > svg > title", bodyTitle)
         assert titleEl is not None
         self.assertEqual(titleEl.textContent(), 'Custom <script>alert("xss")</script>.')
         self.assertIn("&lt;script&gt;", h.innerHTML(titleEl))
@@ -1179,8 +1180,8 @@ class TestCGRedesign(unittest.TestCase):
             boilerplate.addCGStatusBlocks(doc)  # type: ignore[arg-type]
         boilerplate.addCustomBoilerplate(doc)  # type: ignore[arg-type]
 
-        statusBox = h.find('[data-fill-with="cg-status-blocks"]', body)
-        joinBox = h.find('[data-fill-with="cg-join"]', body)
+        statusBox = find('[data-fill-with="cg-status-blocks"]', body)
+        joinBox = find('[data-fill-with="cg-join"]', body)
         assert statusBox is not None
         assert joinBox is not None
         self.assertIn("Living spec notice", statusBox.textContent())
@@ -1217,19 +1218,19 @@ Editor: Example Editor
         doc, console = _preprocessSpec(bs)
         with doc:
             self.assertEqual(console, "")
-            dl = h.find("#involved-list", doc)
+            dl = find("#involved-list", doc)
             assert dl is not None
             childTags = [el.tag for el in dl.iterChildElements()]
             self.assertEqual(childTags, ["dt", "dd", "dt", "dd", "dd"])
-            self.assertIsNone(h.find("[data-replace-with]", doc))
+            self.assertIsNone(find("[data-replace-with]", doc))
 
             # Empty unfilled `data-replace-with` wrapper is removed entirely.
-            emptyWrap = h.find("#empty-wrap", doc)
+            emptyWrap = find("#empty-wrap", doc)
             assert emptyWrap is not None
             self.assertEqual(list(emptyWrap.iterChildElements()), [])
 
             # Unfilled wrapper with fallback content unwraps to leave only the fallback children.
-            fallbackWrap = h.find("#fallback-wrap", doc)
+            fallbackWrap = find("#fallback-wrap", doc)
             assert fallbackWrap is not None
             self.assertEqual([el.tag for el in fallbackWrap.iterChildElements()], ["p"])
             self.assertEqual(fallbackWrap.textContent().strip(), "Default text")
@@ -1255,7 +1256,7 @@ Slim Build Artifact: yes
         doc, console = _preprocessSpec(bs)
         with doc:
             self.assertEqual(console, "")
-            host = h.find("#host", doc)
+            host = find("#host", doc)
             assert host is not None
             # Suppressed container and its content are gone; kept container unwrapped even with slim build artifact.
             self.assertEqual([el.tag for el in host.iterChildElements()], ["p"])
@@ -1287,22 +1288,22 @@ Editor: Example Editor
         with doc:
             # Conflict warns and ignores data-replace-with (keeping the data-fill-with wrapper).
             self.assertIn("both data-fill-with and data-replace-with", console)
-            conflictHost = h.find("#conflict-host", doc)
+            conflictHost = find("#conflict-host", doc)
             assert conflictHost is not None
-            fillEl = h.find('[data-fill-with="both-slot"]', conflictHost)
+            fillEl = find('[data-fill-with="both-slot"]', conflictHost)
             assert fillEl is not None
             self.assertIsNone(fillEl.get("data-replace-with"))
             self.assertEqual(fillEl.textContent().strip(), "Kept wrapper")
 
             # Nested `data-replace-with` containers both unwrap cleanly.
-            nestedHost = h.find("#nested-host", doc)
+            nestedHost = find("#nested-host", doc)
             assert nestedHost is not None
             self.assertEqual([el.tag for el in nestedHost.iterChildElements()], ["p"])
             self.assertEqual(nestedHost.textContent().strip(), "Inner content")
 
             # Document order is preserved across `data-replace-with` and `data-fill-with`:
             # `ordered-slot` fills the earlier `data-replace-with` container, which then unwraps.
-            orderHost = h.find("#order-host", doc)
+            orderHost = find("#order-host", doc)
             assert orderHost is not None
             orderChildren = list(orderHost.iterChildElements())
             self.assertEqual([el.tag for el in orderChildren], ["p", "div"])
@@ -1350,13 +1351,13 @@ Editor: Example Editor
         with docDesc:
             self.assertNotIn("No 'at-rule' refs found for 'Miscellaneous'", consoleDesc)
             self.assertNotIn("Miscellaneous", consoleDesc)
-            h3 = h.find("#miscellaneous-descriptor-table", docDesc)
+            h3 = find("#miscellaneous-descriptor-table", docDesc)
             assert h3 is not None
             self.assertEqual(h3.textContent().strip(), "Miscellaneous Descriptors")
-            self.assertEqual(h.findAll("a", h3), [])
+            self.assertEqual(findAll("a", h3), [])
             tblDiv = h3.nextSiblingElement()
             assert tblDiv is not None
-            descTh = h.find("tbody th", tblDiv)
+            descTh = find("tbody th", tblDiv)
             assert descTh is not None
             self.assertEqual(descTh.textContent().strip(), "orphan-desc")
 

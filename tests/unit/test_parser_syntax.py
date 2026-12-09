@@ -13,6 +13,7 @@ from bikeshed.h.parser.main import initialDocumentParse
 from bikeshed.h.parser.stream import ParseConfig, Stream
 from bikeshed.h.parser.treebuilder import buildDocument
 from bikeshed.h.tree import Element
+from tests.unit.dom_selectors import find, findAll
 
 
 def _parseDoc(
@@ -384,7 +385,7 @@ class TestMacros(unittest.TestCase):
             """,
         )
         body, console = _parseDoc(src, macros=macros, css=False)
-        p1 = h.find("#p1", body)
+        p1 = find("#p1", body)
         assert p1 is not None
         # In content, [[RFC2119]] parses into a biblio link whose textContent is "[RFC2119]"
         self.assertEqual(
@@ -400,26 +401,26 @@ class TestMacros(unittest.TestCase):
         assert bib is not None
         self.assertEqual(bib.get("data-link-type"), "biblio")
 
-        p2 = h.find("#p2", body)
+        p2 = find("#p2", body)
         assert p2 is not None
         self.assertEqual(h.innerHTML(p2), "<em>hi</em> <em>foo</em> <code>bar</code>")
         self.assertEqual(p2.get("title"), "<em>hi</em> *foo* `bar`")
 
-        p3 = h.find("#p3", body)
+        p3 = find("#p3", body)
         assert p3 is not None
         self.assertEqual(p3.get("title"), "\"'<>")
         self.assertEqual(p3.textContent(), "\"'<>")
 
-        p4 = h.find("#p4", body)
+        p4 = find("#p4", body)
         assert p4 is not None
         self.assertEqual((p4.get("foo"), p4.get("bar"), p4.get("baz")), ("foo", "bar", ""))
 
-        p5 = h.find("#p5", body)
+        p5 = find("#p5", body)
         assert p5 is not None
         self.assertEqual(p5.get("qux"), "qux")
         self.assertEqual(p5.get("foo"), "foo")
 
-        p7 = h.find("#p7", body)
+        p7 = find("#p7", body)
         assert p7 is not None
         self.assertEqual(p7.get("foo"), "original")
 
@@ -463,11 +464,11 @@ Text Macro: Foobar invalid
         body, console = _parseDoc(src, macros=macros, css=False)
         self.assertEqual(console, "")
         for rawId in ("s1", "st1", "x1"):
-            el = h.find(f"#{rawId}", body)
+            el = find(f"#{rawId}", body)
             assert el is not None
             self.assertIn("[NOTAMACRO]", el.textContent())
         for expId in ("pre2", "s2", "st2", "x2"):
-            el = h.find(f"#{expId}", body)
+            el = find(f"#{expId}", body)
             assert el is not None
             self.assertIn("REPLACED", el.textContent())
 
@@ -527,7 +528,7 @@ Text Macro: Foobar invalid
         # Inline [BULLET] is literal `* Bullet from macro` in a <p>, not a <ul>
         self.assertEqual(h.findFirstByTag(body, "p").textContent(), "* Bullet from macro")  # type: ignore[union-attr]
         # Block macros generated h3, blockquote, hr, and multiple uls (BULLET, NESTED, interrupted, fallback)
-        h3 = h.find("#gen-sub", body)
+        h3 = find("#gen-sub", body)
         assert h3 is not None
         self.assertEqual(h3.tag, "h3")
         self.assertIsNotNone(h.findFirstByTag(body, "blockquote"))
@@ -593,27 +594,27 @@ Text Macro: Foobar invalid
         )
         body, console = _parseDoc(src, macros=macros, css=False, opaqueElements={"my-opaque"})
         self.assertEqual(console, "")
-        pres = h.findAll("#m-pre", body)
+        pres = findAll("#m-pre", body)
         self.assertEqual([el.textContent() for el in pres], ["it's *not* bold", "it's *not* bold"])
         for el in pres:
             self.assertEqual(h.findByTag(el, "em"), [])
-        op = h.find("#m-op", body)
+        op = find("#m-op", body)
         assert op is not None
         self.assertEqual(op.textContent(), "don't *not* bold")
         self.assertEqual(h.findByTag(op, "em"), [])
-        custom = h.find("#m-custom", body)
+        custom = find("#m-custom", body)
         assert custom is not None
         self.assertEqual(custom.textContent(), "can't")
         code = h.findFirstByTag(body, "code")
         assert code is not None
         self.assertEqual(code.textContent(), "won't")
-        openPre = h.find("#m-open", body)
+        openPre = find("#m-open", body)
         assert openPre is not None
         self.assertEqual(openPre.textContent(), "open's still's")
-        fb = h.find("#m-fb", body)
+        fb = find("#m-fb", body)
         assert fb is not None
         self.assertEqual(fb.textContent(), "fallback's")
-        multi = h.find("#m-multi", body)
+        multi = find("#m-multi", body)
         assert multi is not None
         self.assertEqual(multi.textContent(), "line1\n    it's")
         # Surrounding prose outside opaque regions still curlifies.
@@ -663,26 +664,26 @@ Text Macro: Foobar invalid
         self.assertEqual(console, "")
         expectedPlain = "it's *bold* [=dfn=] {{IDL}} 'prop' [text](https://example.com) \\*"
         for elId in ("p1", "p2", "d1", "c1"):
-            el = h.find(f"#{elId}", body)
+            el = find(f"#{elId}", body)
             assert el is not None
             self.assertEqual(el.textContent(), expectedPlain)
             self.assertEqual(h.findByTag(el, "a"), [])
             self.assertEqual(h.findByTag(el, "em"), [])
             self.assertEqual(h.findByTag(el, "code"), [])
 
-        p3 = h.find("#p3", body)
+        p3 = find("#p3", body)
         assert p3 is not None
         self.assertEqual(p3.textContent(), "it's inner's still's *raw*")
         self.assertEqual(len(h.findByTag(p3, "b")), 1)
         self.assertEqual(h.findByTag(p3, "em"), [])
 
-        p4 = h.find("#p4", body)
+        p4 = find("#p4", body)
         assert p4 is not None
         self.assertEqual(p4.textContent(), "<foo> | 'it's'")
         p4Links = [(a.get("data-link-type"), a.textContent()) for a in h.findByTag(p4, "a")]
         self.assertEqual(p4Links, [("type", "<foo>"), ("grammar", "|")])
 
-        p5 = h.find("#p5", body)
+        p5 = find("#p5", body)
         assert p5 is not None
         self.assertEqual(len(h.findByTag(p5, "bs-macro")), 1)
         self.assertEqual(p5.textContent(), "")
@@ -702,7 +703,7 @@ Text Macro: Foobar invalid
         # In opaque blocks, `\[LOWER]` doesn't trigger macro-escape stripping, while `\[UPPER]` does.
         body, console = _parseDoc(r"<pre id=p>\[foo] \[FOO]</pre>", macros={"FOO": "bar"}, css=False)
         self.assertEqual(console, "")
-        p = h.find("#p", body)
+        p = find("#p", body)
         assert p is not None
         self.assertEqual(p.textContent(), r"\[foo] [FOO]")
 
@@ -728,7 +729,7 @@ Text Macro: CUSTOM-1 value1
             self.assertEqual(doc.macros["TITLE"], "Macro Case")
             self.assertEqual(doc.macros["SHORTNAME"], "macro-case")
             self.assertEqual(doc.macros["CUSTOM-1"], "value1")
-            out = h.find("#out", doc)
+            out = find("#out", doc)
             assert out is not None
             self.assertEqual(out.textContent(), "Macro Case / macro-case / value1")
 
@@ -750,18 +751,18 @@ Text Macro: CUSTOM-1 value1
         self.assertNotIn("&#91;", serialized)
         self.assertNotIn("&#93;", serialized)
 
-        script = h.find("#s", body)
-        style = h.find("#st", body)
-        xmp = h.find("#x", body)
-        div = h.find("#d", body)
-        p = h.find("#al", body)
+        script = find("#s", body)
+        style = find("#st", body)
+        xmp = find("#x", body)
+        div = find("#d", body)
+        p = find("#al", body)
         assert script is not None and style is not None and xmp is not None and div is not None and p is not None
 
         self.assertEqual(script.textContent(), 'const a = "[FOO] [[RFC2119]] bar [NOPE]";')
         self.assertEqual(style.textContent(), '.a[data-x="[FOO] bar"] {}')
         self.assertEqual(xmp.textContent(), "[FOO] [[RFC2119]] bar")
         self.assertEqual(div.get("data-val"), "[FOO] [[RFC2119]] bar [NOPE]")
-        links = h.findAll("a", p)
+        links = findAll("a", p)
         self.assertEqual([a.bsLt for a in links], ["[FOO]", "bar", "RFC2119"])
         self.assertEqual(links[2].textContent(), "[RFC2119]")
 
@@ -816,14 +817,14 @@ Text Macro: CUSTOM-1 value1
             for name in ("TITLE", "SPECTITLE", "ABSTRACT", "STATUSTEXT", "CUSTOMWARNINGTITLE", "CUSTOMWARNINGTEXT"):
                 self.assertIn(name, doc.nodeMacros)
 
-            titleEl = h.find("title", doc)
-            h1El = h.find("h1#title", doc)
-            t1 = h.find("#t1", doc)
-            t2 = h.find("#t2", doc)
-            t3 = h.find("#t3", doc)
-            attrP = h.find("#attr", doc)
-            a1 = h.find("#a1", doc)
-            a2 = h.find("#a2", doc)
+            titleEl = find("title", doc)
+            h1El = find("h1#title", doc)
+            t1 = find("#t1", doc)
+            t2 = find("#t2", doc)
+            t3 = find("#t3", doc)
+            attrP = find("#attr", doc)
+            a1 = find("#a1", doc)
+            a2 = find("#a2", doc)
             assert (
                 titleEl is not None
                 and h1El is not None
@@ -895,7 +896,7 @@ Text Macro: CUSTOM-1 value1
         self.assertEqual(console2, "")
         with doc2:
             self.assertNotIn("ABSTRACT", doc2.nodeMacros)
-            out = h.find("#out", doc2)
+            out = find("#out", doc2)
             assert out is not None
             self.assertEqual(out.textContent(), "Custom abstract")
 
@@ -937,7 +938,7 @@ Text Macro: CUSTOM-1 value1
                 doc3.preprocess()
             self.assertEqual(buf.getvalue(), "")
             with doc3:
-                incOut = h.find("#inc-out", doc3)
+                incOut = find("#inc-out", doc3)
                 assert incOut is not None
                 self.assertEqual(incOut.textContent(), "Local Include Title")
 
@@ -949,12 +950,12 @@ class TestLinkShorthands(unittest.TestCase):
         src = "[=[MACRO]=] '[MACRO]' ''foo/[MACRO]'' {{[MACRO]}}"
         bodyOn, consoleOn = _parseDoc(src, macros={"MACRO": "test"}, macrosInAutolinks=True)
         self.assertEqual(consoleOn, "")
-        onLts = [el.bsLt for el in h.findAll("a, bs-link", bodyOn)]
+        onLts = [el.bsLt for el in findAll("a, bs-link", bodyOn)]
         self.assertEqual(onLts, ["test", "test", "test", "test"])
 
         bodyOff, consoleOff = _parseDoc(src, macros={"MACRO": "test"}, macrosInAutolinks=False)
         self.assertEqual(consoleOff, "")
-        offLts = [el.bsLt for el in h.findAll("a, bs-link", bodyOff)]
+        offLts = [el.bsLt for el in findAll("a, bs-link", bodyOff)]
         self.assertEqual(offLts, ["[MACRO]", "[MACRO]", "[MACRO]", "[MACRO]"])
 
     def test_autolink_literal_data_vs_display_html_and_escaped_lt_warning(self) -> None:
@@ -976,7 +977,7 @@ class TestLinkShorthands(unittest.TestCase):
             """,
         )
         body, console = _parseDoc(src)
-        links = h.findAll("a, bs-link", body)
+        links = findAll("a, bs-link", body)
         self.assertEqual(links[0].bsLt, "foo a <bar>")
         self.assertEqual(links[0].textContent(), "foo a <bar>")
         self.assertEqual(links[1].bsLt, "foo a <bar>")

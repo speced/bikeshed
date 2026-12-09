@@ -22,6 +22,7 @@ from bikeshed.idl.tokenizer import (
     TokenStream,
 )
 from bikeshed.idl.validation import IDLUI, validateIDLConstructs
+from tests.unit.dom_selectors import find, findAll
 
 
 class _CaptureUI:
@@ -868,7 +869,7 @@ interface ScriptIface {
 """
         doc, console = _preprocessSpec(body, extraMeta="Complain About: missing-exposed yes")
         with doc:
-            pre1 = h.find("pre.idl", doc)
+            pre1 = find("pre.idl", doc)
             assert pre1 is not None
             base = h.parseLineNumber(pre1)
             assert base is not None
@@ -923,7 +924,7 @@ dictionary SampleInit {
         self.assertEqual(console, "")
         with doc:
             # attribute-info / dict-member-info filled from AST (including stripped [EnforceRange])
-            dts = h.findAll("#sample-members > dt", doc)
+            dts = findAll("#sample-members > dt", doc)
             sizeInfo = h.outerHTML(dts[0])
             self.assertIn("unsigned long", sizeInfo)
             self.assertIn(", readonly", sizeInfo)
@@ -936,9 +937,9 @@ dictionary SampleInit {
             self.assertIn("defaulting to <code>[]</code>", tagsInfo)
 
             # WebIDL built-in fast path resolves DOMString/boolean to webidl, while <pre class=anchors> overrides byte
-            domStrLink = h.find('pre.idl a[href="https://webidl.spec.whatwg.org/#idl-DOMString"]', doc)
+            domStrLink = find('pre.idl a[href="https://webidl.spec.whatwg.org/#idl-DOMString"]', doc)
             self.assertIsNotNone(domStrLink)
-            byteLink = h.find('pre.idl a[href="https://example.com/custom-byte"]', doc)
+            byteLink = find('pre.idl a[href="https://example.com/custom-byte"]', doc)
             self.assertIsNotNone(byteLink)
 
             # Manual local dfns must not produce duplicate Ref entries in localRefs
@@ -953,13 +954,13 @@ dictionary SampleInit {
             self.assertIn("act(x, flag)", doc.refs.localRefs.refs)
 
             # IDL Index cloned detached with <dfn> -> <a href="#..."> and IDs stripped
-            idlIndex = h.find("#idl-index", doc)
+            idlIndex = find("#idl-index", doc)
             assert idlIndex is not None
             idlIndexPre = idlIndex.nextSiblingElement()
             assert idlIndexPre is not None and idlIndexPre.tag == "pre"
-            self.assertEqual(h.findAll("dfn", idlIndexPre), [])
+            self.assertEqual(findAll("dfn", idlIndexPre), [])
             self.assertEqual(h.findByAttr(idlIndexPre, "id"), [])
-            self.assertIsNotNone(h.find('a[href="#sample"]', idlIndexPre))
+            self.assertIsNotNone(find('a[href="#sample"]', idlIndexPre))
 
             # collectSyntaxHighlightables skips auto-generated IDL <code> descendants
             highlightables = h.collectSyntaxHighlightables(doc.body)
@@ -994,7 +995,7 @@ dictionary SampleInit {
         doc, console = _preprocessSpec(body)
         self.assertEqual(console, "")
         with doc:
-            dts = h.findAll("#members > dt", doc)
+            dts = findAll("#members > dt", doc)
             self.assertIn("custom info", dts[0].textContent())
             self.assertNotIn("unsigned long", dts[0].textContent())
             self.assertIn("of type DOMString", dts[1].textContent())

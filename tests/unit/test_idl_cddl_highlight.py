@@ -12,6 +12,7 @@ from bikeshed.highlight.grammarmanager import (
     HighlightGrammarManager,
     parseGrammarText,
 )
+from tests.unit.dom_selectors import find, findAll
 
 BASE_METADATA = """<pre class=metadata>
 Title: Feature Unit Test
@@ -78,7 +79,7 @@ interface Foo {
         self.assertEqual(console, "")
         with doc:
             for pid in ("p1", "p2", "p3"):
-                pre = h.find(f"#{pid}", doc)
+                pre = find(f"#{pid}", doc)
                 assert pre is not None
                 self.assertEqual(pre.get("data-language"), "webidl")
                 # Highlight-only and example blocks do NOT create <dfn> elements
@@ -114,11 +115,11 @@ namespace FooNamespace {};
 """
         doc, console = _preprocessSpec(body)
         with doc:
-            pLinks = h.find("#links", doc)
+            pLinks = find("#links", doc)
             assert pLinks is not None
             hrefs = [a.get("href") for a in h.findByTag(pLinks, "a")]
             self.assertEqual(hrefs, ["#foo", "#dom-foo-foo", "#dom-foo-or", "#dom-foo-or"])
-            pNs = h.find("#ns", doc)
+            pNs = find("#ns", doc)
             assert pNs is not None
             nsLinks = h.findByTag(pNs, "a")
             self.assertEqual(len(nsLinks), 1)
@@ -139,9 +140,9 @@ namespace FooNamespace {};
         doc, console = _preprocessSpec(body)
         self.assertEqual(console, "")
         with doc:
-            hIface = h.find("#h-iface", doc)
-            d1 = h.find("#d1", doc)
-            d2 = h.find("#d2", doc)
+            hIface = find("#h-iface", doc)
+            d1 = find("#d1", doc)
+            d2 = find("#d2", doc)
             assert hIface is not None and d1 is not None and d2 is not None
             self.assertEqual(h.findByTag(hIface, "code"), [])
             self.assertEqual(len(h.findByTag(d1, "code")), 1)
@@ -164,11 +165,11 @@ interface Foo {
 """
         doc, console = _preprocessSpec(body)
         with doc:
-            pCtors = h.find("#ctors", doc)
+            pCtors = find("#ctors", doc)
             assert pCtors is not None
             ctorLinks = h.findByTag(pCtors, "a")
             self.assertEqual([a.get("href") for a in ctorLinks], ["#dom-foo-foo"] * 4)
-            pBad = h.find("#badarg", doc)
+            pBad = find("#badarg", doc)
             assert pBad is not None
             self.assertEqual(len(h.findByClass(pBad, "link-error")), 1)
         self.assertIn("No 'idl' refs found for 'baz'.", console)
@@ -216,7 +217,7 @@ interface Foo {
         doc, console = _preprocessSpec(body)
         self.assertEqual(console, "")
         with doc:
-            dictDefs = h.find("#dict-defs", doc)
+            dictDefs = find("#dict-defs", doc)
             assert dictDefs is not None
             dts = h.findByTag(dictDefs, "dt")
             self.assertEqual(len(dts), 6)
@@ -226,9 +227,9 @@ interface Foo {
             self.assertEqual(len(h.findByTag(dts[4], "a")), 2)  # record<DOMString, long>
             self.assertEqual(h.findByClass(doc, "link-error"), [])
 
-            argTable = h.find("table.argumentdef", doc)
+            argTable = find("table.argumentdef", doc)
             assert argTable is not None
-            rows = h.findAll("tbody tr", argTable)
+            rows = findAll("tbody tr", argTable)
             self.assertEqual(len(rows), 3)
             # Argument `c` linked Clamp, unsigned long, sequence, record, DOMString, Exposed, Window, Worker, short
             cLinks = [a.textContent() for a in h.findByTag(rows[2], "a")]
@@ -274,9 +275,9 @@ interface Bar {
         doc, console = _preprocessSpec(body)
         self.assertEqual(console, "")
         with doc:
-            barDfn = h.find("#dom-extattrs-bar", doc)
-            bazDfn = h.find("#dom-extattrs-baz", doc)
-            memDfn = h.find("#dom-extdict-member1", doc)
+            barDfn = find("#dom-extattrs-bar", doc)
+            bazDfn = find("#dom-extattrs-baz", doc)
+            memDfn = find("#dom-extdict-member1", doc)
             assert barDfn is not None and bazDfn is not None and memDfn is not None
             # Underlying AST types must strip the [EnforceRange] prefix for attribute-info/dict-member-info
             barMember = doc.widl.findTypedMembers("attribute", "bar", "ExtAttrs")[0]
@@ -288,10 +289,10 @@ interface Bar {
             self.assertEqual(memMember.type.unattributedText, "short")
 
             # MakeFoo is defined externally so IDL links to #dom-foo-makefoo; MakeBar is defined inline in IDL
-            makeFooLink = h.find('a[href="#dom-foo-makefoo"]', doc)
+            makeFooLink = find('a[href="#dom-foo-makefoo"]', doc)
             assert makeFooLink is not None
             self.assertEqual(makeFooLink.get("data-link-type"), "constructor")
-            makeBarDfn = h.find("#dom-bar-makebar", doc)
+            makeBarDfn = find("#dom-bar-makebar", doc)
             assert makeBarDfn is not None
             self.assertEqual(makeBarDfn.get("data-dfn-type"), "constructor")
             self.assertEqual(makeBarDfn.get("data-dfn-for"), "Bar")
@@ -350,7 +351,7 @@ The <dfn method for=FooNamed>item(index)</dfn> uses |index|.
         doc, console = _preprocessSpec(body)
         with doc:
             # idl010: iterable, maplike, setlike link to WebIDL dfns
-            idlPre = h.find("pre.idl", doc)
+            idlPre = find("pre.idl", doc)
             assert idlPre is not None
             linkMap = {a.textContent(): a.get("href") for a in h.findByTag(idlPre, "a")}
             self.assertIn("iterable", linkMap)
@@ -365,7 +366,7 @@ The <dfn method for=FooNamed>item(index)</dfn> uses |index|.
             self.assertEqual(len(getterLinks), 1)
             self.assertEqual(h.findByClass(doc, "link-error"), [])
             # idl012: argumentdef resolves IncFoo/fooMethod(fooArg) despite `IncFoo includes ...`
-            argDfn = h.find("#dom-incfoo-foomethod-fooarg-fooarg", doc)
+            argDfn = find("#dom-incfoo-foomethod-fooarg-fooarg", doc)
             assert argDfn is not None
             self.assertEqual(argDfn.get("data-dfn-type"), "argument")
         self.assertNotIn("LINK ERROR", console)
@@ -470,7 +471,7 @@ warn = [ (dupl: "val"), "dupl" ]
 """
         doc, console = _preprocessSpec(body)
         with doc:
-            pGood = h.find("#good", doc)
+            pGood = find("#good", doc)
             assert pGood is not None
             self.assertEqual(h.findByClass(pGood, "link-error"), [])
             links = h.findByTag(pGood, "a")
@@ -483,12 +484,12 @@ warn = [ (dupl: "val"), "dupl" ]
             self.assertEqual(links[-2].get("href"), "#cddl-key-warn-dupl")
             self.assertEqual(links[-1].get("href"), "#cddl-value-warn-dupl")
 
-            pBad = h.find("#bad", doc)
+            pBad = find("#bad", doc)
             assert pBad is not None
             self.assertEqual(len(h.findByClass(pBad, "link-error")), 2)
 
             # `all` module definition must NOT appear in the generated CDDL index
-            cddlIndex = h.find("#cddl-index", doc)
+            cddlIndex = find("#cddl-index", doc)
             assert cddlIndex is not None
             self.assertNotIn("all =", cddlIndex.textContent())
 
@@ -518,7 +519,7 @@ error = [ "dupl", "dupl" ]
 """
         doc, console = _preprocessSpec(body)
         with doc:
-            pGen = h.find("#gen", doc)
+            pGen = find("#gen", doc)
             assert pGen is not None
             links = h.findByTag(pGen, "a")
             self.assertEqual(
@@ -637,7 +638,7 @@ func<span>ti</span>on f() {
                 "p-override": "rust",
             }
             for eid, lang in expectedLangs.items():
-                el = h.find(f"#{eid}", doc)
+                el = find(f"#{eid}", doc)
                 assert el is not None
                 self.assertTrue(el.hasClass("highlight"), f"#{eid} missing highlight class")
                 self.assertEqual(el.get("data-language"), lang, f"#{eid} wrong data-language")
@@ -646,32 +647,32 @@ func<span>ti</span>on f() {
             # nohighlight blocks must NOT get highlighted; once an outer <pre> is activated,
             # a nested <code nohighlight> cannot override it.
             for eid in ("p-nohl", "p-lang-nohl"):
-                el = h.find(f"#{eid}", doc)
+                el = find(f"#{eid}", doc)
                 assert el is not None
                 self.assertFalse(el.hasClass("highlight"))
                 self.assertFalse(el.hasAttr("nohighlight"))
-            pInner = h.find("#p-inner-nohl", doc)
-            cInner = h.find("#c-inner-nohl", doc)
+            pInner = find("#p-inner-nohl", doc)
+            cInner = find("#c-inner-nohl", doc)
             assert pInner is not None and cInner is not None
             self.assertEqual(pInner.get("data-language"), "javascript")
             self.assertIsNone(cInner.get("data-language"))
 
             # HTML highlighting preserved <wbr>, leading space, and zero-width space
-            cHtml = h.find("#c-html", doc)
+            cHtml = find("#c-html", doc)
             assert cHtml is not None
             self.assertIsNotNone(h.findFirstByTag(cHtml, "wbr"))
             self.assertTrue(cHtml.textContent().startswith(" <ruby>"))
             self.assertIn("\u200b", cHtml.textContent())
 
             # Inline markup inside highlighted code is preserved intact
-            pMarkup = h.find("#p-markup", doc)
+            pMarkup = find("#p-markup", doc)
             assert pMarkup is not None
             self.assertEqual(len(h.findByTag(pMarkup, "span")), 2)
             self.assertEqual(len(h.findByTag(pMarkup, "a")), 1)
             self.assertEqual(len(h.findByTag(pMarkup, "em")), 1)
 
             # Unknown highlight languages emit an error and are left unhighlighted
-            pUnknown = h.find("#p-unknown", doc)
+            pUnknown = find("#p-unknown", doc)
             assert pUnknown is not None
             self.assertFalse(pUnknown.hasClass("highlight"))
             self.assertIsNone(pUnknown.get("data-language"))
@@ -732,7 +733,7 @@ See [=foo=] and ''color: <<length>>''.
         self.assertEqual(console, "")
         with doc:
             for eid in ("p-bs", "p-bikeshed"):
-                el = h.find(f"#{eid}", doc)
+                el = find(f"#{eid}", doc)
                 assert el is not None
                 self.assertTrue(el.hasClass("highlight"))
                 self.assertEqual(el.get("data-language"), "bikeshed")
@@ -766,10 +767,10 @@ See [=foo=] and ''color: <<length>>''.
         doc, console = _preprocessSpec(body, extraMeta="Default Highlight: js")
         self.assertEqual(console, "")
         with doc:
-            pDefNohl = h.find("#p-def-nohl", doc)
-            pDefExplicit = h.find("#p-def-explicit", doc)
-            pDefIdl = h.find("#p-def-idl", doc)
-            pDefIdlExplicit = h.find("#p-def-idl-explicit", doc)
+            pDefNohl = find("#p-def-nohl", doc)
+            pDefExplicit = find("#p-def-explicit", doc)
+            pDefIdl = find("#p-def-idl", doc)
+            pDefIdlExplicit = find("#p-def-idl-explicit", doc)
             assert (
                 pDefNohl is not None
                 and pDefExplicit is not None
@@ -797,7 +798,7 @@ See [=foo=] and ''color: <<length>>''.
 
             # Children of non-activated highlightables (inherited or explicit nohighlight) can opt into highlighting.
             for eid in ("c-opt-in-inherited", "c-opt-in-explicit", "c-inner-opt-in"):
-                el = h.find(f"#{eid}", doc)
+                el = find(f"#{eid}", doc)
                 assert el is not None
                 self.assertTrue(el.hasClass("highlight"), eid)
                 self.assertEqual(el.get("data-language"), "css", eid)
@@ -811,12 +812,12 @@ See [=foo=] and ''color: <<length>>''.
                 "p-activated-nested",
                 "c-outer-hl",
             ):
-                el = h.find(f"#{eid}", doc)
+                el = find(f"#{eid}", doc)
                 assert el is not None
                 self.assertTrue(el.hasClass("highlight"), eid)
                 self.assertEqual(el.get("data-language"), "javascript", eid)
             for eid in ("c-bound-default", "c-bound-pre", "c-bound-nohl", "c-bound-deep", "c-inner-bound"):
-                el = h.find(f"#{eid}", doc)
+                el = find(f"#{eid}", doc)
                 assert el is not None
                 self.assertFalse(el.hasClass("highlight"), eid)
                 self.assertIsNone(el.get("data-language"), eid)
@@ -827,8 +828,8 @@ See [=foo=] and ''color: <<length>>''.
         )
         self.assertEqual(consoleDefaultOff, "")
         with docDefaultOff:
-            pPlain = h.find("#p-plain", docDefaultOff)
-            cOptIn = h.find("#c-opt-in-default", docDefaultOff)
+            pPlain = find("#p-plain", docDefaultOff)
+            cOptIn = find("#c-opt-in-default", docDefaultOff)
             assert pPlain is not None and cOptIn is not None
             self.assertFalse(pPlain.hasClass("highlight"))
             self.assertIsNone(pPlain.get("data-language"))
@@ -851,11 +852,11 @@ class TestPreAndSimpledef(unittest.TestCase):
         doc, console = _preprocessSpec(body)
         self.assertEqual(console, "")
         with doc:
-            p1 = h.find("#p1", doc)
-            p2 = h.find("#p2", doc)
-            p3 = h.find("#p3", doc)
-            p4 = h.find("#p4", doc)
-            p5 = h.find("#p5", doc)
+            p1 = find("#p1", doc)
+            p2 = find("#p2", doc)
+            p3 = find("#p3", doc)
+            p4 = find("#p4", doc)
+            p5 = find("#p5", doc)
             assert p1 is not None and p2 is not None and p3 is not None and p4 is not None and p5 is not None
             self.assertEqual(p1.textContent(), "foo\nbar\n  tab-indented\n    four-space indented\nbaz\n")
             self.assertEqual(p2.textContent(), "Indented element,\ncontent at same level.\n  Further.\nBack.\n")
@@ -872,11 +873,11 @@ class TestPreAndSimpledef(unittest.TestCase):
         doc, console = _preprocessSpec(body, extraMeta="Markup Shorthands: markdown yes")
         self.assertEqual(console, "")
         with doc:
-            opBlock = h.find("#op-block", doc)
-            outerPre = h.find("#outer-pre", doc)
-            innerOp = h.find("#inner-op", doc)
-            inlineP = h.find("#inline-p", doc)
-            opSpan = h.find("#op-span", doc)
+            opBlock = find("#op-block", doc)
+            outerPre = find("#outer-pre", doc)
+            innerOp = find("#inner-op", doc)
+            inlineP = find("#inline-p", doc)
+            opSpan = find("#op-span", doc)
             assert (
                 opBlock is not None
                 and outerPre is not None
@@ -941,12 +942,12 @@ namespace Foo {
         ):
             doc.preprocess()
             self.assertEqual(doc.md.shortname, "xmp-test")
-            xPlain = h.find("#x-plain", doc)
+            xPlain = find("#x-plain", doc)
             assert xPlain is not None
             self.assertEqual(xPlain.tag, "pre")
             self.assertEqual(xPlain.textContent(), "foo\n  tab-indented\n")
-            self.assertIsNotNone(h.find("#namespacedef-foo", doc))
-            self.assertIsNotNone(h.find("#propdef-justify-self", doc))
+            self.assertIsNotNone(find("#namespacedef-foo", doc))
+            self.assertIsNotNone(find("#propdef-justify-self", doc))
         self.assertEqual(buf.getvalue(), "")
 
     def test_simpledef_merging_colon_splitting_html_and_escaping(self) -> None:
@@ -966,7 +967,7 @@ f&amp;o: HTML entities allowed
 """
         doc, console = _preprocessSpec(body)
         with doc:
-            tbl = h.find("table.simpledef", doc)
+            tbl = find("table.simpledef", doc)
             assert tbl is not None
             rows = [(h.findFirstByTag(tr, "th"), h.findFirstByTag(tr, "td")) for tr in h.findByTag(tbl, "tr")]
             pairs = [(th.textContent(), td.textContent()) for th, td in rows if th is not None and td is not None]
