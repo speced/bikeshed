@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from .. import h, t
 from .. import messages as m
+from ..stylescript import DfnPanel, DfnPanelRef, DfnPanelSection
 from ..translate import _t
 
 
@@ -31,28 +32,23 @@ def addDfnPanels(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
             if sectionName is not None:
                 refsFromSection.setdefault(sectionName, []).append(link)
         dfn.addClass("dfn-paneled")
-        sectionsJson = []
+        sections: list[DfnPanelSection] = []
         for text, els in refsFromSection.items():
-            refsJson = []
+            panelRefs: list[DfnPanelRef] = []
             for el in els:
                 refID = el.attrs.get("id") if el.attrs is not None else None
                 if refID is None:
                     refID = f"ref-for-{id}"
                     el.set("id", h.safeID(doc, refID))
-                refsJson.append({"id": refID})
-            sectionsJson.append(
-                {
-                    "refs": refsJson,
-                    "title": text,
-                },
-            )
-        panelsJSON[id] = {
-            "dfnID": id,
-            "url": "#" + h.escapeUrlFrag(id),
-            "dfnText": dfnText,
-            "refSections": sectionsJson,
-            "external": False,
-        }
+                panelRefs.append(DfnPanelRef(id=refID))
+            sections.append(DfnPanelSection(title=text, refs=panelRefs))
+        panelsJSON[id] = DfnPanel(
+            dfnID=id,
+            url="#" + h.escapeUrlFrag(id),
+            dfnText=dfnText,
+            refSections=sections,
+            external=False,
+        )
 
 
 def addExternalDfnPanel(termEl: t.ElementT, ref: t.Ref, doc: t.SpecT) -> None:
@@ -93,31 +89,22 @@ def addExternalDfnPanel(termEl: t.ElementT, ref: t.Ref, doc: t.SpecT) -> None:
         m.warn(f"An external reference index entry ended up without an ID:\n{ref}")
         return
     termText = termEl.textContent()
-    sectionsJson = []
+    sections: list[DfnPanelSection] = []
     counter = 0
     for text, els in refsFromSection.items():
-        refsJson = []
+        panelRefs: list[DfnPanelRef] = []
         for el in els:
             linkID = el.get("id")
             if linkID is None:
                 linkID = h.uniqueID("external-link", ref.url, termID) + str(counter)
                 counter += 1
                 el.set("id", h.safeID(doc, linkID))
-            refsJson.append(
-                {
-                    "id": linkID,
-                },
-            )
-        sectionsJson.append(
-            {
-                "refs": refsJson,
-                "title": text,
-            },
-        )
-    panelsJSON[termID] = {
-        "dfnID": termID,
-        "url": ref.url,
-        "dfnText": termText,
-        "refSections": sectionsJson,
-        "external": True,
-    }
+            panelRefs.append(DfnPanelRef(id=linkID))
+        sections.append(DfnPanelSection(title=text, refs=panelRefs))
+    panelsJSON[termID] = DfnPanel(
+        dfnID=termID,
+        url=ref.url,
+        dfnText=termText,
+        refSections=sections,
+        external=True,
+    )

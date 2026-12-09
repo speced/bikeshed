@@ -1,1 +1,15 @@
-from .manager import JCManager, Library, Script, Style
+from .manager import (
+    DfnPanel,
+    DfnPanelData,
+    DfnPanelRef,
+    DfnPanelSection,
+    HighlightGrammarsData,
+    JCManager,
+    Library,
+    LinkTitleData,
+    RefsData,
+    Script,
+    ScriptData,
+    Style,
+    WptData,
+)

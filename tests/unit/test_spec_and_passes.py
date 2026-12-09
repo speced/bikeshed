@@ -12,13 +12,14 @@ import textwrap
 import unittest
 from unittest import mock
 
-from bikeshed import InputSource, Spec, config, constants, dfns, h, publish, railroadparser, retrieve, test
+from bikeshed import InputSource, Spec, config, constants, dfns, h, publish, railroadparser, retrieve, stylescript, test
 from bikeshed import messages as m
 from bikeshed.h.dom import E
 from bikeshed.h.index import DocumentIndex
 from bikeshed.h.tree import Element
 from bikeshed.idl.queries import IDLParser
 from bikeshed.lint.accidental2119 import accidental2119
+from bikeshed.refs import Ref
 from bikeshed.Spec import BuildOptions
 
 MINIMAL_SPEC = """<pre class='metadata'>
@@ -731,6 +732,61 @@ UnknownCmd: foo
         self.assertRegex(console, r"LINE \d+:\d+: Multiple declarations of the 'dup' algorithm\.")
         self.assertRegex(console, r"LINE \d+: <pre class=anchors> anchor was defined with a local link '#local'\.")
         self.assertRegex(console, r"LINE \d+:\d+: Line 1 doesn't contain a valid railroad-diagram command\.")
+
+
+class TestTypedScriptData(unittest.TestCase):
+    def test_insertable_and_serialization(self) -> None:
+        allowAll = config.BoolSet(default=True)
+        jc = stylescript.JCManager()
+
+        jc.addSyntaxHighlighting(grammars={})
+        self.assertFalse(jc.scripts["microlighter"].insertable(allowAll))
+        jc.addSyntaxHighlighting(grammars={"demo": {"scopeName": "source.demo"}})
+        self.assertTrue(jc.scripts["microlighter"].insertable(allowAll))
+        self.assertIn(
+            'let highlightGrammars = {\n"demo": {"scopeName":"source.demo"},\n};',
+            jc.scripts["microlighter"].toElement().textContent(),
+        )
+
+        refsMap = jc.addRefHints()
+        self.assertFalse(jc.scripts["ref-hints"].insertable(allowAll))
+        refsMap["#foo"] = Ref("foo", type="dfn", spec="s", shortname="s", level="", status="local", url="#foo")
+        self.assertTrue(jc.scripts["ref-hints"].insertable(allowAll))
+        self.assertIn(
+            '"#foo": {"displayText":"foo","export":true,"for_":[],"level":"","normative":true,"shortname":"s","spec":"s","status":"local","text":"foo","type":"dfn","url":"#foo"},',
+            jc.scripts["ref-hints"].toElement().textContent(),
+        )
+
+        titles = jc.addLinkTitles()
+        self.assertFalse(jc.scripts["link-titles"].insertable(allowAll))
+        titles["#b"] = "Expands to: </script>"
+        titles["#a"] = "Expands to: alpha"
+        self.assertTrue(jc.scripts["link-titles"].insertable(allowAll))
+        self.assertIn(
+            'let linkTitleData = {\n"#a": "Expands to: alpha",\n"#b": "Expands to: \\u003c/script>",\n};',
+            jc.scripts["link-titles"].toElement().textContent(),
+        )
+
+        jc.addWpt([])
+        self.assertFalse(jc.scripts["wpt"].insertable(allowAll))
+        jc.addWpt(["b.html", "a.html", "a.html"])
+        self.assertTrue(jc.scripts["wpt"].insertable(allowAll))
+        self.assertIn('let wptData = {\n"paths": ["a.html","b.html"],\n};', jc.scripts["wpt"].toElement().textContent())
+
+        panels = jc.addDfnPanels()
+        self.assertFalse(jc.scripts["dfn-panel"].insertable(allowAll))
+        panels["foo"] = stylescript.DfnPanel(
+            dfnID="foo",
+            url="#foo",
+            dfnText="foo",
+            refSections=[stylescript.DfnPanelSection(title="1. Intro", refs=[stylescript.DfnPanelRef(id="ref-1")])],
+            external=False,
+        )
+        self.assertTrue(jc.scripts["dfn-panel"].insertable(allowAll))
+        self.assertIn(
+            '"foo": {"dfnID":"foo","dfnText":"foo","external":false,"refSections":[{"refs":[{"id":"ref-1"}],"title":"1. Intro"}],"url":"#foo"},',
+            jc.scripts["dfn-panel"].toElement().textContent(),
+        )
 
 
 if __name__ == "__main__":

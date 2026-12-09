@@ -10,6 +10,78 @@ from .. import config, h, t
 from .. import messages as m
 
 
+@dataclasses.dataclass(slots=True)
+class DfnPanelRef:
+    id: str
+
+
+@dataclasses.dataclass(slots=True)
+class DfnPanelSection:
+    title: str
+    refs: list[DfnPanelRef]
+
+
+@dataclasses.dataclass(slots=True)
+class DfnPanel:
+    dfnID: str
+    url: str
+    dfnText: str
+    refSections: list[DfnPanelSection]
+    external: bool
+
+    def toJson(self) -> dict[str, t.Any]:
+        return {
+            "dfnID": self.dfnID,
+            "url": self.url,
+            "dfnText": self.dfnText,
+            "refSections": [{"refs": [{"id": r.id} for r in s.refs], "title": s.title} for s in self.refSections],
+            "external": self.external,
+        }
+
+
+@dataclasses.dataclass(slots=True)
+class HighlightGrammarsData:
+    grammars: dict[str, dict[str, t.Any]] = dataclasses.field(default_factory=dict)
+
+    def __bool__(self) -> bool:
+        return bool(self.grammars)
+
+
+@dataclasses.dataclass(slots=True)
+class RefsData:
+    refs: dict[str, t.RefT] = dataclasses.field(default_factory=dict)
+
+    def __bool__(self) -> bool:
+        return bool(self.refs)
+
+
+@dataclasses.dataclass(slots=True)
+class LinkTitleData:
+    titles: dict[str, str] = dataclasses.field(default_factory=dict)
+
+    def __bool__(self) -> bool:
+        return bool(self.titles)
+
+
+@dataclasses.dataclass(slots=True)
+class WptData:
+    paths: list[str] = dataclasses.field(default_factory=list)
+
+    def __bool__(self) -> bool:
+        return bool(self.paths)
+
+
+@dataclasses.dataclass(slots=True)
+class DfnPanelData:
+    panels: dict[str, DfnPanel] = dataclasses.field(default_factory=dict)
+
+    def __bool__(self) -> bool:
+        return bool(self.panels)
+
+
+type ScriptData = HighlightGrammarsData | RefsData | LinkTitleData | WptData | DfnPanelData
+
+
 @dataclasses.dataclass
 class JCManager:
     styles: dict[str, Style] = dataclasses.field(default_factory=dict)
@@ -92,14 +164,19 @@ class JCManager:
     def addDomintro(self) -> None:
         self._addCSS("domintro")
 
-    def addSyntaxHighlighting(self, theme: str = "monokai", grammars: dict[str, t.Any] | None = None) -> Script:
+    def addSyntaxHighlighting(
+        self,
+        theme: str = "monokai",
+        grammars: dict[str, dict[str, t.Any]] | None = None,
+    ) -> Script:
         script = self._addJS("microlighter", "highlight")
         if not script.styles and theme != "none":
             script.styles = [Style(f"syntax-theme-{theme}", Path(config.scriptPath(f"highlight/themes/{theme}.css")))]
-        if not script.data:
-            script.data = ("highlightGrammars", {})
+        if script.data is None:
+            script.data = HighlightGrammarsData()
+        assert isinstance(script.data, HighlightGrammarsData)
         if grammars:
-            script.data[1].update(grammars)
+            script.data.grammars.update(grammars)
         return script
 
     def addLineNumbers(self) -> None:
@@ -124,21 +201,23 @@ class JCManager:
                 ),
             ]
 
-    def addRefHints(self) -> dict[str, t.Any]:
+    def addRefHints(self) -> dict[str, t.RefT]:
         script = self._addJS("ref-hints", "refs")
         if not script.styles:
             script.styles = [Style("ref-hints", Path(config.scriptPath("refs/ref-hints.css")))]
         if "dom-helper" not in script.libraries:
             script.libraries["dom-helper"] = Library("dom-helper", Path(config.scriptPath("stylescript/dom-helper.js")))
-        if not script.data:
-            script.data = ("refsData", {})
-        return script.data[1]
+        if script.data is None:
+            script.data = RefsData()
+        assert isinstance(script.data, RefsData)
+        return script.data.refs
 
-    def addLinkTitles(self) -> dict[str, t.Any]:
+    def addLinkTitles(self) -> dict[str, str]:
         script = self._addJS("link-titles")
-        if not script.data:
-            script.data = ("linkTitleData", {})
-        return script.data[1]
+        if script.data is None:
+            script.data = LinkTitleData()
+        assert isinstance(script.data, LinkTitleData)
+        return script.data.titles
 
     def addCDDLHighlighting(self) -> None:
         self._addCSS("cddl-highlighting")
@@ -158,20 +237,22 @@ class JCManager:
             script.styles = [Style("wpt", Path(config.scriptPath("wpt/wpt.css")))]
         if "dom-helper" not in script.libraries:
             script.libraries["dom-helper"] = Library("dom-helper", Path(config.scriptPath("stylescript/dom-helper.js")))
-        if not script.data:
-            script.data = ("wptData", {"paths": []})
+        if script.data is None:
+            script.data = WptData()
+        assert isinstance(script.data, WptData)
         if paths:
-            script.data[1]["paths"] = sorted(set(script.data[1]["paths"] + paths))
+            script.data.paths = sorted(set(script.data.paths + paths))
 
-    def addDfnPanels(self) -> dict[str, t.Any]:
+    def addDfnPanels(self) -> dict[str, DfnPanel]:
         script = self._addJS("dfn-panel", "dfnpanels")
         if not script.styles:
             script.styles = [Style("dfn-panel", Path(config.scriptPath("dfnpanels/dfn-panel.css")))]
         if "dom-helper" not in script.libraries:
             script.libraries["dom-helper"] = Library("dom-helper", Path(config.scriptPath("stylescript/dom-helper.js")))
-        if not script.data:
-            script.data = ("dfnPanelData", {})
-        return script.data[1]
+        if script.data is None:
+            script.data = DfnPanelData()
+        assert isinstance(script.data, DfnPanelData)
+        return script.data.panels
 
 
 @dataclasses.dataclass
@@ -192,23 +273,19 @@ class Script(JCResource):
     path: Path
     libraries: dict[str, Library] = dataclasses.field(default_factory=dict)
     styles: list[Style] = dataclasses.field(default_factory=list)
-    data: tuple[str, dict[str, t.Any]] | None = None
+    data: ScriptData | None = None
 
     def insertable(self, allowList: t.BoolSet) -> bool:
         if f"script-{self.name}" not in allowList:
             return False
-        if self.data is None:
-            return True
-        if self.data[1]:
-            return True
-        return False
+        return self.data is None or bool(self.data)
 
     def toElement(self) -> t.ElementT:
         text = f'/* Boilerplate: script-{self.name} */\n"use strict";\n{{\n'
-        if self.data:
-            text += f"let {self.data[0]} = {{\n"
-            for key, val in sorted(self.data[1].items()):
-                jsonVal = val.__json__() if hasattr(val, "__json__") else val
+        if self.data is not None:
+            varName, entries = _serializeScriptData(self.data)
+            text += f"let {varName} = {{\n"
+            for key, jsonVal in entries:
                 jsonStr = scriptEscapeRe.sub(
                     r"\\u003c",
                     json.dumps(jsonVal, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
@@ -221,6 +298,20 @@ class Script(JCResource):
             text += "\n"
         text += "}\n"
         return h.E.script(text)
+
+
+def _serializeScriptData(data: ScriptData) -> tuple[str, list[tuple[str, t.Any]]]:
+    match data:
+        case HighlightGrammarsData(grammars=grammars):
+            return ("highlightGrammars", [(k, grammars[k]) for k in sorted(grammars)])
+        case RefsData(refs=refs):
+            return ("refsData", [(k, refs[k].__json__()) for k in sorted(refs)])
+        case LinkTitleData(titles=titles):
+            return ("linkTitleData", [(k, titles[k]) for k in sorted(titles)])
+        case WptData(paths=paths):
+            return ("wptData", [("paths", paths)])
+        case DfnPanelData(panels=panels):
+            return ("dfnPanelData", [(k, panels[k].toJson()) for k in sorted(panels)])
 
 
 @dataclasses.dataclass
