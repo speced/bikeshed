@@ -31,14 +31,18 @@ def handleUpdate(options: argparse.Namespace) -> None:
 def handleSpec(options: argparse.Namespace, extras: list[str]) -> None:
     """Execute `bikeshed spec` to compile a specification document."""
     import gc
+    import io
 
     from .. import metadata, retrieve
     from ..Spec import BuildOptions, Spec
 
     testing = options.testing
     fileRequester = retrieve.DataFileRequester(fileType="readonly") if testing else None
-    if testing and options.errorLevel is None:
-        m.state.dieOn = "nothing"
+    if testing:
+        if options.errorLevel is None:
+            m.state.dieOn = "nothing"
+        if isinstance(m.state.fh, io.TextIOWrapper):
+            m.state.fh.reconfigure(encoding="utf-8", newline="\n")
 
     # Avoid ~50ms of cyclic GC pauses during one-shot builds; `Spec.__exit__` breaks DOM/Spec cycles.
     gcWasEnabled = gc.isenabled()
