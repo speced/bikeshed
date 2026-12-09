@@ -18,7 +18,7 @@ if t.TYPE_CHECKING:
     from .result import ResultT
 
 _METADATA_SCAN_RE = re.compile(
-    r"<!--|<(?P<tag>pre|xmp|script|style|h1)(?=[\t\n\x0c />])|^[ \t]*(?:`{3,}|~{3,})",
+    r"<!--|<(?P<tag>pre|xmp|script|style|h1)[\t\n\x0c />]|^[ \t]*(?:`{3,}|~{3,})",
     re.I | re.M,
 )
 _H1_LINE_RE = re.compile(r"<h1[^>]*>(.*?)</h1>", re.I)
@@ -126,12 +126,12 @@ def extractMetadata(text: str, config: ParseConfig | None = None) -> ExtractedMe
                         result.h1Line = s.line(pos)
                         i = h1Match.end()
                         continue
-                i = match.end()
+                i = match.end("tag")
                 continue
 
             startTag, tagEnd, _ = html.parseStartTag(s, pos)
             if not isinstance(startTag, StartTag):
-                i = tagEnd if startTag is not None else match.end()
+                i = tagEnd if startTag is not None else match.end("tag")
                 continue
 
             if tagLower in ("pre", "xmp") and isMetadataBlock(startTag) and pos == s.currentLineStart(pos):

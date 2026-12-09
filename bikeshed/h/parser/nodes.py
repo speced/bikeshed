@@ -18,8 +18,26 @@ TagNodeT: t.TypeAlias = "StartTag | EndTag | SelfClosedTag | RawElement | SafeEl
 
 _APOS_START_WORD_RE = re.compile(r"'\w")
 _APOS_WORD_CHAR_RE = re.compile(r"\w")
-_APOS_IN_WORD_RE = re.compile(r"(?<=\w)'(?=\w)")
 _APOS_START_SPACE_RE = re.compile(r"'\s")
+
+
+def _replaceWordApostrophes(text: str) -> str:
+    """Replace ASCII apostrophes flanked by word characters with curly right single quotes."""
+    parts: list[str] = []
+    start = 0
+    length = len(text)
+    idx = text.find("'")
+    while idx != -1:
+        if 0 < idx < length - 1 and _APOS_WORD_CHAR_RE.match(text, idx - 1) and _APOS_WORD_CHAR_RE.match(text, idx + 1):
+            parts.append(text[start:idx])
+            parts.append("’")
+            start = idx + 1
+        idx = text.find("'", idx + 1)
+    if not parts:
+        return text
+    parts.append(text[start:])
+    return "".join(parts)
+
 
 _NAMED_ESCAPES: dict[str, str] = {
     "lt": "<",
@@ -290,7 +308,7 @@ class RawText(Text):
             ):
                 self.text = "’" + self.text[1:]
         if "'" in self.text:
-            self.text = _APOS_IN_WORD_RE.sub("’", self.text)
+            self.text = _replaceWordApostrophes(self.text)
         return self
 
 

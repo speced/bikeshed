@@ -22,12 +22,12 @@ if t.TYPE_CHECKING:
 BRACKET_AUTOLINK_CHARS = "=$:[]^"
 
 # Leading `:?` handles HTTP/2 pseudo-headers like `[: :authority :]` / `[::authority:]`.
-AUTOLINK_HEADER_RE = re.compile(r":?.*?(?=\||:])", flags=re.DOTALL)
+AUTOLINK_HEADER_RE = re.compile(r"(:?[^|:]*)[|:]")
 SHORTHAND_VARIABLE_RE = re.compile(r"\|(\w(?:[\w\s-]*\w)?)\|")
 
 _LINK_HTML_ESCAPE_RE = re.compile(r"&[\w\d#]+;")
 
-AUTOLINK_BIBLIO_RE = re.compile(r"(!?)([\w.+-]+)((?:\s+\w+)*)(?=\||\]\])")
+AUTOLINK_BIBLIO_RE = re.compile(r"(!?)([\w.+-]+)((?:\s+\w+)*)")
 AUTOLINK_SECTION_RE = re.compile(
     r"""
     ([\w.+-]+)?                           # optional spec name
@@ -35,7 +35,6 @@ AUTOLINK_SECTION_RE = re.compile(
         ((?:\/[\w.+-]*)?(?:\#[\w.+-]+)) | # /page#heading
         (\/[\w.+-]+)                      # /page only
     )
-    (?=\||\]\])
     """,
     re.X,
 )
@@ -73,14 +72,15 @@ def _parseLinkTarget(
             )
             return None
     else:
-        match, innerEnd, _ = s.searchRe(innerStart, infoRe)
-        if match is None or match[0].count("\n") > 1:
+        match = infoRe.match(s.chars, innerStart)
+        innerText = "" if match is None else match.group(1)
+        if match is None or innerText.count("\n") > 1:
             m.die(
                 f"{startSigil}...{endSigil} autolink was opened, but couldn't find {endSigil} or | on the same or next line. Either close your autolink, or escape the initial {startSigil[0]} as &bs{startSigil[0]};",
                 lineNum=s.loc(start),
             )
             return None
-        innerText = match[0]
+        innerEnd = match.end(1)
 
     if s.config.macrosInAutolinks and "[" in innerText:
         lt = replaceMacrosInText(
@@ -576,7 +576,7 @@ def parseAutolinkBiblioSection(
 def parseBiblioInner(s: Stream, innerStart: int) -> ResultT[_BiblioSectionTarget]:
     """Parse the body of a `[[!SPEC modifiers]]` bibliography autolink, returning `_BiblioSectionTarget(startTag, visibleText)`."""
     match, innerEnd, _ = s.matchRe(innerStart, AUTOLINK_BIBLIO_RE)
-    if not match:
+    if not match or not (s.chars.startswith("|", innerEnd) or s.chars.startswith("]]", innerEnd)):
         return Err(innerStart)
 
     nodeStart = innerStart - 2
@@ -638,7 +638,7 @@ def parseSectionInner(s: Stream, innerStart: int) -> ResultT[_BiblioSectionTarge
     """Parse the body of a local (`[[#sec]]`) or foreign (`[[SPEC/page#sec]]`) section autolink."""
     nodeStart = innerStart - 2
     match, innerEnd, _ = s.matchRe(innerStart, AUTOLINK_SECTION_RE)
-    if not match:
+    if not match or not (s.chars.startswith("|", innerEnd) or s.chars.startswith("]]", innerEnd)):
         return Err(innerStart)
 
     spec, section, justPage = match.groups()

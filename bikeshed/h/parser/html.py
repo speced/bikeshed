@@ -40,7 +40,7 @@ _MIN_NON_ASCII_NAME_CHAR = "\xb7"
 _TAG_PEEK_FOLLOW_CHARS = frozenset(" \t\n\x0c>/[")
 _UNQUOTED_ATTR_STOP_RE = re.compile(r"[\t\n\x0c >\"'<`&]")
 _COMMENT_END_RE = re.compile(r"--(!?)>")
-_SVG_DOCTYPE_RE = re.compile(r"\s+svg(?![\w-])", re.I)
+_SVG_DOCTYPE_RE = re.compile(r"\s+svg(?:$|[^\w-])", re.I)
 _DATABLOCK_PRE_STOP_RE = re.compile(r"</pre>|&")
 
 

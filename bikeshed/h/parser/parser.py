@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-
 from ... import messages as m
 from ... import t
 from .. import elements
@@ -34,8 +32,6 @@ from .stream import Stream
 if t.TYPE_CHECKING:
     from .result import OkT, ResultT
     from .stream import MacroNodesCallback
-
-emdashRe = re.compile(r"(?:(?<!-)(—|--))\n\s*(?=\S)")
 
 
 def parseInlineNodes(
@@ -428,11 +424,16 @@ def parseNode(
         return Err(start)
 
     if first1 in ("-", "—"):
-        if (first1 == "-" and chars[start : start + 3] == "--\n") or (
-            first1 == "—" and chars[start : start + 2] == "—\n"
-        ):
-            match, i, _ = s.matchRe(start, emdashRe)
-            if match is not None:
+        dashLen = 0
+        if first1 == "-" and chars[start : start + 3] == "--\n":
+            dashLen = 2
+        elif first1 == "—" and chars[start : start + 2] == "—\n":
+            dashLen = 1
+        if dashLen and (start == 0 or chars[start - 1] != "-"):
+            i = start + dashLen + 1
+            while i < length and chars[i].isspace():
+                i += 1
+            if i < length:
                 return Ok(RawText.fromStream(s, start, i, "—\u200b"), i)
         return Err(start)
 

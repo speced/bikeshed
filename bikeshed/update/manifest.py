@@ -18,8 +18,8 @@ if t.TYPE_CHECKING:
 CURRENT_VERSION: t.Final[int] = 1
 
 _MANIFEST_FIRST_LINE_RE = re.compile(r"^manifest\s+(?P<props>.*?)(?P<brace>\s*\{)?\s*$")
-_MANIFEST_VERSION_RE = re.compile(r"(?:^|\s)version=(\d+(?:\.\d+)?)(?=\s|$)")
-_MANIFEST_UPDATED_RE = re.compile(r'(?:^|\s)updated=\(date-time\)"([^"]+)"(?=\s|$)')
+_MANIFEST_VERSION_RE = re.compile(r"(?:^|\s)version=(\d+(?:\.\d+)?)(?:\s|$)")
+_MANIFEST_UPDATED_RE = re.compile(r'(?:^|\s)updated=\(date-time\)"([^"]+)"(?:\s|$)')
 
 
 def _parseVersion(raw: object) -> int | None:

@@ -28,7 +28,7 @@ MACRO_RE = re.compile(rf"({_MACRO_NAME_PAT})(\??)\]")
 MACRO_ATTRIBUTE_RE = re.compile(rf"([\[\\]?)\[({_MACRO_NAME_PAT})(\??)\]")
 
 _BS_MACRO_SCAN_RE = re.compile(
-    r"<!--|<(?P<tag>[a-zA-Z][a-zA-Z0-9._-]*)(?=[\t\n\x0c />])|</bs-macro>|^[ \t]*(?P<fence>`{3,}|~{3,})",
+    r"<!--|<(?P<tag>[a-zA-Z][a-zA-Z0-9._-]*)[\t\n\x0c />]|</bs-macro>|^[ \t]*(?P<fence>`{3,}|~{3,})",
     re.I | re.M,
 )
 _BS_MACRO_RAW_CLOSE_RES: dict[str, t.Pattern] = {tag: re.compile(rf"</{tag}>", re.I) for tag in elements.RAW_ELEMENTS}
@@ -401,7 +401,7 @@ def _skipOpaqueTagInScan(chars: str, length: int, start: int, tagName: str) -> i
         return closeMatch.end() if closeMatch is not None else start
     scanRe = _BS_MACRO_OPAQUE_SCAN_RES.get(tagName)
     if scanRe is None:
-        scanRe = re.compile(rf"<!--|<(/?){re.escape(tagName)}(?=[\t\n\x0c />])", re.I)
+        scanRe = re.compile(rf"<!--|<(/?)({re.escape(tagName)})[\t\n\x0c />]", re.I)
         _BS_MACRO_OPAQUE_SCAN_RES[tagName] = scanRe
     depth = 1
     pos = start
@@ -415,7 +415,7 @@ def _skipOpaqueTagInScan(chars: str, length: int, start: int, tagName: str) -> i
                 return start
             pos = endComment + 3
         elif match.group(1):
-            gt = chars.find(">", match.end())
+            gt = chars.find(">", match.end(2))
             if gt == -1:
                 return start
             depth -= 1
@@ -423,7 +423,7 @@ def _skipOpaqueTagInScan(chars: str, length: int, start: int, tagName: str) -> i
             if depth == 0:
                 return pos
         else:
-            afterGt, isSelfClosed, _ = _scanTagEndAndOpaqueAttr(chars, length, match.end())
+            afterGt, isSelfClosed, _ = _scanTagEndAndOpaqueAttr(chars, length, match.end(2))
             if not isSelfClosed:
                 depth += 1
             pos = afterGt
@@ -457,7 +457,7 @@ def parseBsMacroToEnd(s: Stream, start: int, startTag: StartTag) -> ResultT[str]
             pos = _skipFencedCodeBlockInScan(chars, length, fence, match.end())
         else:
             tagName = match.group("tag").lower()
-            afterGt, isSelfClosed, hasOpaqueAttr = _scanTagEndAndOpaqueAttr(chars, length, match.end())
+            afterGt, isSelfClosed, hasOpaqueAttr = _scanTagEndAndOpaqueAttr(chars, length, match.end("tag"))
             if tagName == "bs-macro":
                 if not isSelfClosed:
                     depth += 1

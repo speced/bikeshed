@@ -121,7 +121,6 @@ def simplifyText(text: str) -> str:
 
 
 _WS_RE = re.compile(r"\s+")
-_FOR_SPLIT_RE = re.compile(r",(?![^()]*\))")
 
 
 @t.overload
@@ -141,7 +140,7 @@ def splitForValues(forValues: str | None) -> list[str] | None:
     if forValues is None:
         return None
     # Fast path for the common case (a single normalized ASCII `for` value like "Window" or "color"):
-    # avoids regex substitution (`_WS_RE`) and splitting (`_FOR_SPLIT_RE`) on every autolink/dfn.
+    # avoids regex substitution (`_WS_RE`) and splitting on every autolink/dfn.
     if (
         forValues
         and "," not in forValues
@@ -161,7 +160,23 @@ def splitForValues(forValues: str | None) -> list[str] | None:
         return []
     if "," not in forValues:
         return [forValues]
-    return [val for value in _FOR_SPLIT_RE.split(forValues) if (val := value.strip())]
+    if "(" not in forValues:
+        return [val for value in forValues.split(",") if (val := value.strip())]
+    parts: list[str] = []
+    start = 0
+    parenDepth = 0
+    for idx, ch in enumerate(forValues):
+        if ch == "(":
+            parenDepth += 1
+        elif ch == ")" and parenDepth > 0:
+            parenDepth -= 1
+        elif ch == "," and parenDepth == 0:
+            if val := forValues[start:idx].strip():
+                parts.append(val)
+            start = idx + 1
+    if val := forValues[start:].strip():
+        parts.append(val)
+    return parts
 
 
 SCRIPT_PATH_BASE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))

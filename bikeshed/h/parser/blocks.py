@@ -56,13 +56,13 @@ _EMPTY_PARENT_CONTEXT = ParentContext(None, None)
 
 _EQUALS_LINE_RE = re.compile(r"={3,}[ \t]*$")
 _DASH_LINE_RE = re.compile(r"-{3,}[ \t]*$")
-_HEADING_START_RE = re.compile(r"(#{1,5})[ \t]+(?=\S)")
+_HEADING_START_RE = re.compile(r"(#{1,5})[ \t]+")
 _HEADING_ID_RE = re.compile(r"[ \t]*\{#([^ }]+)\}$")
 _HEADING_CLOSING_HASHES_RE = re.compile(r"([ \t]*)(#+)$")
 _MULTILINE_HEADING_ID_RE = re.compile(r"\s*\{\s*#([^ }]+)\s*\}\s*$")
 _NOTE_START_RE = re.compile(r"(note[:,])(\s*)(.*)", re.I)
 _ISSUE_PAREN_START_RE = re.compile(r"issue\(([^)]+)\):(.*)", re.I)
-_BLOCK_MATH_DISPLAY_RE = re.compile(r"""(?<![\w._:-])display\s*=\s*(?:"block"|'block'|block(?:\s|>|/|$))""", re.I)
+_BLOCK_MATH_DISPLAY_RE = re.compile(r"""(?:^|[^\w._:-])display\s*=\s*(?:"block"|'block'|block(?:\s|>|/|$))""", re.I)
 _RAW_BLOCK_START_CHARS = frozenset("=-#*_+:>0123456789")
 _LIST_ITEM_START_CHARS = frozenset("*+-:0123456789")
 
@@ -231,7 +231,12 @@ def matchRawBlockStart(
         return "equals-line", None
     if ch == "-" and _DASH_LINE_RE.match(chars, cStart, lineEnd):
         return "dash-line", None
-    if ch == "#" and (match := _HEADING_START_RE.match(chars, cStart, lineEnd)):
+    if (
+        ch == "#"
+        and (match := _HEADING_START_RE.match(chars, cStart, lineEnd))
+        and match.end() < lineEnd
+        and not chars[match.end()].isspace()
+    ):
         return "heading", match
     if ch in ("*", "-", "_") and lists.RULE_RE.match(chars, cStart, lineEnd):
         return "rule", None

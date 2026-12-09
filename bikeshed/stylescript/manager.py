@@ -287,7 +287,7 @@ class Script(JCResource):
             text += f"let {varName} = {{\n"
             for key, jsonVal in entries:
                 jsonStr = scriptEscapeRe.sub(
-                    r"\\u003c",
+                    r"\\u003c\1",
                     json.dumps(jsonVal, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
                 )
                 text += f'"{key}": {jsonStr},\n'
@@ -345,7 +345,7 @@ class Style(JCResource):
         return h.E.style(f"/* Boilerplate: style-{self.name} */\n{sheet}")
 
 
-scriptEscapeRe = re.compile(r"<(?=!--|/?script)", re.IGNORECASE)
+scriptEscapeRe = re.compile(r"<(!--|/?script)", re.IGNORECASE)
 
 darkModeRe = re.compile(
     r"""

@@ -17,7 +17,7 @@ def replaceComments(font: Font, inputFilename: str | None = None, outputFilename
     i = 0
     while i < len(lines):
         line = lines[i]
-        match = re.match(r"\s*<!--\s*Big Text:\s*((?:(?!-->).)*)", line)
+        match = re.match(r"\s*<!--\s*Big Text:\s*", line)
         if not match:
             i += 1
             continue
@@ -29,8 +29,11 @@ def replaceComments(font: Font, inputFilename: str | None = None, outputFilename
             m.die("Big Text comments must be the only thing on their line(s).", lineNum=endLineI)
             i = endLineI + 1
             continue
-        textToEmbiggen = match.group(1).strip()
-        newtext = [match.group(0) + "\n", "\n", *font.write(textToEmbiggen), "-->\n"]
+        lineBody = line[:-1] if line.endswith("\n") else line
+        closeIdx = lineBody.find("-->", match.end())
+        headerEnd = len(lineBody) if closeIdx == -1 else closeIdx
+        textToEmbiggen = lineBody[match.end() : headerEnd].strip()
+        newtext = [lineBody[:headerEnd] + "\n", "\n", *font.write(textToEmbiggen), "-->\n"]
         replacements.append((i, endLineI, newtext))
         i = endLineI + 1
     for i, endI, newLines in reversed(replacements):
