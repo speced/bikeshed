@@ -1005,8 +1005,8 @@ class TestCGRedesign(unittest.TestCase):
 
     def _makeDoc(self, statusName: str = "CG-LIVING", groupName: str = "WICG") -> tuple[object, Element, Element]:
         org = doctypes.Org("W3C")
-        group = doctypes.Group(groupName, privSec=False, org=org, type="cg")
-        status = doctypes.Status(statusName, statusName, org=org)
+        group = doctypes.Group(groupName, privSec=False, orgName=org.name, type="cg")
+        status = doctypes.Status(statusName, statusName, orgName=org.name)
         dt = doctypes.Doctype(org=org, group=group, status=status)
 
         root = Element("html")

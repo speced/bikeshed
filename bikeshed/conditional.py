@@ -70,7 +70,7 @@ def processConditionals(doc: t.SpecT, container: t.ElementT | None = None) -> No
 def evalConditions(doc: t.SpecT, el: t.ElementT, conditionString: str) -> t.Generator[bool, None, None]:
     for cond in parseConditions(conditionString, el):
         if cond.type == "status":
-            yield doc.doctype.status.looselyMatch(cond.value)
+            yield doc.doctype.status is not None and doc.doctype.status.looselyMatch(cond.value)
         elif cond.type == "text macro":
             yield cond.value in doc.macros
         elif cond.type == "boilerplate":

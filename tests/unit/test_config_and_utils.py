@@ -458,8 +458,8 @@ org "W3C" {
             mgr1 = fetchDoctypes(req)
             self.assertTrue(os.path.isfile(cachePath))
             self.assertIn("LS", mgr1.genericStatuses)
-            self.assertIs(mgr1.genericStatuses["LS"].org, doctypes.NIL_ORG)
-            self.assertIs(mgr1.orgs["W3C"].groups["CSSWG"].org, mgr1.orgs["W3C"])
+            self.assertIsNone(mgr1.genericStatuses["LS"].orgName)
+            self.assertEqual(mgr1.orgs["W3C"].groups["CSSWG"].orgName, "W3C")
             self.assertEqual(mgr1.orgs["W3C"].groups["CSSWG"].type, "wg")
 
             # Second load must use the JSON cache without invoking KDL parsing

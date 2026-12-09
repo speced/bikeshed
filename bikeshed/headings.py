@@ -25,7 +25,7 @@ def processHeadings(doc: t.SpecT, scope: t.Literal["doc", "all"] = "doc") -> Non
     addHeadingBonuses(headings)
     for el in headings:
         el.addClass("settled")
-    if scope == "all" and doc.doctype.group.privSec:
+    if scope == "all" and doc.doctype.group and doc.doctype.group.privSec:
         checkPrivacySecurityHeadings(doc, h.findByClass(doc, "heading"))
 
 
@@ -67,7 +67,13 @@ def checkPrivacySecurityHeadings(doc: t.SpecT, headings: list[t.ElementT]) -> No
             security = True
         if "privacy" in text and "considerations" in text:
             privacy = True
-        if "security" in text and "privacy" in text and "considerations" in text and doc.doctype.org.name == "W3C":
+        if (
+            "security" in text
+            and "privacy" in text
+            and "considerations" in text
+            and doc.doctype.org
+            and doc.doctype.org.name == "W3C"
+        ):
             m.warn(
                 "W3C policy requires Privacy Considerations and Security Considerations to be separate sections, but you appear to have them combined into one.",
                 el=header,

@@ -138,7 +138,7 @@ def getFillContainer(tag: str, doc: t.SpecT, default: bool = False) -> t.Element
 
     # Otherwise, append to the end of the document,
     # unless you're in the byos group
-    if doc.doctype.group.name == "BYOS":
+    if doc.doctype.group and doc.doctype.group.name == "BYOS":
         return None
     if default:
         return doc.body
@@ -172,7 +172,7 @@ def addStatusSection(doc: t.SpecT) -> None:
 
 def isCGRedesign(doc: t.SpecT) -> bool:
     """Return True if `doc` uses the Community Group redesign statuses (`CG-LIVING` / `CG-SNAPSHOT`)."""
-    return doc.doctype.status.name in ("CG-LIVING", "CG-SNAPSHOT")
+    return doc.doctype.status is not None and doc.doctype.status.name in ("CG-LIVING", "CG-SNAPSHOT")
 
 
 def addCGAssets(doc: t.SpecT) -> None:
@@ -191,7 +191,7 @@ def addCGAssets(doc: t.SpecT) -> None:
 
 def addCGStatusBlocks(doc: t.SpecT) -> None:
     """Load CG maturity status blocks for `CG-LIVING` documents."""
-    if doc.doctype.status.name != "CG-LIVING":
+    if doc.doctype.status is None or doc.doctype.status.name != "CG-LIVING":
         # A snapshot's notice is fixed, and lives in its header box.
         return
     maturity = doc.md.cgMaturity or "draft"
@@ -202,6 +202,7 @@ def addCGFoot(doc: t.SpecT) -> None:
     """Load the Community Group footer ('Get involved' and 'Usage guidance')."""
     if not isCGRedesign(doc):
         return
+    assert doc.doctype.status is not None
     variant = "snapshot" if doc.doctype.status.name == "CG-SNAPSHOT" else (doc.md.cgMaturity or "draft")
     loadBoilerplate(doc, f"cg-foot-{variant}", "cg-foot")
 
@@ -210,6 +211,7 @@ def addCGHeader(doc: t.SpecT) -> None:
     """Load the header box of a Community Group specification."""
     if not isCGRedesign(doc):
         return
+    assert doc.doctype.status is not None
     loadBoilerplate(doc, f"cg-header-{doc.doctype.status.name}", "cg-header")
 
 
@@ -283,7 +285,7 @@ def removeUnwantedBoilerplate(doc: t.SpecT) -> None:
 
 def w3cStylesheetInUse(doc: t.SpecT) -> bool:
     """Return True if the document is using W3C TR styling."""
-    return doc.md.prepTR or doc.doctype.group.name == "W3C"
+    return doc.md.prepTR or (doc.doctype.group is not None and doc.doctype.group.name == "W3C")
 
 
 def addBikeshedBoilerplate(doc: t.SpecT) -> None:

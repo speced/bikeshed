@@ -52,7 +52,10 @@ def canonicalize(
             if orgName is None:
                 groups = manager.getGroups(orgName, groupName)
                 if len(groups) > 1:
-                    orgNamesForGroup = config.englishFromList((x.org.name for x in groups), "and")
+                    orgNamesForGroup = config.englishFromList(
+                        (x.orgName for x in groups if x.orgName is not None),
+                        "and",
+                    )
                     m.die(
                         f"Your Group '{groupName}' exists under several Orgs ({orgNamesForGroup}). Specify which org you want in an Org metadata.",
                     )
@@ -61,7 +64,10 @@ def canonicalize(
             else:
                 groups = manager.getGroups(None, groupName)
                 if len(groups) > 0:
-                    orgNamesForGroup = config.englishFromList((x.org.name for x in groups), "and")
+                    orgNamesForGroup = config.englishFromList(
+                        (x.orgName for x in groups if x.orgName is not None),
+                        "and",
+                    )
                     m.die(
                         f"Your Group '{groupName}' doesn't exist under the {orgInferredFrom} '{orgName}', but does exist under {orgNamesForGroup}. Specify the correct Org (or the correct Group).",
                     )
@@ -71,8 +77,8 @@ def canonicalize(
         group = None
 
     # If Org wasn't specified anywhere, default it from Group if possible
-    if org is None and group is not None:
-        org = group.org
+    if org is None and group is not None and group.orgName is not None:
+        org = manager.getOrg(group.orgName)
 
     if statusName is not None:
         if orgFromStatus is not None:
@@ -91,29 +97,37 @@ def canonicalize(
         return org, group, None
 
     # See if your org-specific Status matches your Org
-    if org and status and status.org and status.org != org:
-        m.die(f"Your {orgInferredFrom} is '{org.name}', but your Status is only usable in the '{status.org.name}' Org.")
+    if org and status and status.orgName is not None and status.orgName != org.name:
+        m.die(f"Your {orgInferredFrom} is '{org.name}', but your Status is only usable in the '{status.orgName}' Org.")
 
-    if group and status and status.org and status.org != group.org:
+    groupOrg = manager.getOrg(group.orgName) if group and group.orgName is not None else None
+    if group and groupOrg and status and status.orgName is not None and status.orgName != groupOrg.name:
         # If using an org-specific Status, Group must match.
         # (Any group can use a generic status.)
-        possibleStatusNames = [x.name for x in group.org.statuses.values()]
+        possibleStatusNames = [x.name for x in groupOrg.statuses.values()]
         m.die(
-            f"Your Group ({group.name}) is in the '{group.org.name}' Org, but your Status ({status.name}) is only usable in the '{status.org.name}' Org. Allowed Status values for '{group.org.name}' are {config.englishFromList(sorted(possibleStatusNames))}",
+            f"Your Group ({group.name}) is in the '{groupOrg.name}' Org, but your Status ({status.name}) is only usable in the '{status.orgName}' Org. Allowed Status values for '{groupOrg.name}' are {config.englishFromList(sorted(possibleStatusNames))}",
         )
 
-    if group and group.type is not None and status and status.groupTypes and group.type not in status.groupTypes:
-        allowedStatuses = [s.name for s in group.org.statuses.values() if group.type in s.groupTypes]
+    if (
+        group
+        and groupOrg
+        and group.type is not None
+        and status
+        and status.groupTypes
+        and group.type not in status.groupTypes
+    ):
+        allowedStatuses = [s.name for s in groupOrg.statuses.values() if group.type in s.groupTypes]
         if allowedStatuses:
             m.warn(
                 f"You used Status {status.name}, but your Group ({group.name}) is limited to the statuses {config.englishFromList(sorted(allowedStatuses))}.",
             )
         else:
             m.die(
-                f"PROGRAMMING ERROR: Group '{group.fullName()}' has type '{group.type}', but none of the {group.org.name} Statuses are associated with that type.",
+                f"PROGRAMMING ERROR: Group '{group.fullName()}' has type '{group.type}', but none of the {groupOrg.name} Statuses are associated with that type.",
             )
 
-    if group and status and group.org.name == "W3C":
+    if group and status and group.orgName == "W3C":
         # Apply the special w3c rules
         validateW3CStatus(status)
 
@@ -129,17 +143,17 @@ def canonicalize(
         return org, group, status
     elif len(possibleStatuses) == 1:
         possibleStatus = possibleStatuses[0]
-        if possibleStatus.org is None:
+        if possibleStatus.orgName is None:
             m.die(
                 f"Your Status '{statusName}' is a generic status, but you explicitly specified '{rawStatus}'. Remove the org prefix from your Status.",
             )
         else:
             m.die(
-                f"Your Status '{statusName}' only exists in the '{possibleStatus.org.name}' Org, but you specified the {orgInferredFrom} '{orgName}'.",
+                f"Your Status '{statusName}' only exists in the '{possibleStatus.orgName}' Org, but you specified the {orgInferredFrom} '{orgName}'.",
             )
     else:
-        statusNames = config.englishFromList((x.org.name for x in possibleStatuses if x.org), "and")
-        includesDefaultStatus = any(x.org is None for x in possibleStatuses)
+        statusNames = config.englishFromList((x.orgName for x in possibleStatuses if x.orgName is not None), "and")
+        includesDefaultStatus = any(x.orgName is None for x in possibleStatuses)
         if includesDefaultStatus:
             msg = f"Your Status '{statusName}' only exists in Org(s) {statusNames}, or is a generic status."
         else:

@@ -190,7 +190,7 @@ class MetadataManager:
         # Do some "computed metadata", based on the value of other metadata.
         # Only call this when you're sure all metadata sources are parsed.
 
-        if doc.doctype.group.name == "BYOS":
+        if doc.doctype.group and doc.doctype.group.name == "BYOS":
             self.boilerplate.default = False
         if not self.repository and doc:
             self.repository = getSpecRepository(doc)
@@ -201,7 +201,11 @@ class MetadataManager:
         ):
             self.issues.append(("GitHub", self.repository.formatIssueUrl()))
 
-        if doc.doctype.status.name in ("CG-LIVING", "CG-SNAPSHOT") and "metadata order" not in self.manuallySetKeys:
+        if (
+            doc.doctype.status
+            and doc.doctype.status.name in ("CG-LIVING", "CG-SNAPSHOT")
+            and "metadata order" not in self.manuallySetKeys
+        ):
             # The redesign's header box names only the people. Everything else
             # bikeshed would list there -- this version, issue tracking -- is
             # either elsewhere in the box or not part of it at all.
@@ -226,7 +230,7 @@ class MetadataManager:
             m.state.dieOn = self.dieOn
 
     def validate(self, doc: t.SpecT) -> bool:
-        if doc.doctype.group.name == "BYOS":
+        if doc.doctype.group and doc.doctype.group.name == "BYOS":
             return True
 
         if not self.hasMetadata:
@@ -270,7 +274,8 @@ class MetadataManager:
             return False
 
         if (
-            doc.doctype.status.name in ("CG-LIVING", "CG-SNAPSHOT")
+            doc.doctype.status
+            and doc.doctype.status.name in ("CG-LIVING", "CG-SNAPSHOT")
             and "cg-foot" in self.boilerplate
             and (doc.doctype.status.name == "CG-SNAPSHOT" or (self.cgMaturity or "draft") != "unmaintained")
             and "CG-ISSUES-URL" not in doc.macros
@@ -303,15 +308,15 @@ class MetadataManager:
         macros["LEVEL"] = str(self.level)
         if self.displayVshortname:
             macros["VSHORTNAME"] = self.displayVshortname
-        if doc.doctype.status.name == "FINDING" and doc.doctype.group:
+        if doc.doctype.status and doc.doctype.status.name == "FINDING" and doc.doctype.group:
             macros["LONGSTATUS"] = f"Finding of the {doc.doctype.group.name}"
-        elif doc.doctype.status.name == "DRAFT-FINDING" and doc.doctype.group:
+        elif doc.doctype.status and doc.doctype.status.name == "DRAFT-FINDING" and doc.doctype.group:
             macros["LONGSTATUS"] = f"Draft Finding of the {doc.doctype.group.name}"
         elif doc.doctype.status:
             macros["LONGSTATUS"] = doc.doctype.status.longName
         else:
             macros["LONGSTATUS"] = ""
-        if doc.doctype.group.name == "W3C":
+        if doc.doctype.group and doc.doctype.group.name == "W3C" and doc.doctype.status:
             if doc.doctype.status.name in ("LCWD", "FPWD"):
                 macros["STATUS"] = "WD"
             elif doc.doctype.status.name in ("NOTE-FPWD", "NOTE-WD"):
@@ -320,13 +325,13 @@ class MetadataManager:
                 macros["STATUS"] = "NOTE"
             elif doc.doctype.status.name == "NOTE-ED":
                 macros["STATUS"] = "ED"
-            elif doc.doctype.status:
+            else:
                 macros["STATUS"] = doc.doctype.status.name
         elif doc.doctype.status:
             macros["STATUS"] = doc.doctype.status.name
         if self.workStatus:
             macros["WORKSTATUS"] = self.workStatus
-        if doc.doctype.status.name in ("CG-LIVING", "CG-SNAPSHOT"):
+        if doc.doctype.status and doc.doctype.status.name in ("CG-LIVING", "CG-SNAPSHOT"):
             maturity = self.cgMaturity or "draft"
             macros["CG-MATURITY"] = maturity
             macros["CG-MATURITY-LABEL"] = maturity.capitalize()
@@ -369,7 +374,12 @@ class MetadataManager:
         if self.deadline:
             macros["DEADLINE"] = self.deadline.strftime(f"{self.deadline.day} %B %Y")
             macros["ISODEADLINE"] = self.deadline.strftime("%Y-%m-%d")
-        if doc.doctype.org.name == "W3C" and "Date" in doc.doctype.status.requires:
+        if (
+            doc.doctype.org
+            and doc.doctype.org.name == "W3C"
+            and doc.doctype.status
+            and "Date" in doc.doctype.status.requires
+        ):
             status_name = doc.doctype.status.name
             if status_name == "NOTE-WD":
                 status_name = "DNOTE"
@@ -394,7 +404,7 @@ class MetadataManager:
             macros["MAILINGLIST"] = self.mailingList
         if self.mailingListArchives:
             macros["MAILINGLISTARCHIVES"] = self.mailingListArchives
-        if doc.doctype.org.name == "W3C":
+        if doc.doctype.org and doc.doctype.org.name == "W3C" and doc.doctype.status:
             statusName = doc.doctype.status.name
             if statusName == "FPWD":
                 macros["W3C-STYLESHEET-URL"] = "https://www.w3.org/StyleSheets/TR/2021/W3C-WD"

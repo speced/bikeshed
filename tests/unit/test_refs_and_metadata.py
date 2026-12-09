@@ -1013,10 +1013,24 @@ class TestDoctypesManager(unittest.TestCase):
 
         # Unique group resolves org automatically; ambiguous group requires org
         dt = self.mgr.getDoctype(None, "csswg", "ed")
+        assert dt.org is not None and dt.group is not None and dt.status is not None
         self.assertEqual(dt.org.name, "W3C")
         self.assertEqual(dt.group.fullName(), "W3C/CSSWG")
         self.assertTrue(dt.group.privSec)
         self.assertEqual(dt.status.fullName(), "W3C/ED")
+
+        # Missing fields resolve to None (no NIL_* sentinels)
+        emptyDt = self.mgr.getDoctype(None, None, None)
+        self.assertIsNone(emptyDt.org)
+        self.assertIsNone(emptyDt.group)
+        self.assertIsNone(emptyDt.status)
+        self.assertEqual(str(emptyDt), "Doctype<org=(not provided), group=(not provided), status=(not provided)>")
+
+        # Generic status specified with an org prefix reports generic-status error (fixed by orgName=None)
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            self.mgr.getDoctype(None, None, "W3C/DREAM")
+        self.assertIn("Your Status 'DREAM' is a generic status", buf.getvalue())
 
         self.assertIsNone(self.mgr.getGroup(None, "SHARED"))
         self.assertIsNotNone(self.mgr.getGroup("WHATWG", "SHARED"))
@@ -1027,6 +1041,8 @@ class TestDoctypesManager(unittest.TestCase):
         self.assertTrue(dt.status.looselyMatch("W3C/"))
         self.assertFalse(dt.status.looselyMatch("WHATWG/ED"))
         self.assertFalse(dt.status.looselyMatch("WD"))
+        self.assertTrue(dream.looselyMatch("DREAM"))
+        self.assertFalse(dream.looselyMatch("W3C/DREAM"))
 
 
 class TestReferenceManagerLocalDfns(unittest.TestCase):

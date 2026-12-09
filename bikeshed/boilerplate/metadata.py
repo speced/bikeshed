@@ -113,7 +113,7 @@ def addSpecMetadataSection(doc: t.SpecT) -> None:
         md.setdefault("This version", []).append(h.E.a({"href": mac["VERSION"], "class": "u-url"}, mac["VERSION"]))
     if doc.md.TR:
         md.setdefault("Latest published version", []).append(h.E.a({"href": doc.md.TR}, doc.md.TR))
-    if doc.md.ED and "TR" in doc.doctype.status.requires:
+    if doc.md.ED and doc.doctype.status and "TR" in doc.doctype.status.requires:
         md.setdefault("Editor's Draft", []).append(h.E.a({"href": doc.md.ED}, doc.md.ED))
     if doc.md.previousVersions:
         md["Previous Versions"] = [printPreviousVersion(ver) for ver in doc.md.previousVersions]
