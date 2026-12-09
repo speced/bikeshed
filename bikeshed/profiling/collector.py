@@ -10,9 +10,9 @@ import json
 import sys
 import time
 
-from .. import InputSource, constants, metadata, synthetic, t
+from .. import InputSource, metadata, synthetic, t
 from .. import messages as m
-from ..Spec import PhaseTimer, Spec, defaultOutputFilename
+from ..Spec import BuildOptions, PhaseTimer, Spec, defaultOutputFilename
 from .analysis import ProfileAnalysis, analyzeProfile, exportJson
 from .render_html import generateHtmlReport
 from .render_text import generateSvgFlamegraph, printTerminalReport
@@ -52,6 +52,7 @@ def profileSpec(
             token=getattr(options, "ghToken", None),
             lineNumbers=getattr(options, "lineNumbers", False),
             timer=timer,
+            buildOptions=BuildOptions.fromCliOptions(options),
         ) as doc:
             if not doc.valid:
                 m.die("Spec is in an invalid state; exitting.")
@@ -148,7 +149,7 @@ def profileSynthetic(
         saveSynthetic is not None
         and resolvedOutfile is not None
         and resolvedOutfile != "-"
-        and not constants.dryRun
+        and not getattr(options, "dryRun", False)
         and getattr(options, "jsonFile", None) != "-"
     ):
         m.say(f"Saved synthetic output HTML to {resolvedOutfile}")

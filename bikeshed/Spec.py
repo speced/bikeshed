@@ -21,7 +21,6 @@ from . import (
     caniuse,
     cleanup,
     conditional,
-    constants,
     datablocks,
     dfns,
     doctypes,
@@ -46,6 +45,7 @@ from . import (
 from . import messages as m
 
 if t.TYPE_CHECKING:
+    import argparse
     import types
 
     from .idl.main import PendingIdlBlock, PendingParsedIdlBlock
@@ -53,6 +53,23 @@ if t.TYPE_CHECKING:
 
 
 _DEFAULT_INFORMATIVE_CLASSES: frozenset[str] = frozenset(("note", "example", "non-normative", "informative"))
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class BuildOptions:
+    """Per-build runtime options controlling filesystem writes, include sandboxing, and extensions."""
+
+    dryRun: bool = False
+    chroot: bool = True
+    executeCode: bool = False
+
+    @classmethod
+    def fromCliOptions(cls, options: argparse.Namespace) -> BuildOptions:
+        return cls(
+            dryRun=getattr(options, "dryRun", False),
+            chroot=not getattr(options, "allowNonlocalFiles", False),
+            executeCode=getattr(options, "allowExecute", False),
+        )
 
 
 @dataclasses.dataclass(slots=True)
@@ -119,13 +136,15 @@ class Spec:
         fileRequester: retrieve.DataFileRequester | None = None,
         testing: bool = False,
         timer: PhaseTimer | None = None,
+        buildOptions: BuildOptions | None = None,
     ) -> None:
         self.timer: PhaseTimer = timer or PhaseTimer(enabled=False)
         self.valid: bool = False
         self.lineNumbers: bool = lineNumbers
+        self.buildOptions: BuildOptions = buildOptions or BuildOptions()
         if lineNumbers:
             # line-numbers are too hacky, so force this to be a dry run
-            constants.dryRun = True
+            self.buildOptions = dataclasses.replace(self.buildOptions, dryRun=True)
         self.inputSource: InputSource.InputSource
         if inputSource is not None:
             self.inputSource = inputSource
@@ -138,7 +157,7 @@ class Spec:
                     "No input file specified, and no *.bs or *.src.html files found in current directory.\nPlease specify an input file, or use - to pipe from STDIN.",
                 )
                 return
-            self.inputSource = InputSource.inputFromName(inputFilename, chroot=constants.chroot)
+            self.inputSource = InputSource.inputFromName(inputFilename, chroot=self.buildOptions.chroot)
         self.transitiveDependencies: set[InputSource.InputSource] = set()
         self.debug: bool = debug
         self.debugPrint: str | None = debugPrint
@@ -536,7 +555,7 @@ class Spec:
         self.printResultMessage()
         outputFilename = self.fixMissingOutputFilename(outputFilename)
         rendered = self.serialize()
-        if rendered and not constants.dryRun:
+        if rendered and not self.buildOptions.dryRun:
             with self.timer.phase("write output file"):
                 try:
                     if outputFilename == "-":

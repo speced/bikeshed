@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import sys
 
-from .. import constants
 from .. import messages as m
 from ..update.mode import UpdateMode
 from .handlers import (
@@ -71,9 +70,6 @@ def main() -> None:
             m.state.printMode = "console"
     else:
         m.state.printMode = options.printMode
-    constants.dryRun = options.dryRun
-    constants.chroot = not options.allowNonlocalFiles
-    constants.executeCode = options.allowExecute
 
     m.printOpener()
 

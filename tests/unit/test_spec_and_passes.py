@@ -11,13 +11,14 @@ import textwrap
 import unittest
 from unittest import mock
 
-from bikeshed import InputSource, Spec, config, dfns, h, railroadparser, retrieve, test
+from bikeshed import InputSource, Spec, config, constants, dfns, h, railroadparser, retrieve, test
 from bikeshed import messages as m
 from bikeshed.h.dom import E
 from bikeshed.h.index import DocumentIndex
 from bikeshed.h.tree import Element
 from bikeshed.idl.queries import IDLParser
 from bikeshed.lint.accidental2119 import accidental2119
+from bikeshed.Spec import BuildOptions
 
 MINIMAL_SPEC = """<pre class='metadata'>
 Title: Unit Test Spec
@@ -83,6 +84,66 @@ class TestSpecContextManagerLifecycle(unittest.TestCase):
                         self.assertFalse(doc2.valid)
                 finally:
                     os.chdir(origCwd)
+
+    def test_build_options_are_scoped_per_spec(self) -> None:
+        self.assertFalse(hasattr(constants, "dryRun"))
+        self.assertFalse(hasattr(constants, "chroot"))
+        self.assertFalse(hasattr(constants, "executeCode"))
+
+        cliOpts = BuildOptions.fromCliOptions(
+            argparse.Namespace(dryRun=True, allowNonlocalFiles=True, allowExecute=True),
+        )
+        self.assertEqual(cliOpts, BuildOptions(dryRun=True, chroot=False, executeCode=True))
+
+        baseOpts = BuildOptions(dryRun=False, chroot=True, executeCode=False)
+        with Spec(
+            inputSource=InputSource.StringInputSource(MINIMAL_SPEC, sourceName="<unit-test>"),
+            fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+            testing=True,
+            lineNumbers=True,
+            buildOptions=baseOpts,
+        ) as lineDoc:
+            # lineNumbers forces dryRun on this Spec without mutating the caller's BuildOptions or later Specs
+            self.assertTrue(lineDoc.buildOptions.dryRun)
+            self.assertFalse(baseOpts.dryRun)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            srcPath = os.path.join(tmpdir, "spec.bs")
+            dryOut = os.path.join(tmpdir, "dry.html")
+            realOut = os.path.join(tmpdir, "real.html")
+            with open(srcPath, "w", encoding="utf-8") as fh:
+                fh.write(MINIMAL_SPEC)
+
+            with (
+                m.newMessageState(fh=io.StringIO(), printMode="plain", dieOn="nothing"),
+                Spec(
+                    inputFilename=srcPath,
+                    fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                    testing=True,
+                    buildOptions=BuildOptions(dryRun=True, chroot=False),
+                ) as dryDoc,
+            ):
+                self.assertIsInstance(dryDoc.inputSource, InputSource.FileInputSource)
+                assert isinstance(dryDoc.inputSource, InputSource.FileInputSource)
+                self.assertIsNone(dryDoc.inputSource.chrootPath)
+                dryDoc.preprocess()
+                dryDoc.finish(outputFilename=dryOut)
+            self.assertFalse(os.path.exists(dryOut))
+
+            with (
+                m.newMessageState(fh=io.StringIO(), printMode="plain", dieOn="nothing"),
+                Spec(
+                    inputFilename=srcPath,
+                    fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                    testing=True,
+                    buildOptions=BuildOptions(dryRun=False, chroot=True),
+                ) as realDoc,
+            ):
+                assert isinstance(realDoc.inputSource, InputSource.FileInputSource)
+                self.assertEqual(realDoc.inputSource.chrootPath, os.path.abspath(tmpdir))
+                realDoc.preprocess()
+                realDoc.finish(outputFilename=realOut)
+            self.assertTrue(os.path.isfile(realOut))
 
 
 class TestTestRunnerHelpers(unittest.TestCase):

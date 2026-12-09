@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from .. import config, constants, t
+from .. import config, t
 from .. import messages as m
 
 
@@ -23,7 +23,7 @@ def handleUpdate(options: argparse.Namespace) -> None:
         linkDefaults=options.linkDefaults,
         languages=options.languages,
         wpt=options.wpt,
-        dryRun=constants.dryRun,
+        dryRun=options.dryRun,
         updateMode=options.updateMode,
     )
 
@@ -33,7 +33,7 @@ def handleSpec(options: argparse.Namespace, extras: list[str]) -> None:
     import gc
 
     from .. import metadata
-    from ..Spec import Spec
+    from ..Spec import BuildOptions, Spec
 
     # Avoid ~50ms of cyclic GC pauses during one-shot builds; `Spec.__exit__` breaks DOM/Spec cycles.
     gcWasEnabled = gc.isenabled()
@@ -45,6 +45,7 @@ def handleSpec(options: argparse.Namespace, extras: list[str]) -> None:
             debugPrint=options.debugPrint,
             token=options.ghToken,
             lineNumbers=options.lineNumbers,
+            buildOptions=BuildOptions.fromCliOptions(options),
         ) as doc:
             if not doc.valid:
                 m.die("Spec is in an invalid state; exitting.")
@@ -66,9 +67,13 @@ def handleSpec(options: argparse.Namespace, extras: list[str]) -> None:
 def handleEchidna(options: argparse.Namespace, extras: list[str]) -> None:
     """Execute `bikeshed echidna` to build and publish a spec via W3C Echidna."""
     from .. import metadata, publish
-    from ..Spec import Spec
+    from ..Spec import BuildOptions, Spec
 
-    with Spec(inputFilename=options.infile, token=options.ghToken) as doc:
+    with Spec(
+        inputFilename=options.infile,
+        token=options.ghToken,
+        buildOptions=BuildOptions.fromCliOptions(options),
+    ) as doc:
         if not doc.valid:
             m.die("Spec is in an invalid state; exitting.")
             return
@@ -95,9 +100,13 @@ def handleEchidna(options: argparse.Namespace, extras: list[str]) -> None:
 def handleWatch(options: argparse.Namespace, extras: list[str]) -> None:
     """Execute `bikeshed watch` to rebuild a spec whenever source files change."""
     from .. import metadata
-    from ..Spec import Spec
+    from ..Spec import BuildOptions, Spec
 
-    with Spec(inputFilename=options.infile, token=options.ghToken) as doc:
+    with Spec(
+        inputFilename=options.infile,
+        token=options.ghToken,
+        buildOptions=BuildOptions.fromCliOptions(options),
+    ) as doc:
         if not doc.valid:
             m.die("Spec is in an invalid state; exitting.")
             return
@@ -110,9 +119,13 @@ def handleWatch(options: argparse.Namespace, extras: list[str]) -> None:
 def handleServe(options: argparse.Namespace, extras: list[str]) -> None:
     """Execute `bikeshed serve` to watch and serve a spec over HTTP."""
     from .. import metadata
-    from ..Spec import Spec
+    from ..Spec import BuildOptions, Spec
 
-    with Spec(inputFilename=options.infile, token=options.ghToken) as doc:
+    with Spec(
+        inputFilename=options.infile,
+        token=options.ghToken,
+        buildOptions=BuildOptions.fromCliOptions(options),
+    ) as doc:
         if not doc.valid:
             m.die("Spec is in an invalid state; exitting.")
             return
@@ -127,12 +140,12 @@ def handleServe(options: argparse.Namespace, extras: list[str]) -> None:
 def handleDebug(options: argparse.Namespace, extras: list[str]) -> None:
     """Execute `bikeshed debug` commands for inspecting exports or metadata, or refreshing data."""
     from .. import metadata
-    from ..Spec import Spec
+    from ..Spec import BuildOptions, Spec
 
     m.state.dieOn = "nothing"
     m.state.printOn = "fatal"
     if options.printExports:
-        with Spec(inputFilename=options.infile) as doc:
+        with Spec(inputFilename=options.infile, buildOptions=BuildOptions.fromCliOptions(options)) as doc:
             doc.mdCommandLine = metadata.fromCommandLine(extras)
             doc.preprocess()
             doc.printTargets()
@@ -147,7 +160,7 @@ def handleDebug(options: argparse.Namespace, extras: list[str]) -> None:
 
         from .. import printjson
 
-        with Spec(inputFilename=options.infile) as doc:
+        with Spec(inputFilename=options.infile, buildOptions=BuildOptions.fromCliOptions(options)) as doc:
             doc.mdCommandLine = metadata.fromCommandLine(extras)
             doc.preprocess()
             md = {
@@ -165,11 +178,11 @@ def handleRefs(options: argparse.Namespace, extras: list[str]) -> None:
 
     from .. import datablocks, metadata, printjson
     from ..refs import ReferenceManager
-    from ..Spec import Spec
+    from ..Spec import BuildOptions, Spec
 
     m.state.dieOn = "nothing"
     m.state.printOn = "nothing"
-    with Spec(inputFilename=options.infile) as doc:
+    with Spec(inputFilename=options.infile, buildOptions=BuildOptions.fromCliOptions(options)) as doc:
         standaloneRm: ReferenceManager | None = None
         try:
             if doc.valid:
@@ -232,9 +245,9 @@ def handleSource(options: argparse.Namespace) -> None:
 def handleOutline(options: argparse.Namespace) -> None:
     """Execute `bikeshed outline` to print a document's heading outline."""
     from .. import outline
-    from ..Spec import Spec
+    from ..Spec import BuildOptions, Spec
 
-    with Spec(inputFilename=options.infile) as doc:
+    with Spec(inputFilename=options.infile, buildOptions=BuildOptions.fromCliOptions(options)) as doc:
         if not doc.valid:
             return
         with m.messagesSilent() as _:
