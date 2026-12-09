@@ -692,21 +692,13 @@ so they're specified before the individual commands:
 	with `--no-update`.
 
 : `--allow-nonlocal-files`
-: `--allow-execute`
-:: Bikeshed has the ability to include arbitrary files into your spec,
-	and in a few cases the ability to execute shell commands or Python
-	on your behalf
-	(to allow for some extensions).
-
-	By default, these are restricted:
-	you can only include files from the spec's own folder
-	or subfolders,
-	and arbitrary code execution is disallowed.
+:: Bikeshed has the ability to include files into your spec.
+	By default, this is restricted so that you can only include files
+	from the spec's own folder or subfolders.
 
 	If you trust the specs you are processing,
-	and need these abilities, however,
-	the restrictions can be relaxed
-	by passing these flags.
+	and need to include files from higher directories,
+	you can relax this restriction by passing `--allow-nonlocal-files`.
 
 
 `bikeshed spec` {#cli-spec}
@@ -880,58 +872,19 @@ you can pass `--just-tar` to the command
 (and omit the authentication flags that are normally required).
 This will cause Bikeshed to create a file named `test.tar` in your current directory.
 
-### Echidna Hooks ### {#echidna-hooks}
+### Additional Published Files ### {#publish-files oldids=echidna-hooks}
 
-Bikeshed's default publication behavior is usually sufficient,
-but if you need to customize it in some way,
-there are a few hooks you can use
-(assuming you can write Python).
-In an include file named `bs-extensions.include`,
-provide an implementation of the following methods
-(check the default version of this file for the default implementations,
-for the methods you don't want to change):
+By default, `bikeshed echidna` bundles `images`, `diagrams`, and `examples` (if present) alongside `Overview.html`.
+To include additional files or folders in the tar bundle—or relocate a shared file from a parent directory—use the repeatable [=Publish File=] metadata (in the spec itself or in a group's `defaults.include`):
 
-: `BSPrepTR(doc)`
-:: This method is called after processing is done,
-	when the document is ready to be packed up and sent to Echidna.
-	Here, you can perform whatever final post-processing is required.
-
-	<div class=example>
-		For example, the CSSWG EDs link to a stylesheet
-		in the parent directory of the server they're stored on.
-		In their `BSPrepTR()`,
-		they search for the link to that stylesheet,
-		and update it to point to the current directory instead.
-	</div>
-
-: `BSPublishAdditionalFiles(files)`
-:: This method allows you to specify what files should be included in the publishing bundle.
-	It must return an array of additional files/folders;
-	each entry must either be a string,
-	referring to a file/folder in the spec's directory or subdirectories,
-	or a tuple of 2 strings,
-	the first of which points to a file outside the spec's directory,
-	and the second of which provides the path the file should have within the spec's directory.
-
-	The `files` value provides the default values,
-	which you probably want to just extend,
-	rather than fully replace.
-	It defaults to `["images", "diagrams", "examples"]`,
-	indicating that those folders,
-	if present,
-	will be included.
-
-	<div class=example>
-		For example, as stated in the example for `BSPrepTR()`,
-		the CSSWG needs to include its stylesheet in with its specs.
-		To do so,
-		it just needs to add the entry `["../default.css", "default.css"]`
-		to the `files` array,
-		indicating that Bikeshed should grab the `default.css` file from the parent directory,
-		and put it in the spec's directory
-		(in the bundle)
-		with the same name.
-	</div>
+<div class=example>
+	```
+	Publish File: ../default.css default.css
+	```
+	When preparing for TR, Bikeshed rewrites `<link href="../default.css">` to `<link href="default.css">`
+	and adds `../default.css` to the Echidna tar bundle at `default.css`.
+	(Pass `--allow-nonlocal-files` if the source path sits above the spec's directory.)
+</div>
 
 `bikeshed update` {#cli-update}
 -------------------------------
@@ -1572,7 +1525,7 @@ These keys control the visual presentation, boilerplate generation, and HTML out
 		(defaulting to false),
 		e.g. `Local Boilerplate: footer yes` to look for `footer.include` and `footer-[STATUS].include` next to the specification.
 		This also works for default includes that aren't quite boilerplate,
-		like [[#default-metadata|`defaults.include`]], [[#computed-metadata|`computed-metadata.include`]], and [[#echidna-hooks|`bs-extensions.include`]].
+		like [[#default-metadata|`defaults.include`]] and [[#computed-metadata|`computed-metadata.include`]].
 
 	: <dfn>Metadata Include</dfn>
 	: <dfn>Metadata Order</dfn>
@@ -1592,6 +1545,13 @@ These keys control the visual presentation, boilerplate generation, and HTML out
 		for common errors that would make a spec fail the W3C's PubRules check.
 		This is applied automatically when you run the [[#cli-echidna|`bikeshed echidna`]] command to publish your spec,
 		but you can use it manually to check precisely what your spec will look like when published.
+
+	: <dfn>Publish File</dfn>
+	:: Repeatable entry specifying an extra file or folder to bundle during [[#cli-echidna|`bikeshed echidna`]] publication,
+		in the form `<source-path>` or `<source-path> <dest-path>` (where `<dest-path>` defaults to `<source-path>` and must be a relative path inside the bundle).
+		Either path may be wrapped in single or double quotes if it contains whitespace (use `\"`, `\'`, or `\\` to escape matching quotes or backslashes inside quotes).
+		When `<source-path>` differs from `<dest-path>` and [=Prepare For TR=] is enabled,
+		matching `<link href>` attributes are rewritten from `<source-path>` to `<dest-path>`.
 
 	: <dfn>Slim Build Artifact</dfn>
 	:: A [=boolish=] value (defaulting to false)

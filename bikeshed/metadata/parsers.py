@@ -696,3 +696,70 @@ def parseHighlightTheme(key: str, val: str, lineNum: str | int | None) -> str:
         )
         return "monokai"
     return val
+
+
+def _splitQuotedPaths(val: str) -> list[str]:
+    tokens: list[str] = []
+    i = 0
+    n = len(val)
+    while i < n:
+        while i < n and val[i].isspace():
+            i += 1
+        if i >= n:
+            break
+        if val[i] in ('"', "'"):
+            quote = val[i]
+            i += 1
+            chars: list[str] = []
+            while i < n and val[i] != quote:
+                if val[i] == "\\" and i + 1 < n and val[i + 1] in (quote, "\\"):
+                    chars.append(val[i + 1])
+                    i += 2
+                else:
+                    chars.append(val[i])
+                    i += 1
+            if i >= n:
+                msg = f"unclosed {quote} quote"
+                raise ValueError(msg)
+            i += 1
+            if i < n and not val[i].isspace():
+                msg = f"expected whitespace after closing {quote} quote"
+                raise ValueError(msg)
+            tokens.append("".join(chars))
+        else:
+            start = i
+            while i < n and not val[i].isspace():
+                i += 1
+            tokens.append(val[start:i])
+    return tokens
+
+
+def parsePublishFile(key: str, val: str, lineNum: str | int | None) -> list[tuple[str, str]]:
+    try:
+        parts = _splitQuotedPaths(val)
+    except ValueError as e:
+        m.die(f"Invalid {key} metadata ({e}). Got '{val}'.", lineNum=lineNum)
+        return []
+    if len(parts) == 1:
+        src = dest = parts[0]
+    elif len(parts) == 2:
+        src, dest = parts[0], parts[1]
+    else:
+        m.die(f"{key} metadata must be '<source-path>' or '<source-path> <dest-path>'. Got '{val}'.", lineNum=lineNum)
+        return []
+    if not src:
+        m.die(f"{key} source path must not be empty. Got '{val}'.", lineNum=lineNum)
+        return []
+    destSegments = dest.replace("\\", "/").split("/")
+    if (
+        dest.startswith(("/", "\\"))
+        or bool(re.match(r"^[A-Za-z]:", dest))
+        or ".." in destSegments
+        or all(seg in ("", ".") for seg in destSegments)
+    ):
+        m.die(
+            f"{key} destination path must be a relative path within the publish bundle (no leading slash or '..'). Got '{dest}'.",
+            lineNum=lineNum,
+        )
+        return []
+    return [(src, dest)]

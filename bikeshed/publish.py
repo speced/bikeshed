@@ -9,8 +9,8 @@ import tempfile
 
 import requests
 
-from . import extensions, t
 from . import messages as m
+from . import t
 
 
 def publishEchidna(
@@ -70,16 +70,17 @@ def prepareTar(doc: t.SpecT, additionalDirectories: list[str] | None = None) -> 
             with tempfile.NamedTemporaryFile(delete_on_close=False) as specOutput:
                 doc.finish(outputFilename=specOutput.name)
                 tar.add(specOutput.name, arcname="Overview.html")
-            # Loaded from .include files
-            additionalFiles = extensions.BSPublishAdditionalFiles(additionalDirectories)  # type: ignore # pylint: disable=no-member
+            additionalFiles: list[str | tuple[str, str]] = [*additionalDirectories, *doc.md.publishFiles]
             for fname in additionalFiles:
                 if isinstance(fname, str):
-                    inputPath = str(doc.inputSource.relative(fname))
+                    srcRel = fname
                     outputPath = fname
                 else:
-                    inputPath = str(doc.inputSource.relative(fname[0]))
-                    outputPath = fname[1]
+                    srcRel, outputPath = fname
+                relSource = doc.inputSource.relative(srcRel)
+                if relSource is None:
+                    continue
                 with contextlib.suppress(OSError):
-                    tar.add(inputPath, outputPath)
+                    tar.add(str(relSource), outputPath)
         f.seek(0)
         return f.read()

@@ -6,12 +6,13 @@ import dataclasses
 import io
 import os
 import sys
+import tarfile
 import tempfile
 import textwrap
 import unittest
 from unittest import mock
 
-from bikeshed import InputSource, Spec, config, constants, dfns, h, railroadparser, retrieve, test
+from bikeshed import InputSource, Spec, config, constants, dfns, h, publish, railroadparser, retrieve, test
 from bikeshed import messages as m
 from bikeshed.h.dom import E
 from bikeshed.h.index import DocumentIndex
@@ -91,11 +92,11 @@ class TestSpecContextManagerLifecycle(unittest.TestCase):
         self.assertFalse(hasattr(constants, "executeCode"))
 
         cliOpts = BuildOptions.fromCliOptions(
-            argparse.Namespace(dryRun=True, allowNonlocalFiles=True, allowExecute=True),
+            argparse.Namespace(dryRun=True, allowNonlocalFiles=True),
         )
-        self.assertEqual(cliOpts, BuildOptions(dryRun=True, chroot=False, executeCode=True))
+        self.assertEqual(cliOpts, BuildOptions(dryRun=True, chroot=False))
 
-        baseOpts = BuildOptions(dryRun=False, chroot=True, executeCode=False)
+        baseOpts = BuildOptions(dryRun=False, chroot=True)
         with Spec(
             inputSource=InputSource.StringInputSource(MINIMAL_SPEC, sourceName="<unit-test>"),
             fileRequester=retrieve.DataFileRequester(fileType="readonly"),
@@ -144,6 +145,80 @@ class TestSpecContextManagerLifecycle(unittest.TestCase):
                 realDoc.preprocess()
                 realDoc.finish(outputFilename=realOut)
             self.assertTrue(os.path.isfile(realOut))
+
+    def test_publish_file_metadata_rewrites_links_and_bundles_tar(self) -> None:
+        with tempfile.TemporaryDirectory() as rootDir:
+            specDir = os.path.join(rootDir, "spec")
+            os.makedirs(specDir)
+            sharedDir = os.path.join(rootDir, "shared styles")
+            os.makedirs(sharedDir)
+            sharedCss = os.path.join(sharedDir, "default.css")
+            extraAsset = os.path.join(specDir, "my diagram.svg")
+            specPath = os.path.join(specDir, "Overview.bs")
+            with open(sharedCss, "w", encoding="utf-8") as fh:
+                fh.write("body { color: black; }\n")
+            with open(extraAsset, "w", encoding="utf-8") as fh:
+                fh.write("<svg/>\n")
+            with open(specPath, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "\n".join(
+                        [
+                            "<pre class='metadata'>",
+                            "Title: Publish File Test",
+                            "Shortname: publish-file-test",
+                            "Level: 1",
+                            "Status: LS",
+                            "Group: test",
+                            "URL: https://example.com/publish-file-test/",
+                            "Editor: Test Editor",
+                            "Abstract: Testing Publish File.",
+                            "Prepare For TR: yes",
+                            'Publish File: "../shared styles/default.css" default.css',
+                            "Publish File: 'my diagram.svg'",
+                            "Publish File: ../missing-dest.css",
+                            "Publish File: foo.css /abs.css",
+                            "Publish File: a b c",
+                            'Publish File: "unclosed.css',
+                            'Publish File: "bad"trailing.css',
+                            'Publish File: "" dest.css',
+                            "</pre>",
+                            "<link rel='stylesheet' href='../shared styles/default.css'>",
+                            "<link rel='stylesheet' href='other.css'>",
+                            "",
+                        ],
+                    ),
+                )
+
+            buf = io.StringIO()
+            additionalDirs = ["images"]
+            with (
+                m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"),
+                Spec(
+                    inputFilename=specPath,
+                    fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                    testing=True,
+                    buildOptions=BuildOptions(chroot=False),
+                ) as doc,
+            ):
+                doc.preprocess()
+                tarBytes = publish.prepareTar(doc, additionalDirectories=additionalDirs)
+                hrefs = [el.get("href") for el in h.findByTag(doc, "link")]
+
+            self.assertEqual(additionalDirs, ["images"])
+            self.assertIn("default.css", hrefs)
+            self.assertNotIn("../shared styles/default.css", hrefs)
+            self.assertIn("other.css", hrefs)
+            console = buf.getvalue()
+            self.assertIn("destination path must be a relative path within the publish bundle", console)
+            self.assertIn("Got '../missing-dest.css'", console)
+            self.assertIn("Got '/abs.css'", console)
+            self.assertIn("Got 'a b c'", console)
+            self.assertIn('unclosed " quote', console)
+            self.assertIn('expected whitespace after closing " quote', console)
+            self.assertIn("source path must not be empty", console)
+            with tarfile.open(fileobj=io.BytesIO(tarBytes), mode="r") as tar:
+                names = set(tar.getnames())
+            self.assertEqual(names, {"Overview.html", "default.css", "my diagram.svg"})
 
 
 class TestTestRunnerHelpers(unittest.TestCase):

@@ -24,7 +24,6 @@ from . import (
     datablocks,
     dfns,
     doctypes,
-    extensions,
     fingerprinting,
     h,
     headings,
@@ -57,18 +56,16 @@ _DEFAULT_INFORMATIVE_CLASSES: frozenset[str] = frozenset(("note", "example", "no
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class BuildOptions:
-    """Per-build runtime options controlling filesystem writes, include sandboxing, and extensions."""
+    """Per-build runtime options controlling filesystem writes and include sandboxing."""
 
     dryRun: bool = False
     chroot: bool = True
-    executeCode: bool = False
 
     @classmethod
     def fromCliOptions(cls, options: argparse.Namespace) -> BuildOptions:
         return cls(
             dryRun=getattr(options, "dryRun", False),
             chroot=not getattr(options, "allowNonlocalFiles", False),
-            executeCode=getattr(options, "allowExecute", False),
         )
 
 
@@ -340,9 +337,6 @@ class Spec:
 
         if indentChecker is not None:
             indentChecker.emit()
-
-        with self.timer.phase("assembleDocument: loadExtensions"):
-            extensions.load(self)
 
         # Initialize things
         with self.timer.phase("assembleDocument: initializeRefs"):
@@ -781,8 +775,13 @@ def prepTR(doc: t.SpecT) -> None:
     # Ensure that all W3C links are https.
     for el in h.findByTag(doc, "a"):
         upgradeToHttpsDomain(el)
-    # Loaded from .include files
-    extensions.BSPrepTR(doc)  # type: ignore # pylint: disable=no-member
+    # Rewrite <link href> targets for files relocated into the TR bundle via `Publish File`.
+    linkRewrites = {src: dest for src, dest in doc.md.publishFiles if src != dest}
+    if linkRewrites:
+        for el in h.findByTag(doc, "link"):
+            href = el.get("href")
+            if href in linkRewrites:
+                el.set("href", linkRewrites[href])
 
 
 def upgradeToHttpsDomain(el: t.ElementT) -> None:

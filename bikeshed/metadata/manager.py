@@ -117,6 +117,7 @@ class MetadataManager:
         self.prepTR: bool = False
         self.previousEditors: list[dict[str, str | None]] = []
         self.previousVersions: list[dict[str, str]] = []
+        self.publishFiles: list[tuple[str, str]] = []
         self.rawGroup: str | None = None
         self.rawOrg: str | None = None
         self.rawStatus: str | None = None

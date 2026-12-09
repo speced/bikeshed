@@ -204,6 +204,7 @@ _KNOWN_METADATA: tuple[Metadata, ...] = (
     Metadata("Org", "rawOrg", joins.joinValue, parsers.parseLiteral),
     Metadata("Prepare For TR", "prepTR", joins.joinValue, parsers.parseBoolean),
     Metadata("Previous Version", "previousVersions", joins.joinList, parsers.parsePreviousVersion),
+    Metadata("Publish File", "publishFiles", joins.joinList, parsers.parsePublishFile),
     Metadata(
         "Remove Multiple Links",
         "removeMultipleLinks",
