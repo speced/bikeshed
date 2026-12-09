@@ -468,8 +468,8 @@ def addTestMetadata(doc: t.SpecT) -> None:
     doc.mdBaseline.addData("Boilerplate", "omit feedback-header, omit generator, omit document-revision")
     doc.mdBaseline.addData("Repository", "test/test")
     doc.mdBaseline.addData("Date", "1970-01-01")
-    if "Inline Github Issues" not in doc.mdCommandLine.manuallySetKeys:
-        doc.mdCommandLine.addData("Inline Github Issues", "no")
+    if "inline github issues" not in doc.mdCommandLine.manuallySetKeys:
+        doc.mdCommandLine.addData("Inline GitHub Issues", "no")
 
 
 def replaceExtension(path: str, newExt: str) -> str:

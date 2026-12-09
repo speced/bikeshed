@@ -12,7 +12,7 @@ from bikeshed.boilerplate import core as boilerplateCore
 from bikeshed.h.dom import E
 from bikeshed.h.index import DocumentIndex
 from bikeshed.h.tree import Element
-from bikeshed.metadata import parsers
+from bikeshed.metadata import keys, parsers
 
 
 def _preprocessSpec(bsText: str) -> tuple[Spec, str]:
@@ -260,6 +260,84 @@ Abstract: Test multi-line metadatas.
             self.assertEqual(len(absPs), 2)
             self.assertIn("Second line of the paragraph.", absPs[0].textContent())
             self.assertIn("And second line in the second paragraph.", absPs[1].textContent())
+
+    def test_known_keys_lowercase_lookup_and_display_names(self) -> None:
+        for normKey, mdSpec in keys.KNOWN_KEYS.items():
+            self.assertEqual(normKey, normKey.lower())
+            self.assertEqual(normKey, mdSpec.humanName.lower())
+
+        # Case-insensitive parsing (including acronyms, HTML tags, and lowercase multiline keys)
+        text = """<pre class=metadata>
+title: Case Insensitive Keys
+shortname: case-test
+group: test
+status: LS
+ed: https://example.com/ed
+canonical url: https://example.com/canon
+USE <I> AUTOLINKS: yes
+wpt display: closed
+inline github issues: title
+prepare for tr: yes
+max toc depth: 3
+editor: Example Editor
+abstract: First paragraph.
+
+  Second paragraph.
+</pre>
+"""
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            md = metadata.parse(text)
+        self.assertEqual(buf.getvalue(), "")
+        self.assertEqual(md.ED, "https://example.com/ed")
+        self.assertEqual(md.canonicalURL, "https://example.com/canon")
+        self.assertTrue(md.useIAutolinks)
+        self.assertEqual(md.wptDisplay, "closed")
+        self.assertEqual(md.inlineGithubIssues, "title")
+        self.assertTrue(md.prepTR)
+        self.assertEqual(md.maxToCDepth, 3)
+        self.assertEqual(md.abstract, ["First paragraph.", "", "Second paragraph."])
+        # allData stores canonical humanName; manuallySetKeys stores normalized lowercase keys
+        self.assertEqual(md.allData["Use <i> Autolinks"], ["yes"])
+        self.assertEqual(md.allData["WPT Display"], ["closed"])
+        self.assertEqual(md.allData["Canonical URL"], ["https://example.com/canon"])
+        self.assertIn("use <i> autolinks", md.manuallySetKeys)
+        self.assertIn("inline github issues", md.manuallySetKeys)
+
+        # CLI --md-* overrides work for lowercase acronyms and multi-word keys
+        cliMd = metadata.fromCommandLine(
+            [
+                "--md-ed=https://example.com/cli-ed",
+                "--md-url=https://example.com/cli-url",
+                "--md-wpt-display=open",
+                "--md-max-toc-depth=2",
+            ],
+        )
+        self.assertEqual(cliMd.ED, "https://example.com/cli-url")
+        self.assertEqual(cliMd.wptDisplay, "open")
+        self.assertEqual(cliMd.maxToCDepth, 2)
+        merged = metadata.join(md, cliMd)
+        self.assertEqual(merged.ED, "https://example.com/cli-url")
+        self.assertEqual(merged.wptDisplay, "open")
+        self.assertEqual(merged.maxToCDepth, 2)
+
+    def test_metadata_error_messages_preserve_display_text(self) -> None:
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            md = metadata.MetadataManager()
+            md.addData("wpt display", "bogus")
+            md.addData("use <i> autolinks", "bogus")
+            md.addData("cg maturity", "bogus")
+            md.addData("indent", "not-an-int")
+            md.addData("<!-- WPT Path Prefix", "/foo/")
+            md.addData("myCustomKey", "val")
+        out = buf.getvalue()
+        self.assertIn("WPT Display metadata only accepts", out)
+        self.assertIn("The Use <i> Autolinks field must be", out)
+        self.assertIn("CG Maturity metadata only accepts", out)
+        self.assertIn("Error while parsing 'Indent' metadata value:", out)
+        self.assertIn('Unknown metadata key "<!-- WPT Path Prefix".', out)
+        self.assertIn('Unknown metadata key "myCustomKey".', out)
 
     def test_custom_admonition_classes_from_metadata(self) -> None:
         text = """<pre class=metadata>

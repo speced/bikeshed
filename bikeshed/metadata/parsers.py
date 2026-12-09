@@ -438,7 +438,7 @@ def parseInlineGithubIssues(key: str, val: str, lineNum: str | int | None) -> t.
         return val
     b = boolish(val)
     if b is None:
-        m.die(f"Inline Github Issues must be 'title', 'full' or a boolish value. Got: '{val}'", lineNum=lineNum)
+        m.die(f"{key} must be 'title', 'full' or a boolish value. Got: '{val}'", lineNum=lineNum)
         return False
     if b is True:
         return "full"

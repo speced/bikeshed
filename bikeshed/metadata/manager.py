@@ -162,29 +162,28 @@ class MetadataManager:
             self.otherMetadata.setdefault(key, []).append(val)
             return self
 
-        if key not in ("ED", "TR", "URL"):
-            key = key.title()
-
-        if key not in keys.KNOWN_KEYS:
+        normKey = key.lower()
+        md = keys.KNOWN_KEYS.get(normKey)
+        if md is None:
             m.die(f'Unknown metadata key "{key}". Prefix custom keys with "!".', lineNum=lineNum)
             return self
 
-        md = keys.KNOWN_KEYS[key]
         try:
-            parsedVal = md.parse(key, val, lineNum=lineNum)
+            parsedVal = md.parse(md.humanName, val, lineNum=lineNum)
         except (ValueError, TypeError, KeyError, IndexError, OSError) as e:
-            m.die(f"Error while parsing '{key}' metadata value:\n  {val}\n{e}")
+            m.die(f"Error while parsing '{md.humanName}' metadata value:\n  {val}\n{e}")
             return self
 
-        self.allData[key].append(val)
-        self.addParsedData(key, parsedVal)
+        self.allData[md.humanName].append(val)
+        self.addParsedData(normKey, parsedVal)
         return self
 
     def addParsedData(self, key: str, val: t.Any) -> MetadataManager:
-        md = keys.KNOWN_KEYS[key]
+        normKey = key.strip().lower()
+        md = keys.KNOWN_KEYS[normKey]
         result = md.join(getattr(self, md.attrName), val)
         setattr(self, md.attrName, result)
-        self.manuallySetKeys.add(key)
+        self.manuallySetKeys.add(normKey)
         return self
 
     def computeImplicitMetadata(self, doc: t.SpecT) -> None:
@@ -202,7 +201,7 @@ class MetadataManager:
         ):
             self.issues.append(("GitHub", self.repository.formatIssueUrl()))
 
-        if doc.doctype.status.name in ("CG-LIVING", "CG-SNAPSHOT") and "Metadata Order" not in self.manuallySetKeys:
+        if doc.doctype.status.name in ("CG-LIVING", "CG-SNAPSHOT") and "metadata order" not in self.manuallySetKeys:
             # The redesign's header box names only the people. Everything else
             # bikeshed would list there -- this version, issue tracking -- is
             # either elsewhere in the box or not part of it at all.
@@ -220,7 +219,7 @@ class MetadataManager:
         if self.displayShortname:
             self.shortname = self.displayShortname.lower()
 
-        if "Indent" not in self.manuallySetKeys and doc.indentInfo and doc.indentInfo.size:
+        if "indent" not in self.manuallySetKeys and doc.indentInfo and doc.indentInfo.size:
             self.indent = doc.indentInfo.size
 
         if self.dieOn:
@@ -235,32 +234,32 @@ class MetadataManager:
             return False
 
         requiredMd = [
-            keys.KNOWN_KEYS["Status"],
-            keys.KNOWN_KEYS["Shortname"],
-            keys.KNOWN_KEYS["Title"],
+            keys.KNOWN_KEYS["status"],
+            keys.KNOWN_KEYS["shortname"],
+            keys.KNOWN_KEYS["title"],
         ]
 
         if doc.doctype.status:
             for mdName in doc.doctype.status.requires:
-                if mdName in keys.KNOWN_KEYS:
-                    requiredMd.append(keys.KNOWN_KEYS[mdName])
+                if (reqMd := keys.KNOWN_KEYS.get(mdName.lower())) is not None:
+                    requiredMd.append(reqMd)
                 else:
                     m.warn(
                         f"Programming error: your Status '{doc.doctype.status.fullName()}' claims to require the unknown metadata '{mdName}'. Please report this to the maintainer.",
                     )
         if doc.doctype.group:
             for mdName in doc.doctype.group.requires:
-                if mdName in keys.KNOWN_KEYS:
-                    requiredMd.append(keys.KNOWN_KEYS[mdName])
+                if (reqMd := keys.KNOWN_KEYS.get(mdName.lower())) is not None:
+                    requiredMd.append(reqMd)
                 else:
                     m.warn(
                         f"Programming error: your Group '{doc.doctype.group.fullName()}' claims to require the unknown metadata '{mdName}'. Please report this to the maintainer.",
                     )
 
         if not self.noEditor:
-            requiredMd.append(keys.KNOWN_KEYS["Editor"])
+            requiredMd.append(keys.KNOWN_KEYS["editor"])
         if not self.noAbstract:
-            requiredMd.append(keys.KNOWN_KEYS["Abstract"])
+            requiredMd.append(keys.KNOWN_KEYS["abstract"])
 
         errors = []
         for md in requiredMd:
@@ -605,14 +604,15 @@ def parse(text: str, *, extracted: h.ExtractedMetadata | None = None) -> Metadat
                 if match:
                     key = match[1].strip()
                     val = match[2].strip()
-                    if key in keys.KNOWN_KEYS and keys.KNOWN_KEYS[key].multiline:
+                    mdEntry = keys.KNOWN_KEYS.get(key.lower())
+                    if mdEntry and mdEntry.multiline:
                         multilineVal = True
                     elif key.startswith("!"):
                         multilineVal = True
                     else:
                         multilineVal = False
                     md.addData(key, val, lineNum=lineNum)
-                    lastKey = match[1]
+                    lastKey = key
                 else:
                     m.die(
                         f"Incorrectly formatted metadata line:\n{lineText}",
@@ -719,8 +719,6 @@ def fromCommandLine(overrides: list[str]) -> MetadataManager:
             continue
         # Convert the key into a metadata name
         key = match.group(1).replace("-", " ")
-        if key not in ("ED", "TR"):
-            key = key.title()
         val = match.group(2).strip()
         md.addData(key, val)
     return md

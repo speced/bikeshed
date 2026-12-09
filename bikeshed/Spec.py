@@ -219,7 +219,7 @@ class Spec:
         # (unless the caller explicitly overrode `Date` on the command line).
         if (
             self.testing
-            and (self.mdCommandLine is None or "Date" not in self.mdCommandLine.manuallySetKeys)
+            and (self.mdCommandLine is None or "date" not in self.mdCommandLine.manuallySetKeys)
             and self.mdDocument.allData.get("Date")
             and self.mdDocument.allData["Date"][-1] == "now"
         ):
