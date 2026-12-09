@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 import contextlib
-import errno
 import os
+import stat
 
-from .. import config, retrieve
+from .. import config, retrieve, t
 from .. import messages as m
 from . import manifest
 from .mode import UpdateMode
@@ -26,8 +26,13 @@ def update(
     updateMode: UpdateMode = UpdateMode.BOTH,
 ) -> manifest.Manifest | None:
     if path is None:
-        path = config.scriptPath("spec-data")
-    assert path is not None
+        path = config.dataPath()
+    if not dryRun:
+        try:
+            os.makedirs(path, exist_ok=True)
+        except OSError as e:
+            m.die(f"Couldn't create data directory '{path}':\n{e}")
+            return None
 
     from . import updateManifest
 
@@ -98,6 +103,7 @@ def fixupDataFiles(updateMode: UpdateMode = UpdateMode.NONE) -> None:
         # than whatever version you're on,
         # I need to switch you over to the new version.
         try:
+            os.makedirs(livePath(), exist_ok=True)
             for filename in os.listdir(readonlyPath()):
                 copyanything(readonlyPath(filename), livePath(filename))
             if os.path.isfile(livePath("anchors.data")) and os.path.isdir(livePath("anchors")):
@@ -218,22 +224,54 @@ def cleanupFiles(root: str, touchedPaths: dict[str, set[str] | None], dryRun: bo
         m.say("Success! Nothing to delete.")
 
 
+def _makeOwnerWritable(path: str, *, isDir: bool) -> None:
+    extra = stat.S_IRWXU if isDir else (stat.S_IRUSR | stat.S_IWUSR)
+    with contextlib.suppress(OSError):
+        os.chmod(path, os.stat(path).st_mode | extra)
+
+
+def _handleRemoveReadonly(
+    func: t.Callable[[str], object],
+    path: str,
+    exc: BaseException,
+) -> None:
+    if not isinstance(exc, PermissionError):
+        raise exc
+    parent = os.path.dirname(path)
+    if parent:
+        _makeOwnerWritable(parent, isDir=True)
+    _makeOwnerWritable(path, isDir=os.path.isdir(path))
+    func(path)
+
+
 def copyanything(src: str, dst: str) -> None:
     import shutil  # noqa: PLC0415
 
-    try:
-        shutil.rmtree(dst, ignore_errors=True)
-        shutil.copytree(src, dst)
-    except OSError as exc:
-        if exc.errno in (errno.ENOTDIR, errno.EINVAL):
-            shutil.copy(src, dst)
-        else:
-            raise
+    if os.path.isdir(dst) and not os.path.islink(dst):
+        shutil.rmtree(dst, onexc=_handleRemoveReadonly)
+    elif os.path.lexists(dst):
+        try:
+            os.remove(dst)
+        except PermissionError as exc:
+            _handleRemoveReadonly(os.remove, dst, exc)
+
+    if os.path.isdir(src):
+        shutil.copytree(src, dst, copy_function=shutil.copyfile)
+        for root, _, files in os.walk(dst):
+            _makeOwnerWritable(root, isDir=True)
+            for name in files:
+                _makeOwnerWritable(os.path.join(root, name), isDir=False)
+    else:
+        parent = os.path.dirname(dst)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        shutil.copyfile(src, dst)
+        _makeOwnerWritable(dst, isDir=False)
 
 
 def livePath(*segs: str) -> str:
-    return config.scriptPath("spec-data", *segs)
+    return config.dataPath(*segs)
 
 
 def readonlyPath(*segs: str) -> str:
-    return config.scriptPath("spec-data", "readonly", *segs)
+    return config.readonlyDataPath(*segs)

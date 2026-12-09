@@ -118,6 +118,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
             m.die(f"Couldn't save spec database to disk.\n{e}")
             return None
         try:
+            os.makedirs(os.path.join(path, "headings"), exist_ok=True)
             for specName, specHeadings in headings.items():
                 p = os.path.join(path, "headings", f"headings-{specName}.json")
                 writtenPaths.add(p)

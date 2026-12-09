@@ -268,7 +268,7 @@ def createParser() -> argparse.ArgumentParser:
 
     updateParser = subparsers.add_parser(
         "update",
-        help="Update supporting files (those in /spec-data).",
+        help="Update supporting spec-data files in Bikeshed's data directory (override with BIKESHED_DATA_DIR).",
         epilog="If no options are specified, everything is downloaded.",
     )
     updateModeGroup = updateParser.add_mutually_exclusive_group()

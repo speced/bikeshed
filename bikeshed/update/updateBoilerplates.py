@@ -131,8 +131,7 @@ async def downloadFile(path: str, session: t.Any) -> Result[str, t.Awaitable[str
 )
 async def saveFile(path: str, data: str) -> Result[str, t.Awaitable[str]]:
     dirPath = os.path.dirname(path)
-    if not os.path.exists(dirPath):
-        os.makedirs(dirPath)
+    os.makedirs(dirPath, exist_ok=True)
     async with aiofiles.open(path, "w", encoding="utf-8") as fh:
         await fh.write(data)
         return Ok(path)

@@ -25,13 +25,16 @@ from .dfnTypes import (
     unexportedIgnorableTypes,
 )
 from .main import (
+    cachePath,
     chrootPath,
+    dataPath,
     docPath,
     doEvery,
     englishFromList,
     flatIntersperse,
     intersperse,
     processTextNodes,
+    readonlyDataPath,
     reSubObject,
     safeIndex,
     scriptPath,

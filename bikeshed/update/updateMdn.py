@@ -26,8 +26,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
     if not dryRun:
         try:
             mdnSpecLinksDir = os.path.join(path, "mdn")
-            if not os.path.exists(mdnSpecLinksDir):
-                os.makedirs(mdnSpecLinksDir)
+            os.makedirs(mdnSpecLinksDir, exist_ok=True)
             # SPECMAP.json format:
             # {
             #     "https://compat.spec.whatwg.org/": "compat.json",

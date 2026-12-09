@@ -91,6 +91,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
     writtenPaths = set()
     if not dryRun:
         try:
+            os.makedirs(os.path.join(path, "caniuse"), exist_ok=True)
             p = os.path.join(path, "caniuse", "data.json")
             writtenPaths.add(p)
             with open(p, "w", encoding="utf-8") as fh:

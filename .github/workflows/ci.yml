@@ -49,6 +49,113 @@ jobs:
         bikeshed --no-update test --all --test-dir "$TESTS_DIR"
         bikeshed --no-update test --binary bikeshed --manual --filter basic001 biblio001 --test-dir "$TESTS_DIR"
 
+  readonly-install:
+    needs: lint
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Set up Python
+      uses: actions/setup-python@v7
+      with:
+        python-version: '3.14.9'
+    - name: Build wheel into read-only mount
+      shell: bash
+      env:
+        RO_VENV: ${{ runner.temp }}/ro-venv
+      run: |
+        set -euo pipefail
+        python -m pip install --upgrade pip build setuptools wheel
+        python -m build --no-isolation
+        python -m venv "$RO_VENV"
+        "$RO_VENV/bin/python" -m pip install dist/*.whl
+        find "$RO_VENV" -exec touch -h -d '@1' {} +
+        chmod -R a-w "$RO_VENV"
+        sudo mount --bind "$RO_VENV" "$RO_VENV"
+        sudo mount -o remount,ro,bind "$RO_VENV"
+        if sudo touch "$RO_VENV/probe" 2>/dev/null; then
+          echo "ERROR: $RO_VENV is still writable" >&2
+          exit 1
+        fi
+    - name: Verify Bikeshed runs from read-only install
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        RO_VENV: ${{ runner.temp }}/ro-venv
+        TESTS_DIR: ${{ github.workspace }}/tests
+      run: |
+        set -euo pipefail
+        cat > "$RUNNER_TEMP/ro-check.bs" <<'EOF'
+        <pre class=metadata>
+        Title: Read-Only Install Check
+        Group: test
+        Shortname: ro-check
+        Level: 1
+        Status: LS
+        ED: https://example.com/ro-check
+        Abstract: Verifies offline readonly fallback including cross-refs and biblio.
+        Editor: Example Editor
+        Date: 1970-01-01
+        </pre>
+
+        A [=string=] per [[!INFRA]].
+        EOF
+
+        # 1. Offline fallback to bundled readonly spec-data with unwritable HOME (like a Nix sandbox).
+        env -u XDG_DATA_HOME -u XDG_CACHE_HOME -u BIKESHED_DATA_DIR -u BIKESHED_CACHE_DIR \
+          HOME=/nonexistent \
+          "$RO_VENV/bin/bikeshed" --no-update spec \
+          "$RUNNER_TEMP/ro-check.bs" \
+          "$RUNNER_TEMP/out-offline.html"
+        test -s "$RUNNER_TEMP/out-offline.html"
+
+        # 2. Manual test suite against the read-only mount.
+        HOME=/nonexistent "$RO_VENV/bin/bikeshed" --no-update test --manual --test-dir "$TESTS_DIR"
+
+        # 3. Verify XDG resolution and fixupDataFiles() copying out of 0444/0555 files as writable.
+        XDG_DATA="$RUNNER_TEMP/xdg-data"
+        XDG_CACHE="$RUNNER_TEMP/xdg-cache"
+        mkdir -p "$XDG_DATA/bikeshed/spec-data"
+        printf 'manifest updated=(date-time)"2000-01-01T00:00:00+00:00" version=0.0 {\n}\n' \
+          > "$XDG_DATA/bikeshed/spec-data/manifest.txt"
+        XDG_DATA_HOME="$XDG_DATA" XDG_CACHE_HOME="$XDG_CACHE" \
+          "$RO_VENV/bin/python" - <<'PY'
+        import os
+        from bikeshed import config, update
+        from bikeshed.update.mode import UpdateMode
+
+        expected_data = os.path.join(os.environ["XDG_DATA_HOME"], "bikeshed", "spec-data")
+        expected_cache = os.path.join(os.environ["XDG_CACHE_HOME"], "bikeshed")
+        assert config.dataPath() == expected_data, config.dataPath()
+        assert config.cachePath() == expected_cache, config.cachePath()
+
+        update.fixupDataFiles(updateMode=UpdateMode.NONE)
+        assert os.path.isfile(os.path.join(expected_data, "anchors.data"))
+        for root, _dirs, files in os.walk(expected_data):
+            assert os.access(root, os.W_OK), f"Directory not writable: {root}"
+            for name in files:
+                p = os.path.join(root, name)
+                assert os.access(p, os.W_OK), f"File not writable: {p}"
+        PY
+
+        XDG_DATA_HOME="$XDG_DATA" XDG_CACHE_HOME="$XDG_CACHE" \
+          "$RO_VENV/bin/bikeshed" --no-update spec \
+          "$RUNNER_TEMP/ro-check.bs" \
+          "$RUNNER_TEMP/out-xdg.html"
+        test -s "$RUNNER_TEMP/out-xdg.html"
+    - name: Unmount read-only venv
+      if: always()
+      shell: bash
+      env:
+        RO_VENV: ${{ runner.temp }}/ro-venv
+      run: |
+        if mountpoint -q "$RO_VENV"; then
+          sudo umount "$RO_VENV"
+        fi
+        if [ -d "$RO_VENV" ]; then
+          chmod -R u+w "$RO_VENV"
+        fi
+
   lint:
 
     runs-on: ubuntu-latest

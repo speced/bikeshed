@@ -200,6 +200,7 @@ class Manifest:
         return (dtNow() - self.dt).days
 
     def save(self, path: str) -> None:
+        os.makedirs(path, exist_ok=True)
         with open(os.path.join(path, "manifest.txt"), "w", encoding="utf-8") as fh:
             fh.write(str(self))
 

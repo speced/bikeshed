@@ -20,6 +20,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
     if not dryRun:
         groupedBiblios, allNames = groupBiblios(biblios)
         # Save each group to a file
+        os.makedirs(os.path.join(path, "biblio"), exist_ok=True)
         for group, biblios in groupedBiblios.items():
             try:
                 p = os.path.join(path, "biblio", f"biblio-{group}.data")

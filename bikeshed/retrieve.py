@@ -75,9 +75,9 @@ class DataFileRequester:
         if fileType is None:
             fileType = self.fileType
         if fileType == "readonly":
-            return config.scriptPath("spec-data", "readonly", *segs)
+            return config.readonlyDataPath(*segs)
         else:
-            return config.scriptPath("spec-data", *segs)
+            return config.dataPath(*segs)
 
     @t.overload
     def _fail(self, location: str, str: t.Literal[True], okayToFail: bool) -> str: ...
@@ -136,9 +136,6 @@ def retrieveBoilerplateFile(
 
     searchLocally = allowLocal and doc.md.localBoilerplate[name]
 
-    def boilerplatePath(*segs: str) -> str:
-        return dataFile.path("boilerplate", *segs)
-
     filenames = []
     if statusName:
         filenames.append(f"{name}-{statusName}.include")
@@ -163,19 +160,28 @@ def retrieveBoilerplateFile(
                 source = doc.inputSource.relative(fn)
                 if source:
                     sources.append(source)
-    # 2: Look in the group's folder
-    if groupName and orgName:
+    requester: DataFileRequester | None = dataFile
+    while requester is not None:
+        # 2: Look in the group's folder
+        if groupName and orgName:
+            sources.extend(
+                InputSource.FileInputSource(
+                    requester.path("boilerplate", "org-" + orgName, groupName, fn),
+                    chroot=False,
+                )
+                for fn in filenames
+            )
+        # 3: Look in the org's folder
+        if orgName:
+            sources.extend(
+                InputSource.FileInputSource(requester.path("boilerplate", "org-" + orgName, fn), chroot=False)
+                for fn in filenames
+            )
+        # 4: Look in the generic defaults
         sources.extend(
-            InputSource.FileInputSource(boilerplatePath("org-" + orgName, groupName, fn), chroot=False)
-            for fn in filenames
+            InputSource.FileInputSource(requester.path("boilerplate", "default", fn), chroot=False) for fn in filenames
         )
-    # 3: Look in the org's folder
-    if orgName:
-        sources.extend(
-            InputSource.FileInputSource(boilerplatePath("org-" + orgName, fn), chroot=False) for fn in filenames
-        )
-    # 4: Look in the generic defaults
-    sources.extend(InputSource.FileInputSource(boilerplatePath("default", fn), chroot=False) for fn in filenames)
+        requester = requester.fallback
 
     # Watch all the possible sources, not just the one that got used, because if
     # an earlier one appears, we want to rebuild.

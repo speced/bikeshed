@@ -3,8 +3,11 @@ from __future__ import annotations
 import dataclasses
 import io
 import json
+import ntpath
 import os
+import posixpath
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -726,6 +729,202 @@ class TestFatalBuildError(unittest.TestCase):
             cli.main()
         self.assertEqual(ctx.exception.code, 2)
         self.assertIn("cli boom", buf.getvalue())
+
+
+class TestPlatformPathsAndReadonly(unittest.TestCase):
+    def test_platform_data_and_cache_defaults(self) -> None:
+        with (
+            mock.patch.object(sys, "platform", "linux"),
+            mock.patch.object(os, "path", posixpath),
+            mock.patch.object(posixpath, "expanduser", return_value="/home/alice"),
+        ):
+            with mock.patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(
+                    config.dataPath("manifest.txt"),
+                    "/home/alice/.local/share/bikeshed/spec-data/manifest.txt",
+                )
+                self.assertEqual(
+                    config.cachePath("github-issues.json"),
+                    "/home/alice/.cache/bikeshed/github-issues.json",
+                )
+            with mock.patch.dict(
+                os.environ,
+                {"XDG_DATA_HOME": "/srv/data", "XDG_CACHE_HOME": "/srv/cache"},
+                clear=True,
+            ):
+                self.assertEqual(config.dataPath(), "/srv/data/bikeshed/spec-data")
+                self.assertEqual(config.cachePath(), "/srv/cache/bikeshed")
+            # Relative XDG paths must be ignored per the XDG Base Directory Specification.
+            with mock.patch.dict(
+                os.environ,
+                {"XDG_DATA_HOME": "rel/data", "XDG_CACHE_HOME": "rel/cache"},
+                clear=True,
+            ):
+                self.assertEqual(config.dataPath(), "/home/alice/.local/share/bikeshed/spec-data")
+                self.assertEqual(config.cachePath(), "/home/alice/.cache/bikeshed")
+
+        with (
+            mock.patch.object(sys, "platform", "darwin"),
+            mock.patch.object(os, "path", posixpath),
+            mock.patch.object(posixpath, "expanduser", return_value="/Users/alice"),
+            mock.patch.dict(os.environ, {"XDG_DATA_HOME": "/ignored", "XDG_CACHE_HOME": "/ignored"}, clear=True),
+        ):
+            self.assertEqual(config.dataPath(), "/Users/alice/Library/Application Support/bikeshed/spec-data")
+            self.assertEqual(config.cachePath(), "/Users/alice/Library/Caches/bikeshed")
+
+        with (
+            mock.patch.object(sys, "platform", "win32"),
+            mock.patch.object(os, "path", ntpath),
+            mock.patch.object(ntpath, "expanduser", return_value=r"C:\Users\alice"),
+        ):
+            with mock.patch.dict(os.environ, {"LOCALAPPDATA": r"D:\LocalAppData"}, clear=True):
+                self.assertEqual(config.dataPath(), r"D:\LocalAppData\bikeshed\spec-data")
+                self.assertEqual(config.cachePath(), r"D:\LocalAppData\bikeshed\Cache")
+            with mock.patch.dict(os.environ, {"LOCALAPPDATA": r"\drive-relative"}, clear=True):
+                self.assertEqual(config.dataPath(), r"C:\Users\alice\AppData\Local\bikeshed\spec-data")
+                self.assertEqual(config.cachePath(), r"C:\Users\alice\AppData\Local\bikeshed\Cache")
+            with mock.patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(config.dataPath(), r"C:\Users\alice\AppData\Local\bikeshed\spec-data")
+                self.assertEqual(config.cachePath(), r"C:\Users\alice\AppData\Local\bikeshed\Cache")
+
+    def test_env_overrides_and_requester_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            customData = os.path.join(tmpdir, "my-data")
+            customCache = os.path.join(tmpdir, "my-cache")
+            with mock.patch.dict(
+                os.environ,
+                {"BIKESHED_DATA_DIR": customData, "BIKESHED_CACHE_DIR": customCache},
+                clear=False,
+            ):
+                self.assertEqual(config.dataPath("anchors.data"), os.path.join(customData, "anchors.data"))
+                self.assertEqual(
+                    config.cachePath("github-issues.json"),
+                    os.path.join(customCache, "github-issues.json"),
+                )
+                self.assertEqual(
+                    retrieve.DataFileRequester(fileType="latest").path("manifest.txt"),
+                    os.path.join(customData, "manifest.txt"),
+                )
+                self.assertEqual(
+                    retrieve.DataFileRequester(fileType="readonly").path("manifest.txt"),
+                    config.readonlyDataPath("manifest.txt"),
+                )
+
+    def test_boilerplate_retrieval_falls_back_to_readonly_when_data_dir_empty(self) -> None:
+        from bikeshed import InputSource, Spec  # noqa: PLC0415
+
+        bsText = """<pre class=metadata>
+Title: Fallback Check
+Group: test
+Shortname: fallback-check
+Level: 1
+Status: LS
+ED: https://example.com/fallback-check
+Abstract: Testing readonly boilerplate fallback.
+Editor: Example Editor
+Date: 1970-01-01
+</pre>
+A [=string=] per [[!INFRA]].
+"""
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            mock.patch.dict(
+                os.environ,
+                {
+                    "BIKESHED_DATA_DIR": os.path.join(tmpdir, "nonexistent-data"),
+                    "BIKESHED_CACHE_DIR": os.path.join(tmpdir, "nonexistent-cache"),
+                },
+                clear=False,
+            ),
+            m.newMessageState(fh=io.StringIO(), printMode="plain", dieOn="nothing"),
+            Spec(
+                inputSource=InputSource.StringInputSource(bsText, sourceName="<unit-test>"),
+                fileRequester=retrieve.defaultRequester,
+            ) as doc,
+        ):
+            doc.preprocess()
+            self.assertIn("Fallback Check", doc.serialize() or "")
+
+    def test_copyanything_restores_write_permissions_from_readonly_source(self) -> None:
+        from bikeshed.update.main import copyanything  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            srcDir = os.path.join(tmpdir, "src")
+            nestedDir = os.path.join(srcDir, "sub")
+            os.makedirs(nestedDir)
+            srcFile = os.path.join(nestedDir, "data.txt")
+            with open(srcFile, "w", encoding="utf-8") as fh:
+                fh.write("hello")
+            os.chmod(srcFile, stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+            if sys.platform != "win32":
+                os.chmod(nestedDir, stat.S_IRUSR | stat.S_IXUSR)
+                os.chmod(srcDir, stat.S_IRUSR | stat.S_IXUSR)
+            dstDir = os.path.join(tmpdir, "dst")
+            try:
+                copyanything(srcDir, dstDir)
+                copiedFile = os.path.join(dstDir, "sub", "data.txt")
+                self.assertTrue(os.access(dstDir, os.W_OK))
+                self.assertTrue(os.access(os.path.join(dstDir, "sub"), os.W_OK))
+                self.assertTrue(os.access(copiedFile, os.W_OK))
+                # Overwriting a previously read-only destination also succeeds.
+                os.chmod(copiedFile, stat.S_IRUSR)
+                if sys.platform != "win32":
+                    os.chmod(os.path.join(dstDir, "sub"), stat.S_IRUSR | stat.S_IXUSR)
+                copyanything(srcDir, dstDir)
+                self.assertTrue(os.access(copiedFile, os.W_OK))
+            finally:
+                if sys.platform != "win32":
+                    os.chmod(srcDir, stat.S_IRWXU)
+                    os.chmod(nestedDir, stat.S_IRWXU)
+                os.chmod(srcFile, stat.S_IRUSR | stat.S_IWUSR)
+
+    def test_github_issues_cache_uses_cache_dir(self) -> None:
+        import requests  # noqa: PLC0415
+
+        from bikeshed import InputSource, Spec, admonitions  # noqa: PLC0415
+
+        fakeResponse = mock.Mock()
+        fakeResponse.status_code = 200
+        fakeResponse.headers = {"ETag": '"etag-1"'}
+        fakeResponse.json.return_value = {"number": 42, "title": "Cached Title", "body_html": "<p>Body</p>"}
+
+        bsText = """<pre class=metadata>
+Title: Issue Cache Check
+Group: test
+Shortname: issue-cache
+Level: 1
+Status: LS
+ED: https://example.com/issue-cache
+Abstract: Test.
+Editor: Example Editor
+Repository: example/repo
+Inline GitHub Issues: title
+</pre>
+<p class=issue data-remote-issue-id='example/repo#42'>Issue</p>
+"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cacheDir = os.path.join(tmpdir, "cache-root")
+            with (
+                mock.patch.dict(
+                    os.environ,
+                    {"BIKESHED_DATA_DIR": os.path.join(tmpdir, "empty-data"), "BIKESHED_CACHE_DIR": cacheDir},
+                    clear=False,
+                ),
+                mock.patch.object(requests, "get", return_value=fakeResponse),
+                m.newMessageState(fh=io.StringIO(), printMode="plain", dieOn="nothing"),
+                Spec(
+                    inputSource=InputSource.StringInputSource(bsText, sourceName="<unit-test>"),
+                    fileRequester=retrieve.defaultRequester,
+                ) as doc,
+            ):
+                doc.assembleDocument()
+                admonitions.processIssuesAndExamples(doc)
+                admonitions.inlineRemoteIssues(doc)
+            cacheFile = os.path.join(cacheDir, "github-issues.json")
+            self.assertTrue(os.path.isfile(cacheFile))
+            with open(cacheFile, encoding="utf-8") as fh:
+                saved = json.load(fh)
+            self.assertEqual(saved["example/repo/42"]["title"], "Cached Title")
 
 
 if __name__ == "__main__":

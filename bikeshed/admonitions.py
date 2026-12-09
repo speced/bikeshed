@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 
 from . import config, h, printjson, repository, t
@@ -93,7 +94,13 @@ def inlineRemoteIssues(doc: t.SpecT) -> None:
 
     logging.captureWarnings(True)
 
-    responses = json.loads(doc.dataFile.fetch("github-issues.json", str=True))
+    cacheFile = config.cachePath("github-issues.json")
+    try:
+        with open(cacheFile, encoding="utf-8") as fh:
+            rawResponses = fh.read()
+    except OSError:
+        rawResponses = doc.dataFile.fetch("github-issues.json", str=True, okayToFail=True)
+    responses = json.loads(rawResponses) if rawResponses else {}
     for i, issue in enumerate(inlineIssues):
         issueUserRepo = f"{issue.user}/{issue.repo}"
         key = f"{issueUserRepo}/{issue.num}"
@@ -202,7 +209,8 @@ def inlineRemoteIssues(doc: t.SpecT) -> None:
             el.tag = "div"
     # Save the cache for later
     try:
-        with open(config.scriptPath("spec-data", "github-issues.json"), "w", encoding="utf-8") as f:
+        os.makedirs(os.path.dirname(cacheFile), exist_ok=True)
+        with open(cacheFile, "w", encoding="utf-8") as f:
             f.write(json.dumps(responses, ensure_ascii=False, indent=2, sort_keys=True))
     except OSError as e:
         m.warn(f"Couldn't save GitHub Issues cache to disk.\n{e}")

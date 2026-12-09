@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import time
 
 from .. import messages, t
@@ -184,6 +185,46 @@ SCRIPT_PATH_BASE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 def scriptPath(*pathSegs: str) -> str:
     return os.path.join(SCRIPT_PATH_BASE, *pathSegs)
+
+
+def _envAbsDir(envVar: str, *fallbackRel: str) -> str:
+    override = os.environ.get(envVar)
+    if override and os.path.isabs(override) and (sys.platform != "win32" or bool(os.path.splitdrive(override)[0])):
+        return override
+    return os.path.join(os.path.expanduser("~"), *fallbackRel)
+
+
+def dataPath(*pathSegs: str) -> str:
+    """Return a path inside Bikeshed's writable per-user spec-data directory."""
+    override = os.environ.get("BIKESHED_DATA_DIR")
+    if override:
+        base = os.path.abspath(os.path.expanduser(override))
+    elif sys.platform == "win32":
+        base = os.path.join(_envAbsDir("LOCALAPPDATA", "AppData", "Local"), "bikeshed", "spec-data")
+    elif sys.platform == "darwin":
+        base = os.path.join(os.path.expanduser("~"), "Library", "Application Support", "bikeshed", "spec-data")
+    else:
+        base = os.path.join(_envAbsDir("XDG_DATA_HOME", ".local", "share"), "bikeshed", "spec-data")
+    return os.path.join(base, *pathSegs)
+
+
+def readonlyDataPath(*pathSegs: str) -> str:
+    """Return a path inside the read-only baseline spec-data bundled with Bikeshed."""
+    return scriptPath("spec-data", "readonly", *pathSegs)
+
+
+def cachePath(*pathSegs: str) -> str:
+    """Return a path inside Bikeshed's writable per-user cache directory."""
+    override = os.environ.get("BIKESHED_CACHE_DIR")
+    if override:
+        base = os.path.abspath(os.path.expanduser(override))
+    elif sys.platform == "win32":
+        base = os.path.join(_envAbsDir("LOCALAPPDATA", "AppData", "Local"), "bikeshed", "Cache")
+    elif sys.platform == "darwin":
+        base = os.path.join(os.path.expanduser("~"), "Library", "Caches", "bikeshed")
+    else:
+        base = os.path.join(_envAbsDir("XDG_CACHE_HOME", ".cache"), "bikeshed")
+    return os.path.join(base, *pathSegs)
 
 
 def docPath(doc: t.SpecT, *pathSegs: str) -> str | None:

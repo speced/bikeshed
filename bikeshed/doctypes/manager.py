@@ -265,6 +265,9 @@ def _writeDoctypesCache(cachePath: str, payload: DoctypesCacheDict) -> None:
     """Atomically write the JSON cache; silently skip on read-only installs (`OSError`)."""
     tmpPath = f"{cachePath}.{os.getpid()}.{id(payload)}.tmp"
     try:
+        parent = os.path.dirname(cachePath)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
         with open(tmpPath, "w", encoding="utf-8") as fh:
             fh.write(json.dumps(payload, separators=(",", ":"), ensure_ascii=False))
         os.replace(tmpPath, cachePath)
