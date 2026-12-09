@@ -163,7 +163,6 @@ class MetadataManager:
         self.inferCSSDfns: bool = False
         self.informativeClasses: list[str] = []
         self.inlineGithubIssues: bool = False
-        self.inlineTagCommands: dict[str, str] = {}
         self.issueClass: str = "issue"
         self.issues: list[tuple[str, str]] = []
         self.issueTrackerTemplate: str | None = None

@@ -75,7 +75,6 @@ _KNOWN_METADATA: tuple[Metadata, ...] = (
     Metadata("Infer CSS Dfns", "inferCSSDfns", MergeStrategy.VALUE, parsers.parseBoolean),
     Metadata("Informative Classes", "informativeClasses", MergeStrategy.LIST, parsers.parseCommaSeparated),
     Metadata("Inline GitHub Issues", "inlineGithubIssues", MergeStrategy.VALUE, parsers.parseInlineGithubIssues),
-    Metadata("Inline Tag Command", "inlineTagCommands", MergeStrategy.DICT, parsers.parseInlineTagCommand),
     Metadata("Issue Class", "issueClass", MergeStrategy.VALUE, parsers.parseHtmlClass),
     Metadata("Issue Tracker Template", "issueTrackerTemplate", MergeStrategy.VALUE, parsers.parseLiteral),
     Metadata("Issue Tracking", "issues", MergeStrategy.LIST, parsers.parseLinkedText),

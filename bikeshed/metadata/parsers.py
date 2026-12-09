@@ -656,12 +656,6 @@ def parsePreviousVersion(key: str, val: str, lineNum: str | int | None) -> list[
     return [PreviousVersionUrl(val)]
 
 
-def parseInlineTagCommand(key: str, val: str, lineNum: str | int | None) -> dict[str, str]:
-    tag, _, command = val.strip().partition(" ")
-    command = command.strip()
-    return {tag: command}
-
-
 def parseDieOn(key: str, val: str, lineNum: str | int | None) -> str | t.UnsetT:
     return parseFixedList(key, val, list(m.MESSAGE_LEVELS.keys()), lineNum)
 
