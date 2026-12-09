@@ -590,13 +590,38 @@ def parse(text: str, *, extracted: h.ExtractedMetadata | None = None) -> Metadat
         md.hasMetadata = True
         lastKey: str | None = None
         multilineVal = False
+        inComment = False
+        commentStartLine: int | None = None
         startLine = block.startTag.endLine
         for offset, lineText in enumerate(block.data.splitlines(keepends=True)):
             lineNum = startLine + offset
-            # Skip newlines except for multiline blocks
-            if lineText.strip() == "" and not multilineVal:
+            if inComment:
+                endIdx = lineText.find("-->")
+                if endIdx != -1:
+                    inComment = False
+                    if lineText[endIdx + 3 :].strip() != "":
+                        m.die(
+                            "Significant text isn't allowed after '-->' closing a comment in metadata.",
+                            lineNum=lineNum,
+                        )
                 continue
-            if lastKey and (lineText.strip() == "" or re.match(r"\s+", lineText)):
+            if lineText.startswith("<!--"):
+                endIdx = lineText.find("-->", 4)
+                if endIdx != -1:
+                    if lineText[endIdx + 3 :].strip() != "":
+                        m.die(
+                            "Significant text isn't allowed after '-->' closing a comment in metadata.",
+                            lineNum=lineNum,
+                        )
+                else:
+                    inComment = True
+                    commentStartLine = lineNum
+                continue
+            stripped = lineText.strip()
+            # Skip newlines except for multiline blocks
+            if stripped == "" and not multilineVal:
+                continue
+            if lastKey and (stripped == "" or re.match(r"\s+", lineText)):
                 # empty lines, or lines that start with 1+ spaces, continue previous key
                 md.addData(lastKey, lineText, lineNum=lineNum)
             else:
@@ -619,6 +644,8 @@ def parse(text: str, *, extracted: h.ExtractedMetadata | None = None) -> Metadat
                         lineNum=lineNum,
                     )
                     continue
+        if inComment:
+            m.die("Unclosed HTML comment in metadata block.", lineNum=commentStartLine)
     if extracted.h1Title is not None and md.title is None:
         md.addData("Title", extracted.h1Title, lineNum=extracted.h1Line)
     return md

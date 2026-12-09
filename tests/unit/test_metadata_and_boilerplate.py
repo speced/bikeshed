@@ -339,6 +339,150 @@ abstract: First paragraph.
         self.assertIn('Unknown metadata key "<!-- WPT Path Prefix".', out)
         self.assertIn('Unknown metadata key "myCustomKey".', out)
 
+    def test_html_comments_in_metadata_blocks(self) -> None:
+        text = "\n".join(
+            [
+                "<pre class=metadata>",
+                "<!-- Top-level comment -->",
+                "<!---->",
+                "Title: Comment Test",
+                "<!-- Single-line comment with colon: and trailing spaces -->   ",
+                "Shortname: comment-test",
+                "<!--",
+                "Status: IGNORED",
+                "Group: ignored",
+                "  <!-- nested-looking start is ignored until next end -->",
+                "Status: LS",
+                "Group: test",
+                "ED: https://example.com/comment-test",
+                "Editor: Example Editor",
+                "Abstract: <!-- inline comment --> First line.",
+                "<!-- Unindented comment inside multiline continuation is stripped -->",
+                "  <!-- Indented comment is kept as part of the continuation value -->",
+                "  Second line <!-- kept literal --> here.",
+                "!Link: https://example.com/?resolution=--->open",
+                "</pre>",
+                "",
+            ],
+        )
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            md = metadata.parse(text)
+        self.assertEqual(buf.getvalue(), "")
+        self.assertEqual(md.title, "Comment Test")
+        self.assertEqual(md.rawStatus, "LS")
+        self.assertEqual(md.rawGroup, "test")
+        self.assertEqual(
+            md.abstract,
+            [
+                "<!-- inline comment --> First line.",
+                "<!-- Indented comment is kept as part of the continuation value -->",
+                "Second line <!-- kept literal --> here.",
+            ],
+        )
+        self.assertEqual(md.otherMetadata["Link"], ["https://example.com/?resolution=--->open"])
+
+    def test_html_comments_in_metadata_strict_errors_and_edges(self) -> None:
+        # 1. `<!--` not at column 0 (either inline or indented) is literal, not a metadata comment
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            metadata.parse("<pre class=metadata>\nFoo <!--: bar baz -->\n</pre>\n")
+        self.assertIn('Unknown metadata key "Foo <!--".', buf.getvalue())
+
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            metadata.parse("<pre class=metadata>\n  <!-- indented comment at top -->\n</pre>\n")
+        self.assertIn("Incorrectly formatted metadata line:", buf.getvalue())
+
+        # 2. Single-line comment with trailing text after first `-->` errors and closes the comment
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            md = metadata.parse(
+                "\n".join(
+                    [
+                        "<pre class=metadata>",
+                        "<!-- a --> Title: Not Parsed",
+                        "<!-- one --> <!-- two -->",
+                        "Shortname: after-errors",
+                        "</pre>",
+                        "",
+                    ],
+                ),
+            )
+        out = buf.getvalue()
+        self.assertEqual(out.count("Significant text isn't allowed after '-->'"), 2)
+        self.assertIn("LINE 2:", out)
+        self.assertIn("LINE 3:", out)
+        self.assertIsNone(md.title)
+        self.assertEqual(md.displayShortname, "after-errors")
+
+        # 3. Multi-line comment with trailing text on closing line errors and closes the comment
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            md = metadata.parse(
+                "\n".join(
+                    [
+                        "<pre class=metadata>",
+                        "<!--",
+                        "body --> trailing",
+                        "Title: Still Parsed",
+                        "</pre>",
+                        "",
+                    ],
+                ),
+            )
+        out = buf.getvalue()
+        self.assertIn("LINE 3: Significant text isn't allowed after '-->'", out)
+        self.assertEqual(md.title, "Still Parsed")
+
+        # 4. `<!-->` and `<!--->` do not overlap/self-close; they wait for a real `-->`
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            md = metadata.parse(
+                "\n".join(
+                    [
+                        "<pre class=metadata>",
+                        "<!-->",
+                        "Title: Inside Comment",
+                        "-->",
+                        "<!--->",
+                        "Shortname: Inside Comment",
+                        "-->",
+                        "Group: real-group",
+                        "</pre>",
+                        "",
+                    ],
+                ),
+            )
+        self.assertEqual(buf.getvalue(), "")
+        self.assertIsNone(md.title)
+        self.assertIsNone(md.displayShortname)
+        self.assertEqual(md.rawGroup, "real-group")
+
+        # 5. Unclosed comment reports the opening line and does not bleed into a later block
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            md = metadata.parse(
+                "\n".join(
+                    [
+                        "<pre class=metadata>",
+                        "Title: Block 1",
+                        "<!-- unclosed",
+                        "Shortname: swallowed",
+                        "</pre>",
+                        "<pre class=metadata>",
+                        "Group: block2",
+                        "</pre>",
+                        "",
+                    ],
+                ),
+            )
+        out = buf.getvalue()
+        self.assertIn("LINE 3: Unclosed HTML comment in metadata block.", out)
+        self.assertEqual(md.title, "Block 1")
+        self.assertIsNone(md.displayShortname)
+        self.assertEqual(md.rawGroup, "block2")
+
     def test_custom_admonition_classes_from_metadata(self) -> None:
         text = """<pre class=metadata>
 Title: Admonition Classes Test
