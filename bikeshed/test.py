@@ -6,7 +6,9 @@ import enum
 import io
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import time
 import unittest
 
@@ -103,7 +105,7 @@ class TestFilter:
         patterns = getattr(options, "filters", None) or None
         groups: TestGroup = getattr(options, "groups", TestGroup.NONE) or TestGroup.NONE
         if not groups:
-            if options.rebase:
+            if options.rebase or getattr(options, "binary", None):
                 groups = TestGroup.SPECS
             elif patterns:
                 groups = TestGroup.ALL
@@ -327,6 +329,9 @@ def run(
     filters: TestFilter,
     md: t.MetadataLayer | None = None,
     profile: bool = False,
+    *,
+    binary: str | None = None,
+    extraArgs: t.Sequence[str] = (),
 ) -> bool:
     runUnit = TestGroup.UNIT in filters.groups
     runSpecs = bool(filters.groups & TestGroup.SPECS)
@@ -353,15 +358,19 @@ def run(
             try:
                 total += 1
                 start = time.perf_counter()
-                consoleFh = io.StringIO()
-                with m.newMessageState(fh=consoleFh, printMode="plain") as _:
-                    doc = processTest(path, md)
-                    testConsole = consoleFh.getvalue()
-                with doc:
-                    testOutput = doc.serialize()
+                if binary is not None:
+                    testOutput, testConsole = processTestBinary(binary, path, extraArgs)
+                else:
+                    consoleFh = io.StringIO()
+                    with m.newMessageState(fh=consoleFh, printMode="plain") as _:
+                        doc = processTest(path, md)
+                        testConsole = consoleFh.getvalue()
+                    with doc:
+                        testOutput = doc.serialize()
+                    if testOutput is None:
+                        m.p(m.printColor("Serialization failed.", color="red"))
                 times.append(TestTiming(time.perf_counter() - start, testName))
                 if testOutput is None:
-                    m.p(m.printColor("Serialization failed.", color="red"))
                     fails.append(testName)
                     continue
                 with open(replaceExtension(path, ".html"), "r", encoding="utf-8") as golden:
@@ -429,6 +438,31 @@ def printProfile(times: list[TestTiming]) -> None:
         m.p(f"{timing.elapsed:6.3f}s\t{timing.testName}")
 
 
+def processTestBinary(
+    binary: str,
+    path: str,
+    extraArgs: t.Sequence[str] = (),
+) -> tuple[str | None, str]:
+    """Run an external Bikeshed-compatible binary in testing mode and return `(html, console)`."""
+    with tempfile.TemporaryDirectory(prefix="bikeshed-test-") as tmpDir:
+        outPath = os.path.join(tmpDir, "out.html")
+        cmd = [binary, "--no-update", "--print=plain", "spec", "--testing", *extraArgs, path, outPath]
+        proc = subprocess.run(cmd, capture_output=True, check=False)  # noqa: S603
+        stdout = proc.stdout.decode("utf-8", errors="replace")
+        if proc.returncode != 0:
+            detail = proc.stderr.decode("utf-8", errors="replace").strip() or stdout.strip()
+            msg = f"Binary exited with status {proc.returncode} for '{path}'."
+            if detail:
+                msg += f"\n{detail}"
+            m.p(m.printColor(msg, color="red"))
+            return None, ""
+        if not os.path.isfile(outPath):
+            m.p(m.printColor(f"Binary did not write output file for '{path}'.", color="red"))
+            return None, ""
+        with open(outPath, encoding="utf-8", newline="") as fh:
+            return fh.read(), stdout
+
+
 def processTest(
     path: str,
     md: metadata.MetadataLayer | None = None,
@@ -439,7 +473,7 @@ def processTest(
         doc = Spec(inputFilename=path, fileRequester=fileRequester, testing=True)
         if md is not None:
             doc.mdCommandLine = metadata.merge(md)
-        addTestMetadata(doc)
+        doc.applyTestMetadata()
         doc.preprocess()
     except Exception as e:
         if doc is not None:
@@ -463,16 +497,6 @@ def compare(suspect: str, golden: str, path: str) -> bool:
             m.p(line)
     m.p("")
     return False
-
-
-def addTestMetadata(doc: t.SpecT) -> None:
-    assert doc.mdBaseline is not None
-    assert doc.mdCommandLine is not None
-    doc.mdBaseline.addData("Boilerplate", "omit feedback-header, omit generator, omit document-revision")
-    doc.mdBaseline.addData("Repository", "test/test")
-    doc.mdBaseline.addData("Date", "1970-01-01")
-    if "inlineGithubIssues" not in doc.mdCommandLine.values:
-        doc.mdCommandLine.addData("Inline GitHub Issues", "no")
 
 
 def replaceExtension(path: str, newExt: str) -> str:

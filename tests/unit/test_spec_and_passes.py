@@ -283,6 +283,76 @@ class TestTestRunnerHelpers(unittest.TestCase):
         fRebase = test.TestFilter.fromOptions(makeOpts(rebase=True))
         self.assertEqual(fRebase.groups, test.TestGroup.SPECS)
 
+        # `--binary`: defaults to SPECS even when `--filter` is supplied
+        self.assertEqual(test.TestFilter.fromOptions(makeOpts(binary="/bin/bs")).groups, test.TestGroup.SPECS)
+        self.assertEqual(
+            test.TestFilter.fromOptions(makeOpts(binary="/bin/bs", filters=["basic"])).groups,
+            test.TestGroup.SPECS,
+        )
+
+    def test_processTestBinary_contract_and_failures(self) -> None:
+        recordedCmds: list[list[str]] = []
+
+        def fakeOk(cmd: list[str], **_kwargs: object) -> mock.Mock:
+            recordedCmds.append(cmd)
+            with open(cmd[-1], "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("<html>ok</html>\n")
+            return mock.Mock(returncode=0, stdout=b"WARNING: hi\n", stderr=b"")
+
+        with mock.patch("bikeshed.test.subprocess.run", side_effect=fakeOk):
+            html, console = test.processTestBinary("/path/to/bs", "spec.bs", ["--md-status=ED"])
+        self.assertEqual(html, "<html>ok</html>\n")
+        self.assertEqual(console, "WARNING: hi\n")
+        self.assertEqual(
+            recordedCmds[0][:-1],
+            ["/path/to/bs", "--no-update", "--print=plain", "spec", "--testing", "--md-status=ED", "spec.bs"],
+        )
+
+        buf = io.StringIO()
+        with (
+            m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+            mock.patch(
+                "bikeshed.test.subprocess.run",
+                return_value=mock.Mock(returncode=2, stdout=b"", stderr=b"boom\n"),
+            ),
+        ):
+            self.assertEqual(test.processTestBinary("/path/to/bs", "spec.bs"), (None, ""))
+        self.assertIn("Binary exited with status 2", buf.getvalue())
+        self.assertIn("boom", buf.getvalue())
+
+        bufMissing = io.StringIO()
+        with (
+            m.newMessageState(fh=bufMissing, printMode="plain", dieOn="nothing"),
+            mock.patch(
+                "bikeshed.test.subprocess.run",
+                return_value=mock.Mock(returncode=0, stdout=b"", stderr=b""),
+            ),
+        ):
+            self.assertEqual(test.processTestBinary("/path/to/bs", "spec.bs"), (None, ""))
+        self.assertIn("Binary did not write output file", bufMissing.getvalue())
+
+    def test_handleTest_binary_flag_validation(self) -> None:
+        from bikeshed import cli  # noqa: PLC0415
+
+        for argv, expected in (
+            (["bikeshed", "test", "--binary", "bs", "--rebase"], "--binary cannot be used with --rebase."),
+            (["bikeshed", "test", "--binary", "bs", "--unit"], "--binary cannot be used with only --unit."),
+            (
+                ["bikeshed", "test", "--binary", "/nonexistent/bikeshed-bin"],
+                "Could not find executable '/nonexistent/bikeshed-bin'.",
+            ),
+        ):
+            with self.subTest(argv=argv):
+                buf = io.StringIO()
+                with (
+                    m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+                    mock.patch.object(sys, "argv", argv),
+                    self.assertRaises(SystemExit) as ctx,
+                ):
+                    cli.main()
+                self.assertEqual(ctx.exception.code, 1)
+                self.assertIn(expected, buf.getvalue())
+
     def test_allowedPath_filter_matching_and_sortTests(self) -> None:
         fManual = test.TestFilter(groups=test.TestGroup.MANUAL)
         self.assertTrue(test.allowedPath("manual/basic001/basic001.bs", fManual))

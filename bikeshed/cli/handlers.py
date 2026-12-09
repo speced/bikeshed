@@ -32,8 +32,13 @@ def handleSpec(options: argparse.Namespace, extras: list[str]) -> None:
     """Execute `bikeshed spec` to compile a specification document."""
     import gc
 
-    from .. import metadata
+    from .. import metadata, retrieve
     from ..Spec import BuildOptions, Spec
+
+    testing = options.testing
+    fileRequester = retrieve.DataFileRequester(fileType="readonly") if testing else None
+    if testing and options.errorLevel is None:
+        m.state.dieOn = "nothing"
 
     # Avoid ~50ms of cyclic GC pauses during one-shot builds; `Spec.__exit__` breaks DOM/Spec cycles.
     gcWasEnabled = gc.isenabled()
@@ -41,10 +46,12 @@ def handleSpec(options: argparse.Namespace, extras: list[str]) -> None:
     try:
         with Spec(
             inputFilename=options.infile,
+            fileRequester=fileRequester,
             debug=options.debug,
             debugPrint=options.debugPrint,
             token=options.ghToken,
             lineNumbers=options.lineNumbers,
+            testing=testing,
             buildOptions=BuildOptions.fromCliOptions(options),
         ) as doc:
             if not doc.valid:
@@ -53,12 +60,27 @@ def handleSpec(options: argparse.Namespace, extras: list[str]) -> None:
             doc.mdCommandLine = metadata.fromCommandLine(extras)
             if options.errorLevel:
                 doc.mdCommandLine.addData("Die On", options.errorLevel)
-            if options.errorTiming:
+            if options.errorTiming and not testing:
                 doc.mdCommandLine.addData("Die When", options.errorTiming)
             if options.byos:
                 doc.mdCommandLine.addData("Group", "byos")
+            if testing:
+                doc.applyTestMetadata()
             doc.preprocess()
-            doc.finish(outputFilename=options.outfile)
+            if testing:
+                rendered = doc.serialize()
+                if rendered is None:
+                    m.die("Serialization failed.")
+                    sys.exit(1)
+                if not doc.buildOptions.dryRun:
+                    outputFilename = doc.fixMissingOutputFilename(options.outfile)
+                    if outputFilename == "-":
+                        sys.stdout.write(rendered)
+                    else:
+                        with open(outputFilename, "w", encoding="utf-8", newline="\n") as fh:
+                            fh.write(rendered)
+            else:
+                doc.finish(outputFilename=options.outfile)
     finally:
         if gcWasEnabled:
             gc.enable()
@@ -264,15 +286,27 @@ def handleTest(options: argparse.Namespace, extras: list[str]) -> None:
         groups |= test.TestGroup[name]
     options.groups = groups
     filters = test.TestFilter.fromOptions(options)
+    if options.rebase and options.binary:
+        m.die("--binary cannot be used with --rebase.")
+        sys.exit(1)
     if options.rebase and not (filters.groups & test.TestGroup.SPECS):
         m.die("--rebase cannot be used with only --unit.")
         sys.exit(1)
-    md = metadata.fromCommandLine(extras)
+    if options.binary and not (filters.groups & test.TestGroup.SPECS):
+        m.die("--binary cannot be used with only --unit.")
+        sys.exit(1)
+    if options.binary:
+        import shutil
+
+        if shutil.which(options.binary) is None:
+            m.die(f"Could not find executable '{options.binary}'.")
+            sys.exit(1)
+    md = metadata.fromCommandLine(extras) if not options.binary else None
     m.state.dieOn = "nothing"
     if options.rebase:
         test.rebase(filters, md=md, profile=options.profile)
     else:
-        result = test.run(filters, md=md, profile=options.profile)
+        result = test.run(filters, md=md, profile=options.profile, binary=options.binary, extraArgs=extras)
         sys.exit(0 if result else 1)
 
 

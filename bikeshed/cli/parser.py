@@ -148,6 +148,12 @@ def createParser() -> argparse.ArgumentParser:
         action="store_true",
         help="Hacky support for outputting line numbers on all error messages. Disables output, as this is hacky and might mess up your source.",
     )
+    specParser.add_argument(
+        "--testing",
+        dest="testing",
+        action="store_true",
+        help="Run in deterministic golden-test mode (readonly spec-data, test metadata defaults, pinned `Date: now`, and raw plain diagnostics without summary output).",
+    )
 
     echidnaParser = subparsers.add_parser(
         "echidna",
@@ -441,6 +447,13 @@ def createParser() -> argparse.ArgumentParser:
         dest="testDir",
         default=None,
         help="Path to the tests directory. (Not needed if testing from an editable install.)",
+    )
+    testParser.add_argument(
+        "--binary",
+        dest="binary",
+        default=None,
+        metavar="PATH",
+        help="Run spec golden tests black-box against an external Bikeshed-compatible executable (invoked as `<binary> --no-update --print=plain spec --testing [extras...] <infile> <outfile>`).",
     )
 
     profileParser = subparsers.add_parser(

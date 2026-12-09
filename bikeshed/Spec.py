@@ -222,6 +222,16 @@ class Spec:
 
         return True
 
+    def applyTestMetadata(self) -> None:
+        """Apply the deterministic baseline and CLI metadata overrides used by the golden test suite."""
+        assert self.mdBaseline is not None
+        assert self.mdCommandLine is not None
+        self.mdBaseline.addData("Boilerplate", "omit feedback-header, omit generator, omit document-revision")
+        self.mdBaseline.addData("Repository", "test/test")
+        self.mdBaseline.addData("Date", "1970-01-01")
+        if "inlineGithubIssues" not in self.mdCommandLine.values:
+            self.mdCommandLine.addData("Inline GitHub Issues", "no")
+
     def initMetadata(self, inputContent: InputSource.InputContent) -> None:
         # mdDefault is already set up
         # and cli() inited the mdCommandLine

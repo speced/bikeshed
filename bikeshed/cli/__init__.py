@@ -74,7 +74,9 @@ def main() -> None:
     m.printOpener()
 
     try:
-        if options.subparserName in ("spec", "echidna", "watch", "serve", "refs"):
+        if options.subparserName in ("spec", "echidna", "watch", "serve", "refs") and not (
+            options.subparserName == "spec" and options.testing
+        ):
             from .. import update
 
             updateMode = UpdateMode.NONE if options.skipUpdate else UpdateMode.BOTH
