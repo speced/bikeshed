@@ -100,24 +100,24 @@ class Manifest:
         import kdl
 
         try:
-            doc = kdl.parse(text)
+            doc = kdl.parse(text, kdl.ParseConfig(version=2))
         except kdl.errors.ParseError:
             return Manifest.legacyFromString(text)
         manifest = doc.get("manifest")
         if manifest is None:
             return None
-        version = _parseVersion(manifest.props.get("version"))
+        version = _parseVersion(manifest.getEntry("version", None))
         if version is None:
             m.warn("Manifest is missing a valid version number.")
             return None
         if version > CURRENT_VERSION:
             _warnNewerVersion(version)
             return None
-        updated = manifest.props.get("updated")
+        updated = manifest.getEntry("updated", None)
         if not isinstance(updated, datetime):
             m.warn("Manifest is missing a valid updated timestamp.")
             return None
-        entries = {file.props["path"]: file.props["hash"] for file in manifest.getAll("file")}
+        entries = {file("path"): file("hash") for file in manifest.getAll("file")}
         return Manifest(dt=updated, version=version, entries=entries)
 
     @staticmethod

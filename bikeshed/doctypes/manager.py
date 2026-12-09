@@ -51,6 +51,8 @@ class DoctypeManager:
         import kdl as kdlMod
 
         self = DoctypeManager()
+        # Default `version="auto"` tries KDL 2 first and falls back to KDL 1 so older
+        # live/remote `doctypes.kdl` files from `bikeshed-boilerplate` continue parsing.
         kdlDoc = kdlMod.parse(data)
 
         for node in kdlDoc.getAll("status"):
@@ -187,7 +189,7 @@ class Org:
 
     @staticmethod
     def fromKdlNode(node: kdl.Node) -> Org:
-        name = t.cast(str, node.args[0]).upper()
+        name = t.cast(str, node(0)).upper()
         self = Org(name)
         for child in node.getAll("group"):
             g = Group.fromKdlNode(child, org=self)
@@ -220,12 +222,10 @@ class Group:
 
     @staticmethod
     def fromKdlNode(node: kdl.Node, org: Org) -> Group:
-        name = t.cast(str, node.args[0]).upper()
-        privSec = t.cast(bool, node.props.get("priv-sec", False))
-        if "type" in node.props:
-            groupType = str(node.props.get("type")).lower()
-        else:
-            groupType = None
+        name = t.cast(str, node(0)).upper()
+        privSec = t.cast(bool, node.getEntry("priv-sec", False))
+        rawType = node.getEntry("type", None)
+        groupType = str(rawType).lower() if rawType is not None else None
         self = Group(name, privSec, org, type=groupType)
         for n in node.getAll("requires"):
             self.requires.extend(t.cast("list[str]", n.getArgs((..., str))))
@@ -264,8 +264,8 @@ class Status:
     def fromKdlNode(node: kdl.Node, org: Org | None = None) -> Status:
         if org is None:
             org = NIL_ORG
-        name = t.cast(str, node.args[0]).upper()
-        longName = t.cast(str, node.args[1])
+        name = t.cast(str, node(0)).upper()
+        longName = t.cast(str, node(1))
         self = Status(name, longName, org)
         for n in node.getAll("requires"):
             self.requires.extend(t.cast("list[str]", n.getArgs((..., str))))

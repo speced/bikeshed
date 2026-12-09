@@ -46,9 +46,9 @@ class Font:
     @staticmethod
     def fromKdl(kdlText: str) -> Font:
         try:
-            doc = kdl.parse(kdlText)
+            doc = kdl.parse(kdlText, kdl.ParseConfig(version=2))
         except Exception as e:
-            m.die("Invalid font:\n{e}")
+            m.die(f"Invalid font:\n{e}")
             raise e
         partialMd = getMetadata(doc)
         glyphsNode = doc.get("glyphs")
@@ -89,7 +89,7 @@ class Glyph:
 
     @staticmethod
     def fromKdl(node: kdl.Node) -> Glyph:
-        width = node.props.get("width")
+        width = node.getEntry("width", None)
         if width is not None:
             width = int(width)
         lines = None
@@ -104,13 +104,6 @@ class Glyph:
                 m.die(f"Letter '{node.name}' doesn't contain any glyph data.")
                 raise ValueError
         assert lines is not None
-
-        if len(lines) > 2:
-            # When I update to kdl v2, remove this adjuster,
-            # since that'll just be part of multiline string syntax.
-            # For now, remove the first and last (hopefully empty) lines
-            # from multiline strings
-            lines = lines[1:-1]
 
         # Make sure the char is rectangular
         maxWidth = max(len(line) for line in lines)
@@ -172,8 +165,8 @@ def normalizeCharacters(glyphs: Glyphs, md: FontMetadata) -> Glyphs:
 def getMetadata(doc: kdl.Document) -> PartialFontMetadata:
     height = None
     if node := doc.get("config"):
-        if "height" in node.props:
-            height = int(node.props["height"])
+        if (rawHeight := node.getEntry("height", None)) is not None:
+            height = int(rawHeight)
     return PartialFontMetadata(height=height)
 
 

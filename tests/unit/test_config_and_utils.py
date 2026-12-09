@@ -443,7 +443,7 @@ assert "kdl" not in sys.modules, "fetchDoctypes should use cached doctypes.json 
             kdlV1 = """
 status "LS" "Living Standard"
 org "W3C" {
-    group "CSSWG" priv-sec=true type="wg" {
+    group "CSSWG" priv-sec=#true type="wg" {
         requires "ED"
     }
     status "ED" "Editor's Draft" {
@@ -503,6 +503,41 @@ org "W3C" {
         roReq = retrieve.DataFileRequester(fileType="readonly")
         roKdl = roReq.fetch("boilerplate", "doctypes.kdl", str=True)
         self.assertEqual(fetchDoctypes(roReq).toJsonDict(), doctypes.DoctypeManager.fromKdlStr(roKdl).toJsonDict())
+
+    def test_repo_kdl_files_are_strict_kdl2_and_doctypes_tolerates_kdl1(self) -> None:
+        import kdl  # noqa: PLC0415
+
+        from bikeshed.fonts.fonts import Font  # noqa: PLC0415
+
+        repoRoot = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        strictKdl2 = kdl.ParseConfig(version=2)
+        for relPath in (
+            "bikeshed/fonts/smallblocks.bsfont",
+            "bikeshed/fonts/bigblocks.bsfont",
+            "bikeshed/spec-data/readonly/boilerplate/doctypes.kdl",
+            "bikeshed/spec-data/readonly/manifest.txt",
+            "tests/metadata.kdl",
+        ):
+            fullPath = os.path.join(repoRoot, relPath)
+            with open(fullPath, encoding="utf-8") as fh:
+                doc = kdl.parse(fh.read(), strictKdl2)
+            self.assertGreater(len(doc.nodes), 0, relPath)
+
+        for fontName in ("smallblocks.bsfont", "bigblocks.bsfont"):
+            font = Font.fromPath(config.scriptPath("fonts", fontName))
+            self.assertEqual(font.md.height, 7)
+            for ch in ("A", "z", "#", "&", "~", '"', "\\", " "):
+                self.assertIn(ch, font.glyphs)
+            rendered = font.write('Hi #&~"\\')
+            self.assertEqual(len(rendered), font.md.height)
+
+        # DoctypeManager.fromKdlStr() tolerantly parses KDL1 files from older external data.
+        legacyMgr = doctypes.DoctypeManager.fromKdlStr(
+            'org "W3C" {\n    group "W3T" type=null priv-sec=false\n    group "CSSWG" priv-sec=true\n}\n',
+        )
+        self.assertIsNone(legacyMgr.orgs["W3C"].groups["W3T"].type)
+        self.assertFalse(legacyMgr.orgs["W3C"].groups["W3T"].privSec)
+        self.assertTrue(legacyMgr.orgs["W3C"].groups["CSSWG"].privSec)
 
 
 class TestVcsHelpers(unittest.TestCase):

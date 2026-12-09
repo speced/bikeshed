@@ -55,11 +55,11 @@ class TestMetadata:
     @staticmethod
     def fromKdlStr(data: str) -> TestMetadata:
         self = TestMetadata()
-        kdlDoc = kdl.parse(data)
+        kdlDoc = kdl.parse(data, kdl.ParseConfig(version=2))
         for node in kdlDoc.getAll("network-tests"):
             for child in node.nodes:
-                if child.name == "-" and child.args:
-                    self.networkTests.append(str(child.args[0]).strip("/"))
+                if child.name == "-" and (arg := child.getEntry(0, None)) is not None:
+                    self.networkTests.append(str(arg).strip("/"))
                 else:
                     self.networkTests.append(child.name.strip("/"))
         return self
