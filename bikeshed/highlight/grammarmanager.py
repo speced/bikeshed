@@ -73,6 +73,7 @@ LANGUAGE_ALIASES: dict[str, str] = {
     "nu": "nushell",
     "peggy": "pegjs",
     "perl6": "raku",
+    "pot": "po",
     "protobuf": "proto",
     "py": "python",
     "ql": "codeql",
