@@ -166,7 +166,7 @@ def handleDebug(options: argparse.Namespace, extras: list[str]) -> None:
                 "document": doc.mdDocument.allData if doc.mdDocument else [],
                 "command-line": doc.mdCommandLine.allData,
             }
-            print(json.dumps(md, indent=2, default=printjson.getjson))  # noqa: T201
+            print(json.dumps(md, indent=2, default=printjson.getjson, ensure_ascii=False))  # noqa: T201
 
 
 def handleRefs(options: argparse.Namespace, extras: list[str]) -> None:
@@ -200,7 +200,7 @@ def handleRefs(options: argparse.Namespace, extras: list[str]) -> None:
                 exact=options.exact,
             )
             if m.state.printMode == "json":
-                dumped = json.dumps(refs, indent=2, default=printjson.getjson)
+                dumped = json.dumps(refs, indent=2, default=printjson.getjson, ensure_ascii=False)
                 dumped = dumped[1:]  # Remove the opening [ since that's printed by printOpener()
                 m.p(dumped)  # Go straight to m.p() so no formatting happens.
                 sys.exit(0)  # Exit early so printCloser() doesn't run

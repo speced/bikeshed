@@ -217,7 +217,7 @@ class Script(JCResource):
                     jsonVal = val
                 jsonStr = scriptEscapeRe.sub(
                     r"\\u003c",
-                    json.dumps(jsonVal, sort_keys=True, separators=(",", ":")),
+                    json.dumps(jsonVal, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
                 )
                 text += f'"{key}": {jsonStr},\n'
             text += "};\n\n"

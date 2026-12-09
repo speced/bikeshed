@@ -212,7 +212,7 @@ def specsFromWebref(status: t.Literal["current", "snapshot"]) -> list[WebrefSpec
     url = ("ed" if status == "current" else "tr") + "/index.json"
     j = dataFromWebref(url)
     if j is None or j.get("results") is None:
-        msg = f"No {status} specs data from WebRef. Got:\n{json.dumps(j, indent=1)}"
+        msg = f"No {status} specs data from WebRef. Got:\n{json.dumps(j, indent=1, ensure_ascii=False)}"
         raise Exception(msg)
     rawSpecs = t.cast("list[WebrefSpecT]", j["results"])
     filteredSpecs: list[WebrefSpecT] = []
@@ -227,7 +227,7 @@ def anchorsFromWebref(status: t.Literal["current", "snapshot"], urlSuffix: str) 
     url = ("ed" if status == "current" else "tr") + "/" + urlSuffix
     j = dataFromWebref(url)
     if j is None or j.get("dfns") is None:
-        msg = f"No WebRef dfns data at {url}. Got:\n{json.dumps(j, indent=1)}"
+        msg = f"No WebRef dfns data at {url}. Got:\n{json.dumps(j, indent=1, ensure_ascii=False)}"
         raise Exception(msg)
     return t.cast("list[WebrefAnchorT]", j["dfns"])
 
@@ -236,7 +236,7 @@ def headingsFromWebref(status: t.Literal["current", "snapshot"], urlSuffix: str)
     url = ("ed" if status == "current" else "tr") + "/" + urlSuffix
     j = dataFromWebref(url)
     if j is None or j.get("headings") is None:
-        msg = f"No WebRef headings data at {url}. Got:\n{json.dumps(j, indent=1)}"
+        msg = f"No WebRef headings data at {url}. Got:\n{json.dumps(j, indent=1, ensure_ascii=False)}"
         raise Exception(msg)
     return t.cast("list[WebrefHeadingT]", j["headings"])
 

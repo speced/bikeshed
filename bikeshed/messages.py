@@ -351,7 +351,7 @@ def formatMessage(type: str, text: str, lineNum: str | None = None) -> str | tup
             return f"  <final-failure>{text}</final-failure>"
     elif state.printMode == "json":
         msg = {"lineNum": lineNum, "messageType": type, "text": text}
-        jsonText = "  " + json.dumps(msg)
+        jsonText = "  " + json.dumps(msg, ensure_ascii=False)
         if type not in ("success", "failure"):
             jsonText += ", "
         return jsonText

@@ -242,7 +242,7 @@ class Spec:
 
         # Using all of that, load up the text macros so I can sub them into the computed-metadata file.
         self.md.fillTextMacros(self.macros, doc=self, nodeMacros=self.nodeMacros, parseHtmlMacros=False)
-        jsonEscapedMacros = {k: json.dumps(v)[1:-1] for k, v in self.macros.items()}
+        jsonEscapedMacros = {k: json.dumps(v, ensure_ascii=False)[1:-1] for k, v in self.macros.items()}
 
         computedMdText = h.replaceMacrosTextly(
             retrieve.retrieveBoilerplateFile(self, "computed-metadata"),

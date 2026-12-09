@@ -15,7 +15,7 @@ def generateHtmlReport(
     """Generate a standalone interactive HTML dashboard with flamegraph, phases, and function explorer."""
     svgFlamegraph = generateSvgFlamegraph(analysis)
     # Escape `</` so profiled paths/names containing `</script>` cannot break out of `<script>`.
-    jsonData = json.dumps(exportJson(analysis)).replace("</", "<\\/")
+    jsonData = json.dumps(exportJson(analysis), ensure_ascii=False).replace("</", "<\\/")
 
     targetName = html.escape(analysis.targetName)
     wallTimeStr = formatDuration(analysis.totalWallTime)

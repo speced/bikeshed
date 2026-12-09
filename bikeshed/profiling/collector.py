@@ -277,7 +277,7 @@ def handleProfileCli(options: argparse.Namespace, extras: list[str], cliMain: t.
     jsonFile = getattr(options, "jsonFile", None)
     if jsonFile:
         jsonObj = exportJson(analysis)
-        jsonStr = json.dumps(jsonObj, indent=2)
+        jsonStr = json.dumps(jsonObj, indent=2, ensure_ascii=False)
         if jsonFile == "-":
             with contextlib.suppress(BrokenPipeError):
                 print(jsonStr)  # noqa: T201
