@@ -125,7 +125,7 @@ def handleServe(options: argparse.Namespace, extras: list[str]) -> None:
 
 
 def handleDebug(options: argparse.Namespace, extras: list[str]) -> None:
-    """Execute `bikeshed debug` commands for inspecting exports, metadata, or evaluating expressions."""
+    """Execute `bikeshed debug` commands for inspecting exports or metadata, or refreshing data."""
     from .. import metadata
     from ..Spec import Spec
 
@@ -136,16 +136,6 @@ def handleDebug(options: argparse.Namespace, extras: list[str]) -> None:
             doc.mdCommandLine = metadata.fromCommandLine(extras)
             doc.preprocess()
             doc.printTargets()
-    elif options.jsonCode:
-        with Spec(inputFilename=options.infile) as doc:
-            doc.mdCommandLine = metadata.fromCommandLine(extras)
-            doc.preprocess()
-            exec(f"print(config.printjson({options.jsonCode}))")
-    elif options.code:
-        with Spec(inputFilename=options.infile) as doc:
-            doc.mdCommandLine = metadata.fromCommandLine(extras)
-            doc.preprocess()
-            exec(f"print({options.code})")
     elif options.refreshData:
         from .. import update
 

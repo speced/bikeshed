@@ -341,12 +341,6 @@ def createParser() -> argparse.ArgumentParser:
         action="store_true",
         help="Prints those terms that will be exported for cross-ref purposes.",
     )
-    debugCommands.add_argument("--print", dest="code", help="Runs the specified code and prints it.")
-    debugCommands.add_argument(
-        "--print-json",
-        dest="jsonCode",
-        help="Runs the specified code and prints it as formatted JSON.",
-    )
     debugCommands.add_argument(
         "--refresh-data",
         dest="refreshData",
