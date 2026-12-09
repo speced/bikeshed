@@ -14,7 +14,6 @@ def addSyntaxHighlighting(doc: t.SpecT) -> None:
     normalizeHighlightMarkers(doc)
 
     usedGrammarLangs: set[str] = set()
-    warnedLegacyLangs: set[str] = set()
 
     for gName, gPath in doc.md.highlightGrammars.items():
         doc.highlightGrammars.addGrammarPath(gName, gPath)
@@ -32,16 +31,10 @@ def addSyntaxHighlighting(doc: t.SpecT) -> None:
                 el.set("data-language", lang)
                 el.addClass("highlight")
             else:
-                if lang not in doc.md.legacyHighlights and lang not in warnedLegacyLangs:
-                    warnedLegacyLangs.add(lang)
-                    m.warn(
-                        f"Highlighting '{lang}' uses the legacy slow highlighter. Recommend finding a TextMate grammar and using it with 'Highlight Grammar', or filing an issue on Bikeshed; see https://speced.github.io/bikeshed/#missing-languages.",
-                        el=el,
-                    )
-                from . import legacy
-
-                legacy.highlightEl(el, lang)
-                doc.extraJC.addLegacySyntaxHighlighting()
+                m.die(
+                    f"'{lang}' isn't a known syntax-highlighting language. Provide a TextMate grammar via 'Highlight Grammar' or '<pre class=highlight-grammar>', or see https://speced.github.io/bikeshed/#missing-languages.",
+                    el=el,
+                )
 
         # Find whether to add line numbers
         ln = determineLineNumbers(doc, el)
@@ -174,7 +167,7 @@ def normalizeLanguageName(lang: str | None) -> str | None:
 
 
 def normalizeHighlightMarkers(doc: t.SpecT) -> None:
-    # Translate Prism-style highlighting into Pygment-style
+    # Translate class="lang-*" / "language-*" markers into bs-highlight
     for el in h.findByLangClass(doc):
         if el.hasAttr("bs-highlight"):
             continue

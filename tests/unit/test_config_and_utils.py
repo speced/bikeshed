@@ -393,7 +393,7 @@ import bikeshed
 import bikeshed.cli
 
 cli_forbidden = {
-    "requests", "aiohttp", "aiofiles", "kdl", "PIL", "pygments",
+    "requests", "aiohttp", "aiofiles", "kdl", "PIL",
     "cddlparser", "isodate", "tenacity", "alive_progress",
     "attr", "bikeshed.Spec", "bikeshed.test", "bikeshed.idl.parser", "bikeshed.idl.queries",
 }
@@ -406,7 +406,7 @@ assert SpecFromSubmod is SpecFromPkg, "bikeshed.Spec should resolve to the Spec 
 assert bikeshed.Spec is SpecFromPkg
 
 spec_forbidden = {
-    "requests", "aiohttp", "aiofiles", "kdl", "PIL", "pygments",
+    "requests", "aiohttp", "aiofiles", "kdl", "PIL",
     "cddlparser", "isodate", "tenacity", "alive_progress",
     "attr", "bikeshed.update.updateManifest", "bikeshed.test", "bikeshed.idl.parser", "bikeshed.idl.queries",
 }

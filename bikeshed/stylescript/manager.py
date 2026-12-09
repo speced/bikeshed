@@ -102,9 +102,6 @@ class JCManager:
             script.data[1].update(grammars)
         return script
 
-    def addLegacySyntaxHighlighting(self) -> None:
-        self._addCSS("legacy-syntax-highlighting", "highlight")
-
     def addLineNumbers(self) -> None:
         self._addCSS("line-numbers", "highlight")
 

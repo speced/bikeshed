@@ -94,7 +94,6 @@ _KNOWN_METADATA: tuple[Metadata, ...] = (
         parsers.parseHighlightGrammar,
     ),
     Metadata("Highlight Theme", "highlightTheme", joins.joinValue, parsers.parseHighlightTheme),
-    Metadata("Legacy Highlights", "legacyHighlights", joins.joinList, parsers.parseCommaSeparated),
     Metadata(
         "Ignore Can I Use URL Failure",
         "ignoreCanIUseUrlFailure",

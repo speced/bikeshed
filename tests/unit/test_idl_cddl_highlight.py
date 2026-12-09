@@ -585,7 +585,7 @@ class TestSyntaxHighlighting(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be valid JSON"):
             parseGrammarText("not valid grammar")
 
-    def test_highlight_features_custom_grammar_precedence_markup_and_legacy_fallback(self) -> None:
+    def test_highlight_features_custom_grammar_precedence_markup_and_unknown_lang(self) -> None:
         # Covers highlight001, 002, 004, 005, 006, and lexer001
         body = """
 <pre class=highlight-grammar for=mytest>
@@ -621,10 +621,10 @@ func<span>ti</span>on f() {
 <pre id=p-override class="lang-py" highlight=rust>fn main() {}</pre>
 <pre id=p-lang-nohl class="lang-py" nohighlight>def bar(): pass</pre>
 <pre id=p-inner-nohl highlight=js><code id=c-inner-nohl nohighlight>const z = 3;</code></pre>
-<pre id=p-legacy highlight=ada>X := 42;</pre>
+<pre id=p-unknown highlight=ada>X := 42;</pre>
 """
-        doc, console = _preprocessSpec(body, extraMeta="Legacy Highlights: ada")
-        self.assertEqual(console, "")
+        doc, console = _preprocessSpec(body)
+        self.assertIn("'ada' isn't a known syntax-highlighting language.", console)
         with doc:
             expectedLangs = {
                 "p-custom": "mytest",
@@ -670,12 +670,12 @@ func<span>ti</span>on f() {
             self.assertEqual(len(h.findByTag(pMarkup, "a")), 1)
             self.assertEqual(len(h.findByTag(pMarkup, "em")), 1)
 
-            # Legacy Highlights: ada uses Pygments (<c- ...> spans, no data-language attr)
-            pLegacy = h.find("#p-legacy", doc)
-            assert pLegacy is not None
-            self.assertTrue(pLegacy.hasClass("highlight"))
-            self.assertIsNone(pLegacy.get("data-language"))
-            self.assertGreater(len(h.findByTag(pLegacy, "c-")), 0)
+            # Unknown highlight languages emit an error and are left unhighlighted
+            pUnknown = h.find("#p-unknown", doc)
+            assert pUnknown is not None
+            self.assertFalse(pUnknown.hasClass("highlight"))
+            self.assertIsNone(pUnknown.get("data-language"))
+            self.assertEqual(h.findByTag(pUnknown, "c-"), [])
 
             # Custom grammar `mytest` is inlined into the highlighter script payload
             scripts = "\n".join(s.textContent() for s in h.findByTag(doc, "script"))
