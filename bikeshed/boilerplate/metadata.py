@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .. import h, t
 from .. import messages as m
+from ..metadata import parsers
 from ..translate import _t
 from .core import fillWith, isCGRedesign
 
@@ -15,52 +16,51 @@ if t.TYPE_CHECKING:
 def addSpecMetadataSection(doc: t.SpecT) -> None:
     """Build the spec metadata `<dl>` from `doc.md` and populate the `spec-metadata` fill container."""
 
-    def printEditor(editor: dict[str, str | None]) -> t.ElementT | None:
+    def printEditor(editor: parsers.Editor) -> t.ElementT | None:
         dd = h.E.dd({"class": "editor p-author h-card vcard"})
-        if editor["w3cid"]:
-            dd.set("data-editor-id", editor["w3cid"])
-        if editor["link"]:
+        if editor.w3cid:
+            dd.set("data-editor-id", editor.w3cid)
+        if editor.link:
             dd.appendChild(
                 h.E.a(
-                    {"class": "p-name fn u-url url", "href": editor["link"]},
-                    editor["name"],
+                    {"class": "p-name fn u-url url", "href": editor.link},
+                    editor.name,
                 ),
             )
-        elif editor["email"]:
+        elif editor.email:
             dd.appendChild(
                 h.E.a(
                     {
                         "class": "p-name fn u-email email",
-                        "href": "mailto:" + editor["email"],
+                        "href": "mailto:" + editor.email,
                     },
-                    editor["name"],
+                    editor.name,
                 ),
             )
         else:
-            dd.appendChild(h.E.span({"class": "p-name fn"}, editor["name"]))
-        if editor["org"]:
-            if editor["orglink"]:
-                el = h.E.a({"class": "p-org org", "href": editor["orglink"]}, editor["org"])
+            dd.appendChild(h.E.span({"class": "p-name fn"}, editor.name))
+        if editor.org:
+            if editor.orglink:
+                el = h.E.a({"class": "p-org org", "href": editor.orglink}, editor.org)
             else:
-                el = h.E.span({"class": "p-org org"}, editor["org"])
+                el = h.E.span({"class": "p-org org"}, editor.org)
             dd.appendChild(" (", el, ")")
-        if editor["email"] and editor["link"]:
+        if editor.email and editor.link:
             dd.appendChild(
                 " ",
                 h.E.a(
-                    {"class": "u-email email", "href": "mailto:" + editor["email"]},
-                    editor["email"],
+                    {"class": "u-email email", "href": "mailto:" + editor.email},
+                    editor.email,
                 ),
             )
         return dd
 
-    def printTranslation(tr: dict[str, str]) -> t.ElementT | None:
-        lang = tr["lang-code"]
+    def printTranslation(tr: parsers.Translation) -> t.ElementT | None:
         # canonicalize the lang-code structure
-        lang = lang.lower().replace("_", "-")
-        name = tr["name"]
-        nativeName = tr["native-name"]
-        url = tr["url"]
+        lang = tr.langCode.lower().replace("_", "-")
+        name = tr.name
+        nativeName = tr.nativeName
+        url = tr.url
         missingInfo = False
         if name is None:
             if lang in doc.languages:
@@ -88,24 +88,22 @@ def addSpecMetadataSection(doc: t.SpecT) -> None:
             return h.E.a({"href": url, "hreflang": lang, "rel": "alternate", "title": lang}, name)
         return h.E.a({"href": url, "hreflang": lang, "rel": "alternate"}, lang)
 
-    def printPreviousVersion(v: dict[str, str]) -> t.ElementT | None:
-        if v["type"] == "url":
-            return h.E.a({"href": v["value"], "rel": "prev"}, v["value"])
-        # Otherwise, generate an implicit line from the latest known
-        key: str
-        if v["type"] == "from-biblio":
-            key = v["value"]
-        elif v["type"] == "from-biblio-implicit":  # "from-biblio-implicit"
-            if doc.md.vshortname is None:
-                return None
-            key = doc.md.vshortname
-        dated = doc.refs.getLatestBiblioRef(key)
-        if not dated:
-            m.die(
-                f"While trying to generate a Previous Version line, couldn't find a dated biblio reference for {key}.",
-            )
-            return None
-        return h.E.a({"href": dated.url, "rel": "prev"}, dated.url)
+    def printPreviousVersion(v: parsers.PreviousVersion) -> t.ElementT | None:
+        match v:
+            case parsers.PreviousVersionUrl(url=url):
+                return h.E.a({"href": url, "rel": "prev"}, url)
+            case parsers.PreviousVersionBiblio(key=biblioKey):
+                # Generate an implicit line from the latest known dated biblio entry.
+                key = biblioKey if biblioKey is not None else doc.md.vshortname
+                if key is None:
+                    return None
+                dated = doc.refs.getLatestBiblioRef(key)
+                if not dated:
+                    m.die(
+                        f"While trying to generate a Previous Version line, couldn't find a dated biblio reference for {key}.",
+                    )
+                    return None
+                return h.E.a({"href": dated.url, "rel": "prev"}, dated.url)
 
     md: dict[str, list[MetadataValueT]] = {}
     mac = doc.macros
@@ -212,17 +210,17 @@ def createMdEntry(key: str, dirtyVals: t.Sequence[MetadataValueT], doc: t.SpecT)
         return []
     # Convert the canonical key to a display version
     if key == "Editor":
-        displayKey = doc.md.editorTerm["singular"]
+        displayKey = doc.md.editorTerm.singular
     elif key == "Former Editor":
-        displayKey = "Former " + doc.md.editorTerm["singular"]
+        displayKey = "Former " + doc.md.editorTerm.singular
     else:
         displayKey = key
     # Pluralize appropriate words
     pluralization = {
         "Previous Version": "Previous Versions",
         "Test Suite": "Test Suites",
-        doc.md.editorTerm["singular"]: doc.md.editorTerm["plural"],
-        "Former " + doc.md.editorTerm["singular"]: "Former " + doc.md.editorTerm["plural"],
+        doc.md.editorTerm.singular: doc.md.editorTerm.plural,
+        "Former " + doc.md.editorTerm.singular: "Former " + doc.md.editorTerm.plural,
     }
     if len(vals) > 1 and displayKey in pluralization:
         displayKey = pluralization[displayKey]

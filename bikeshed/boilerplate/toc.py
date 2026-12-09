@@ -50,7 +50,7 @@ def addTOCSection(doc: t.SpecT) -> None:
             addToTOC = False
         elif container is None:
             addToTOC = False
-        elif (level - 1) > (doc.md.maxToCDepth or float("inf")):
+        elif doc.md.maxToCDepth is not None and (level - 1) > doc.md.maxToCDepth:
             addToTOC = False
 
         if addToTOC:

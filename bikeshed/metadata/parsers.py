@@ -222,7 +222,44 @@ def parseWarning(key: str, val: str, lineNum: str | int | None) -> tuple[str, ..
     return None
 
 
-def parseEditor(key: str, val: str, lineNum: str | int | None) -> list[dict[str, str | None]]:
+@dataclasses.dataclass(slots=True)
+class Editor:
+    name: str
+    w3cid: str | None = None
+    org: str | None = None
+    orglink: str | None = None
+    link: str | None = None
+    email: str | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class EditorTerm:
+    singular: str
+    plural: str
+
+
+@dataclasses.dataclass(slots=True)
+class Translation:
+    langCode: str
+    url: str
+    name: str | None = None
+    nativeName: str | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class PreviousVersionUrl:
+    url: str
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class PreviousVersionBiblio:
+    key: str | None = None
+
+
+type PreviousVersion = PreviousVersionUrl | PreviousVersionBiblio
+
+
+def parseEditor(key: str, val: str, lineNum: str | int | None) -> list[Editor]:
     pieces = [h.unescape(piece.strip()) for piece in val.split(",")]
 
     def looksLinkish(string: str) -> bool:
@@ -231,54 +268,47 @@ def parseEditor(key: str, val: str, lineNum: str | int | None) -> list[dict[str,
     def looksEmailish(string: str) -> bool:
         return bool(re.match(r".+@.+\..+", string))
 
-    data = {
-        "name": pieces[0],
-        "w3cid": None,
-        "org": None,
-        "orglink": None,
-        "link": None,
-        "email": None,
-    }
+    data = Editor(name=pieces[0])
     # Handle well-known pieces, split off the ambiguous ones
     ambiguousPieces = []
     for piece in pieces[1:]:
-        if re.match(r"w3cid \d+$", piece) and data["w3cid"] is None:
-            data["w3cid"] = piece[6:]
+        if re.match(r"w3cid \d+$", piece) and data.w3cid is None:
+            data.w3cid = piece[6:]
         else:
             ambiguousPieces.append(piece)
     if len(ambiguousPieces) == 3 and looksLinkish(ambiguousPieces[1]) and looksLinkish(ambiguousPieces[2]):
         # [org, email, url] or [org, url, email]
-        data["org"] = ambiguousPieces[0]
+        data.org = ambiguousPieces[0]
         if looksEmailish(ambiguousPieces[1]):
-            data["email"] = ambiguousPieces[1]
-            data["link"] = ambiguousPieces[2]
+            data.email = ambiguousPieces[1]
+            data.link = ambiguousPieces[2]
         else:
-            data["link"] = ambiguousPieces[1]
-            data["email"] = ambiguousPieces[2]
+            data.link = ambiguousPieces[1]
+            data.email = ambiguousPieces[2]
     elif len(ambiguousPieces) == 2 and looksLinkish(ambiguousPieces[0]) and looksLinkish(ambiguousPieces[1]):
         # [email, url] or [url, email]
         if looksEmailish(ambiguousPieces[0]):
-            data["email"] = ambiguousPieces[0]
-            data["link"] = ambiguousPieces[1]
+            data.email = ambiguousPieces[0]
+            data.link = ambiguousPieces[1]
         else:
-            data["link"] = ambiguousPieces[0]
-            data["email"] = ambiguousPieces[1]
+            data.link = ambiguousPieces[0]
+            data.email = ambiguousPieces[1]
     elif len(ambiguousPieces) == 2 and looksLinkish(ambiguousPieces[1]):
         # [org, email] or [org, url]
-        data["org"] = ambiguousPieces[0]
+        data.org = ambiguousPieces[0]
         if looksEmailish(ambiguousPieces[1]):
-            data["email"] = ambiguousPieces[1]
+            data.email = ambiguousPieces[1]
         else:
-            data["link"] = ambiguousPieces[1]
+            data.link = ambiguousPieces[1]
     elif len(ambiguousPieces) == 1:
         # [org], [email], or [url]
         if looksLinkish(ambiguousPieces[0]):
             if looksEmailish(ambiguousPieces[0]):
-                data["email"] = ambiguousPieces[0]
+                data.email = ambiguousPieces[0]
             else:
-                data["link"] = ambiguousPieces[0]
+                data.link = ambiguousPieces[0]
         else:
-            data["org"] = ambiguousPieces[0]
+            data.org = ambiguousPieces[0]
     elif len(ambiguousPieces) == 0:
         pass
     else:
@@ -288,16 +318,16 @@ def parseEditor(key: str, val: str, lineNum: str | int | None) -> list[dict[str,
         )
         return []
     # Check if the org ends with a link
-    if data["org"] is not None and " " in str(data["org"]) and looksLinkish(data["org"].split()[-1]):
-        pieces = data["org"].split()
-        data["orglink"] = pieces[-1]
-        data["org"] = " ".join(pieces[:-1])
+    if data.org is not None and " " in data.org and looksLinkish(data.org.split()[-1]):
+        pieces = data.org.split()
+        data.orglink = pieces[-1]
+        data.org = " ".join(pieces[:-1])
     # Check if the name ends with an ID.
     # TODO: remove this, it's redundant with the "w3cid ####" piece
-    if data["name"] and re.search(r"\s\d+$", data["name"]):
-        pieces = data["name"].split()
-        data["w3cid"] = pieces[-1]
-        data["name"] = " ".join(pieces[:-1])
+    if data.name and re.search(r"\s\d+$", data.name):
+        pieces = data.name.split()
+        data.w3cid = pieces[-1]
+        data.name = " ".join(pieces[:-1])
     return [data]
 
 
@@ -503,7 +533,7 @@ def parseTranslateIDs(key: str, val: str, lineNum: str | int | None) -> dict[str
     return translations
 
 
-def parseTranslation(key: str, val: str, lineNum: str | int | None) -> list[dict[str, str | None]]:
+def parseTranslation(key: str, val: str, lineNum: str | int | None) -> list[Translation]:
     # Format is <lang-code> <url> [ [ , name <name-in-spec-lang> ] || [ , native-name <name-in-the-lang> ] ]?
     pieces = val.split(",")
     if not (1 <= len(pieces) <= 3):
@@ -533,7 +563,7 @@ def parseTranslation(key: str, val: str, lineNum: str | int | None) -> list[dict
                 f"Later parts of a Translation line must start with 'name' or 'native-name'. Got:\n{piece}",
                 lineNum=lineNum,
             )
-    return [{"lang-code": langCode, "url": url, "name": name, "native-name": nativeName}]
+    return [Translation(langCode=langCode, url=url, name=name, nativeName=nativeName)]
 
 
 def parseAudience(key: str, val: str, lineNum: str | int | None) -> list[str]:
@@ -579,20 +609,20 @@ def parseAudience(key: str, val: str, lineNum: str | int | None) -> list[str]:
         return []
 
 
-def parseEditorTerm(key: str, val: str, lineNum: str | int | None) -> dict[str, str]:
+def parseEditorTerm(key: str, val: str, lineNum: str | int | None) -> EditorTerm:
     values = [x.strip() for x in val.strip().split(",")]
     if len(values) == 2:
-        return {"singular": values[0], "plural": values[1]}
+        return EditorTerm(singular=values[0], plural=values[1])
     m.die(
         f"Editor Term metadata must be two comma-separated terms, giving the singular and plural term for editors. Got '{val}'.",
         lineNum=lineNum,
     )
-    return {"singular": "Editor", "plural": "Editors"}
+    return EditorTerm(singular="Editor", plural="Editors")
 
 
-def parseMaxToCDepth(key: str, val: str, lineNum: str | int | None) -> int | float:
+def parseMaxToCDepth(key: str, val: str, lineNum: str | int | None) -> int | None:
     if val.lower() == "none":
-        return float("inf")
+        return None
     try:
         v = int(val)
     except ValueError:
@@ -600,13 +630,13 @@ def parseMaxToCDepth(key: str, val: str, lineNum: str | int | None) -> int | flo
             f"Max ToC Depth metadata must be 'none' or an integer 1-5. Got '{val}'.",
             lineNum=lineNum,
         )
-        return float("inf")
+        return None
     if not (1 <= v <= 5):
         m.die(
             f"Max ToC Depth metadata must be 'none' or an integer 1-5. Got '{val}'.",
             lineNum=lineNum,
         )
-        return float("inf")
+        return None
     return v
 
 
@@ -623,13 +653,11 @@ def parseWptErrors(key: str, val: str, lineNum: str | int | None) -> str:
     return parseFixedList(key, val, ["minimal", "verbose"], lineNum) or "minimal"
 
 
-def parsePreviousVersion(key: str, val: str, lineNum: str | int | None) -> list[dict[str, str]]:
+def parsePreviousVersion(key: str, val: str, lineNum: str | int | None) -> list[PreviousVersion]:
     biblioMatch = re.match(r"from biblio(\s+\S+)?", val.lower())
     if biblioMatch:
-        if biblioMatch.group(1):
-            return [{"type": "from-biblio", "value": biblioMatch.group(1).strip()}]
-        return [{"type": "from-biblio-implicit"}]
-    return [{"type": "url", "value": val}]
+        return [PreviousVersionBiblio(biblioMatch.group(1).strip() if biblioMatch.group(1) else None)]
+    return [PreviousVersionUrl(val)]
 
 
 def parseInlineTagCommand(key: str, val: str, lineNum: str | int | None) -> dict[str, str]:

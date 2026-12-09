@@ -62,8 +62,8 @@ class MetadataManager:
         self.defaultRefStatus: str | None = None
         self.dieOn: str | None = None
         self.dieWhen: str | None = None
-        self.editors: list[dict[str, str | None]] = []
-        self.editorTerm: dict[str, str] = {"singular": _t("Editor"), "plural": _t("Editors")}
+        self.editors: list[parsers.Editor] = []
+        self.editorTerm: parsers.EditorTerm = parsers.EditorTerm(singular=_t("Editor"), plural=_t("Editors"))
         self.expires: date | None = None
         self.externalInfotrees: config.BoolSet = config.BoolSet(default=False)
         self.favicon: str | None = None
@@ -107,7 +107,7 @@ class MetadataManager:
                 "repository-links",
             ],
         )
-        self.maxToCDepth: int | float | None = float("inf")
+        self.maxToCDepth: int | None = None
         self.metadataInclude: config.BoolSet = config.BoolSet(default=True)
         self.metadataOrder: list[str] = ["*", "!*"]
         self.noAbstract: bool = False
@@ -115,8 +115,8 @@ class MetadataManager:
         self.noteClass: str = "note"
         self.opaqueElements: list[str] = []
         self.prepTR: bool = False
-        self.previousEditors: list[dict[str, str | None]] = []
-        self.previousVersions: list[dict[str, str]] = []
+        self.previousEditors: list[parsers.Editor] = []
+        self.previousVersions: list[parsers.PreviousVersion] = []
         self.publishFiles: list[tuple[str, str]] = []
         self.rawGroup: str | None = None
         self.rawOrg: str | None = None
@@ -137,7 +137,7 @@ class MetadataManager:
         self.trackingVectorImageWidth: str = "46"
         self.trackingVectorTitle: str = _t("There is a tracking vector here.")
         self.translateIDs: dict[str, str] = {}
-        self.translations: list[dict[str, str]] = []
+        self.translations: list[parsers.Translation] = []
         self.useDfnPanels: bool = True
         self.useIAutolinks: bool = False
         self.versionHistory: list[str] = []

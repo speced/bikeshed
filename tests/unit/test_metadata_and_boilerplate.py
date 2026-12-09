@@ -37,153 +37,60 @@ class TestParseEditor(unittest.TestCase):
     """Covers editor metadata parsing permutations (formerly manual tests metadata001-011, metadata013)."""
 
     def test_editor_permutations(self) -> None:
-        cases: list[tuple[str, dict[str, str | None]]] = [
-            (
-                "Example Editor",
-                {"name": "Example Editor", "w3cid": None, "org": None, "orglink": None, "link": None, "email": None},
-            ),
-            (
-                "Example Editor, Company",
-                {
-                    "name": "Example Editor",
-                    "w3cid": None,
-                    "org": "Company",
-                    "orglink": None,
-                    "link": None,
-                    "email": None,
-                },
-            ),
-            (
-                "Example Editor, http://example.com",
-                {
-                    "name": "Example Editor",
-                    "w3cid": None,
-                    "org": None,
-                    "orglink": None,
-                    "link": "http://example.com",
-                    "email": None,
-                },
-            ),
-            (
-                "Example Editor, foo@example.com",
-                {
-                    "name": "Example Editor",
-                    "w3cid": None,
-                    "org": None,
-                    "orglink": None,
-                    "link": None,
-                    "email": "foo@example.com",
-                },
-            ),
+        cases: list[tuple[str, parsers.Editor]] = [
+            ("Example Editor", parsers.Editor(name="Example Editor")),
+            ("Example Editor, Company", parsers.Editor(name="Example Editor", org="Company")),
+            ("Example Editor, http://example.com", parsers.Editor(name="Example Editor", link="http://example.com")),
+            ("Example Editor, foo@example.com", parsers.Editor(name="Example Editor", email="foo@example.com")),
             (
                 "Example Editor, http://example.com, foo@example.com",
-                {
-                    "name": "Example Editor",
-                    "w3cid": None,
-                    "org": None,
-                    "orglink": None,
-                    "link": "http://example.com",
-                    "email": "foo@example.com",
-                },
+                parsers.Editor(name="Example Editor", link="http://example.com", email="foo@example.com"),
             ),
             (
                 "Example Editor, foo@example.com, http://example.com",
-                {
-                    "name": "Example Editor",
-                    "w3cid": None,
-                    "org": None,
-                    "orglink": None,
-                    "link": "http://example.com",
-                    "email": "foo@example.com",
-                },
+                parsers.Editor(name="Example Editor", link="http://example.com", email="foo@example.com"),
             ),
             (
                 "Example Editor, Company, http://example.com",
-                {
-                    "name": "Example Editor",
-                    "w3cid": None,
-                    "org": "Company",
-                    "orglink": None,
-                    "link": "http://example.com",
-                    "email": None,
-                },
+                parsers.Editor(name="Example Editor", org="Company", link="http://example.com"),
             ),
             (
                 "Example Editor, Company, foo@example.com",
-                {
-                    "name": "Example Editor",
-                    "w3cid": None,
-                    "org": "Company",
-                    "orglink": None,
-                    "link": None,
-                    "email": "foo@example.com",
-                },
+                parsers.Editor(name="Example Editor", org="Company", email="foo@example.com"),
             ),
             (
                 "Example Editor, Company, http://example.com, foo@example.com",
-                {
-                    "name": "Example Editor",
-                    "w3cid": None,
-                    "org": "Company",
-                    "orglink": None,
-                    "link": "http://example.com",
-                    "email": "foo@example.com",
-                },
+                parsers.Editor(
+                    name="Example Editor",
+                    org="Company",
+                    link="http://example.com",
+                    email="foo@example.com",
+                ),
             ),
             (
                 "Example Editor, Company, foo@example.com, http://example.com",
-                {
-                    "name": "Example Editor",
-                    "w3cid": None,
-                    "org": "Company",
-                    "orglink": None,
-                    "link": "http://example.com",
-                    "email": "foo@example.com",
-                },
+                parsers.Editor(
+                    name="Example Editor",
+                    org="Company",
+                    link="http://example.com",
+                    email="foo@example.com",
+                ),
             ),
             (
                 "Example Editor, Company http://example.com/company",
-                {
-                    "name": "Example Editor",
-                    "w3cid": None,
-                    "org": "Company",
-                    "orglink": "http://example.com/company",
-                    "link": None,
-                    "email": None,
-                },
+                parsers.Editor(name="Example Editor", org="Company", orglink="http://example.com/company"),
             ),
             (
                 'Example Editor, <a href="http://example.com/company">Company</a>',
-                {
-                    "name": "Example Editor",
-                    "w3cid": None,
-                    "org": '<a href="http://example.com/company">Company</a>',
-                    "orglink": None,
-                    "link": None,
-                    "email": None,
-                },
+                parsers.Editor(name="Example Editor", org='<a href="http://example.com/company">Company</a>'),
             ),
             (
                 "Example Editor 12345, Megacorp, test@example.test",
-                {
-                    "name": "Example Editor",
-                    "w3cid": "12345",
-                    "org": "Megacorp",
-                    "orglink": None,
-                    "link": None,
-                    "email": "test@example.test",
-                },
+                parsers.Editor(name="Example Editor", w3cid="12345", org="Megacorp", email="test@example.test"),
             ),
             (
                 "Example Editor, Megacorp, w3cid 67890",
-                {
-                    "name": "Example Editor",
-                    "w3cid": "67890",
-                    "org": "Megacorp",
-                    "orglink": None,
-                    "link": None,
-                    "email": None,
-                },
+                parsers.Editor(name="Example Editor", w3cid="67890", org="Megacorp"),
             ),
         ]
         for raw, expected in cases:
@@ -196,6 +103,35 @@ class TestParseEditor(unittest.TestCase):
             res = parsers.parseEditor("Editor", "Name, Org1, Org2, Org3", 1)
         self.assertEqual(res, [])
         self.assertIn("'Editor' format is", buf.getvalue())
+
+    def test_typed_translation_editor_term_previous_version_and_toc_depth(self) -> None:
+        self.assertEqual(
+            parsers.parseTranslation("Translation", "ja https://example.jp, name Japanese, native-name 日本語", 1),
+            [parsers.Translation(langCode="ja", url="https://example.jp", name="Japanese", nativeName="日本語")],
+        )
+        self.assertEqual(
+            parsers.parseEditorTerm("Editor Term", "Author, Authors", 1),
+            parsers.EditorTerm(singular="Author", plural="Authors"),
+        )
+        self.assertEqual(
+            parsers.parsePreviousVersion("Previous Version", "https://example.com/v1", 1),
+            [parsers.PreviousVersionUrl("https://example.com/v1")],
+        )
+        self.assertEqual(
+            parsers.parsePreviousVersion("Previous Version", "from biblio", 1),
+            [parsers.PreviousVersionBiblio(None)],
+        )
+        self.assertEqual(
+            parsers.parsePreviousVersion("Previous Version", "from biblio foo-1", 1),
+            [parsers.PreviousVersionBiblio("foo-1")],
+        )
+        self.assertIsNone(metadata.MetadataManager().maxToCDepth)
+        self.assertIsNone(parsers.parseMaxToCDepth("Max ToC Depth", "none", 1))
+        self.assertEqual(parsers.parseMaxToCDepth("Max ToC Depth", "3", 1), 3)
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+            self.assertIsNone(parsers.parseMaxToCDepth("Max ToC Depth", "9", 1))
+        self.assertIn("Max ToC Depth", buf.getvalue())
 
     def test_editor_rendering_in_metadata_section(self) -> None:
         bs = """<h1>Foo</h1>
