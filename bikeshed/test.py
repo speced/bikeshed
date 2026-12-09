@@ -325,7 +325,7 @@ def runUnitTests(filters: TestFilter, profile: bool = False) -> UnitTestResult:
 
 def run(
     filters: TestFilter,
-    md: t.MetadataManager | None = None,
+    md: t.MetadataLayer | None = None,
     profile: bool = False,
 ) -> bool:
     runUnit = TestGroup.UNIT in filters.groups
@@ -394,7 +394,7 @@ def run(
 
 def rebase(
     filters: TestFilter,
-    md: t.MetadataManager | None = None,
+    md: t.MetadataLayer | None = None,
     profile: bool = False,
 ) -> bool:
     testDir = filters.resolvedTestDir
@@ -431,14 +431,14 @@ def printProfile(times: list[TestTiming]) -> None:
 
 def processTest(
     path: str,
-    md: metadata.MetadataManager | None = None,
+    md: metadata.MetadataLayer | None = None,
     fileRequester: t.DataFileRequester = retrieve.DataFileRequester(fileType="readonly"),
 ) -> t.SpecT:
     try:
         doc = None
         doc = Spec(inputFilename=path, fileRequester=fileRequester, testing=True)
         if md is not None:
-            doc.mdCommandLine = metadata.join(md)
+            doc.mdCommandLine = metadata.merge(md)
         addTestMetadata(doc)
         doc.preprocess()
     except Exception as e:
@@ -471,7 +471,7 @@ def addTestMetadata(doc: t.SpecT) -> None:
     doc.mdBaseline.addData("Boilerplate", "omit feedback-header, omit generator, omit document-revision")
     doc.mdBaseline.addData("Repository", "test/test")
     doc.mdBaseline.addData("Date", "1970-01-01")
-    if "inline github issues" not in doc.mdCommandLine.manuallySetKeys:
+    if "inlineGithubIssues" not in doc.mdCommandLine.values:
         doc.mdCommandLine.addData("Inline GitHub Issues", "no")
 
 

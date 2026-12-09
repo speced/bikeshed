@@ -1,1 +1,12 @@
-from .manager import IndentInfo, MetadataManager, fromCommandLine, fromJson, inferIndent, join, parse, parseDoc
+from .manager import (
+    IndentInfo,
+    MetadataLayer,
+    MetadataManager,
+    fromCommandLine,
+    fromJson,
+    inferIndent,
+    merge,
+    parse,
+    parseDoc,
+    resolve,
+)

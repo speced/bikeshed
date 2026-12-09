@@ -673,7 +673,7 @@ class TestVcsHelpers(unittest.TestCase):
 
         parsedUnknown = metadata.parsers.parseRepository("Repository", "https://code.example.com/spec", None)
         self.assertIsInstance(parsedUnknown, repository.UnknownRepository)
-        assert parsedUnknown is not None
+        assert isinstance(parsedUnknown, repository.UnknownRepository)
         self.assertEqual(parsedUnknown.formatIssueUrl(), "https://code.example.com/spec")
         self.assertEqual(parsedUnknown.formatIssueUrl("42"), "https://code.example.com/spec")
 
@@ -704,7 +704,7 @@ class TestFatalBuildError(unittest.TestCase):
     def test_metadata_addData_does_not_swallow_fatal_build_error(self) -> None:
         buf = io.StringIO()
         with m.newMessageState(fh=buf, printMode="plain", dieOn="fatal", dieWhen="early"):
-            md = metadata.MetadataManager()
+            md = metadata.MetadataLayer()
             with self.assertRaises(m.FatalBuildError):
                 md.addData("Date", "not-a-valid-date")
         self.assertNotIn("Error while parsing", buf.getvalue())

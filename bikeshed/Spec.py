@@ -176,11 +176,11 @@ class Spec:
         self.externalRefsUsed: refs.ExternalRefsManager = refs.ExternalRefsManager()
 
         self.md: metadata.MetadataManager
-        self.mdBaseline: metadata.MetadataManager | None = metadata.MetadataManager()
-        self.mdDocument: metadata.MetadataManager | None = None
-        self.mdCommandLine: metadata.MetadataManager | None = metadata.MetadataManager()
-        self.mdDefaults: metadata.MetadataManager | None = None
-        self.mdOverridingDefaults: metadata.MetadataManager | None = None
+        self.mdBaseline: metadata.MetadataLayer | None = metadata.MetadataLayer()
+        self.mdDocument: metadata.MetadataLayer | None = None
+        self.mdCommandLine: metadata.MetadataLayer | None = metadata.MetadataLayer()
+        self.mdDefaults: metadata.MetadataLayer | None = None
+        self.mdOverridingDefaults: metadata.MetadataLayer | None = None
         self.metadataSpans: dict[int, int] | None = None
         self.indentInfo: metadata.IndentInfo | None = None
 
@@ -235,7 +235,7 @@ class Spec:
         # (unless the caller explicitly overrode `Date` on the command line).
         if (
             self.testing
-            and (self.mdCommandLine is None or "date" not in self.mdCommandLine.manuallySetKeys)
+            and (self.mdCommandLine is None or "date" not in self.mdCommandLine.values)
             and self.mdDocument.allData.get("Date")
             and self.mdDocument.allData["Date"][-1] == "now"
         ):
@@ -243,7 +243,7 @@ class Spec:
 
         # Combine the data so far, and compute the doctype
         # (the other md sources need the doctype in order to be found)
-        self.md = metadata.join(self.mdBaseline, self.mdDocument, self.mdCommandLine)
+        self.md = metadata.resolve(self.mdBaseline, self.mdDocument, self.mdCommandLine)
         rawDoctype = (self.md.rawOrg, self.md.rawGroup, self.md.rawStatus)
         self.doctype = self.doctypes.getDoctype(self.md.rawOrg, self.md.rawGroup, self.md.rawStatus)
 
@@ -251,7 +251,7 @@ class Spec:
             data=retrieve.retrieveBoilerplateFile(self, "defaults"),
             source="defaults",
         )
-        self.md = metadata.join(self.mdBaseline, self.mdDefaults, self.mdDocument, self.mdCommandLine)
+        self.md = metadata.resolve(self.mdBaseline, self.mdDefaults, self.mdDocument, self.mdCommandLine)
         if rawDoctype != (self.md.rawOrg, self.md.rawGroup, self.md.rawStatus):
             # recompute doctype
             self.doctype = self.doctypes.getDoctype(self.md.rawOrg, self.md.rawGroup, self.md.rawStatus)
@@ -267,7 +267,7 @@ class Spec:
         )
         self.mdOverridingDefaults = metadata.fromJson(data=computedMdText, source="computed-metadata")
         # And create the final, complete md combo
-        self.md = metadata.join(
+        self.md = metadata.resolve(
             self.mdBaseline,
             self.mdDefaults,
             self.mdOverridingDefaults,

@@ -82,7 +82,7 @@ if TYPE_CHECKING:
 
     from .biblio import BiblioEntry
     from .config.BoolSet import BoolSet
-    from .metadata import MetadataManager
+    from .metadata import MetadataLayer, MetadataManager
     from .refs import MethodVariant, MethodVariants, Ref, ReferenceManager, RefSource
     from .unset import UnsetT
 

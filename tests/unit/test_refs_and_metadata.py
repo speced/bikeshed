@@ -18,6 +18,7 @@ from bikeshed.refs import source as refSource
 from bikeshed.refs import utils as refUtils
 from bikeshed.refs.utils import LinkFailure
 from bikeshed.stringEnum import StringEnum
+from bikeshed.unset import UNSET
 
 
 class TestRefAndRefUtils(unittest.TestCase):
@@ -923,40 +924,39 @@ class TestMetadataParsersJoinsAndIndent(unittest.TestCase):
             ("warning-commit", "https://new", "abc123", "https://old"),
         )
 
-        # Invalid values log errors and return None
+        # Invalid values log errors and return UNSET
         buf = io.StringIO()
         with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
-            self.assertIsNone(parsers.parseBoolean("K", "wat", 1))
-            self.assertIsNone(parsers.parseDate("Date", "not-a-date", 1))
-            self.assertIsNone(parsers.parseFixedList("K", "baz", ["foo", "bar"], 1))
+            self.assertIs(parsers.parseBoolean("K", "wat", 1), UNSET)
+            self.assertIs(parsers.parseDate("Date", "not-a-date", 1), UNSET)
+            self.assertIs(parsers.parseFixedList("K", "baz", ["foo", "bar"], 1), UNSET)
         self.assertIn("true/false", buf.getvalue())
         self.assertIn("YYYY-MM-DD", buf.getvalue())
 
     def test_parseBoolishList(self) -> None:
-        bs = parsers.parseBoolishList(
+        flags = parsers.parseBoolishList(
             "Boilerplate",
             "header yes, footer omit",
-            default=True,
             validLabels={"header", "footer"},
             extraValues={"omit": False},
             lineNum=1,
         )
-        self.assertTrue("header" in bs)
-        self.assertFalse("footer" in bs)
-        self.assertTrue("other" in bs)
+        self.assertEqual(flags, {"header": True, "footer": False})
 
     def test_joins(self) -> None:
-        self.assertEqual(joins.joinValue(1, 2), 2)
-        self.assertEqual(joins.joinList([1, 2], [3]), [1, 2, 3])
-        self.assertEqual(joins.joinDict({"a": 1, "b": 2}, {"b": 20, "c": 3}), {"a": 1, "b": 20, "c": 3})
+        ms = joins.MergeStrategy
+        self.assertEqual(ms.VALUE.combine(1, 2), 2)
+        self.assertEqual(ms.LIST.combine([1, 2], [3]), [1, 2, 3])
+        self.assertEqual(ms.DICT.combine({"a": 1, "b": 2}, {"b": 20, "c": 3}), {"a": 1, "b": 20, "c": 3})
 
-        mergedBs = joins.joinBoolSet(config.BoolSet(["a"], default=False), config.BoolSet({"a": False}, default=True))
+        mergedBs = ms.BOOL_SET.apply(config.BoolSet(["a", "b"], default=True), {"a": False})
         self.assertTrue(mergedBs.default)
         self.assertFalse("a" in mergedBs)
+        self.assertTrue("b" in mergedBs)
 
         ddA: defaultdict[str, list[int]] = defaultdict(list, {"k": [1]})
         ddB: defaultdict[str, list[int]] = defaultdict(list, {"k": [2], "m": [3]})
-        self.assertEqual(dict(joins.joinDdList(ddA, ddB)), {"k": [2], "m": [3]})
+        self.assertEqual(dict(ms.DD_LIST.combine(ddA, ddB)), {"k": [1, 2], "m": [3]})
 
     def test_inferIndent(self) -> None:
         # Short doc -> None

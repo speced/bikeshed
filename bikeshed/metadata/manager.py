@@ -9,7 +9,91 @@ from datetime import date, datetime, timedelta
 from .. import config, h, repository, t
 from .. import messages as m
 from ..translate import _t
+from ..unset import UNSET
 from . import keys, parsers
+
+
+class MetadataLayer:
+    """Sparse parsed metadata entries and layer-level resets from a single input source."""
+
+    def __init__(self) -> None:
+        self.hasMetadata: bool = False
+        # All raw metadata strings ever passed to .addData(), keyed by display name.
+        self.allData: t.DefaultDict[str, list[str]] = defaultdict(list)
+        # Parsed values keyed by canonical MetadataManager attribute name.
+        self.values: dict[str, t.Any] = {}
+        # Canonical attribute names cleared to their bare empty state before applying `values`.
+        self.resets: set[str] = set()
+        # Custom `!`-prefixed metadata values (stored without the leading `!`).
+        self.otherMetadata: dict[str, list[str]] = {}
+        self.otherResets: set[str] = set()
+
+    def addData(self, key: str, val: str, lineNum: str | int | None = None) -> MetadataLayer:
+        key = key.strip()
+        val = val.strip()
+
+        if key.startswith("!"):
+            self.allData[key].append(val)
+            self.otherMetadata.setdefault(key[1:], []).append(val)
+            return self
+
+        normKey = key.lower()
+        if normKey == "reset metadata":
+            self.allData["Reset Metadata"].append(val)
+            self._addReset(val, lineNum=lineNum)
+            return self
+
+        md = keys.KNOWN_KEYS.get(normKey)
+        if md is None:
+            m.die(f'Unknown metadata key "{key}". Prefix custom keys with "!".', lineNum=lineNum)
+            return self
+
+        try:
+            parsedVal = md.parse(md.humanName, val, lineNum=lineNum)
+        except (ValueError, TypeError, KeyError, IndexError, OSError) as e:
+            m.die(f"Error while parsing '{md.humanName}' metadata value:\n  {val}\n{e}")
+            return self
+
+        self.allData[md.humanName].append(val)
+        if parsedVal is UNSET:
+            return self
+        self.addParsedData(normKey, parsedVal)
+        return self
+
+    def _addReset(self, val: str, lineNum: str | int | None = None) -> None:
+        entries = [piece.strip() for piece in val.split(",") if piece.strip()]
+        if not entries:
+            m.die("Reset Metadata requires at least one metadata key name.", lineNum=lineNum)
+            return
+        for entry in entries:
+            if entry.startswith("!"):
+                customKey = entry[1:]
+                if not customKey:
+                    m.die('Empty custom metadata key "!" in Reset Metadata.', lineNum=lineNum)
+                    continue
+                self.otherResets.add(customKey)
+                continue
+            normEntry = entry.lower()
+            if normEntry == "reset metadata":
+                m.die("'Reset Metadata' cannot reset itself.", lineNum=lineNum)
+                continue
+            target = keys.KNOWN_KEYS.get(normEntry)
+            if target is None:
+                m.die(
+                    f'Unknown metadata key "{entry}" in Reset Metadata. Prefix custom keys with "!".',
+                    lineNum=lineNum,
+                )
+                continue
+            self.resets.add(target.attrName)
+
+    def addParsedData(self, key: str, val: t.Any) -> MetadataLayer:
+        normKey = key.strip().lower()
+        md = keys.KNOWN_KEYS[normKey]
+        if md.attrName in self.values:
+            self.values[md.attrName] = md.merge.combine(self.values[md.attrName], val)
+        else:
+            self.values[md.attrName] = md.merge.copy(val)
+        return self
 
 
 class MetadataManager:
@@ -27,9 +111,6 @@ class MetadataManager:
 
     def __init__(self) -> None:
         self.hasMetadata: bool = False
-
-        # All metadata ever passed to .addData()
-        self.allData: t.DefaultDict[str, list[str]] = defaultdict(list)
 
         # required metadata
         self.abstract: list[str] = []
@@ -50,7 +131,7 @@ class MetadataManager:
         self.canonicalURL: str | None = None
         self.cgMaturity: str | None = None
         self.cgTransferredTo: str | None = None
-        self.complainAbout: config.BoolSet = config.BoolSet(["mixed-indents"])
+        self.complainAbout: config.BoolSet = config.BoolSet(default=False)
         self.customTextMacros: list[tuple[str, str]] = []
         self.customWarningText: list[str] = []
         self.customWarningTitle: str | None = None
@@ -93,20 +174,7 @@ class MetadataManager:
         self.logo: str | None = None
         self.mailingList: str | None = None
         self.mailingListArchives: str | None = None
-        self.markupShorthands: config.BoolSet = config.BoolSet(
-            [
-                "css",
-                "dfn",
-                "biblio",
-                "markdown-block",
-                "markup",
-                "http",
-                "idl",
-                "cddl",
-                "algorithm",
-                "repository-links",
-            ],
-        )
+        self.markupShorthands: config.BoolSet = config.BoolSet(default=False)
         self.maxToCDepth: int | None = None
         self.metadataInclude: config.BoolSet = config.BoolSet(default=True)
         self.metadataOrder: list[str] = ["*", "!*"]
@@ -150,41 +218,7 @@ class MetadataManager:
 
         self.otherMetadata: dict[str, list[t.NodeT]] = {}
 
-        self.manuallySetKeys: set[str] = set()
-
-    def addData(self, key: str, val: str, lineNum: str | int | None = None) -> MetadataManager:
-        key = key.strip()
-        val = val.strip()
-
-        if key.startswith("!"):
-            self.allData[key].append(val)
-            key = key[1:]
-            self.otherMetadata.setdefault(key, []).append(val)
-            return self
-
-        normKey = key.lower()
-        md = keys.KNOWN_KEYS.get(normKey)
-        if md is None:
-            m.die(f'Unknown metadata key "{key}". Prefix custom keys with "!".', lineNum=lineNum)
-            return self
-
-        try:
-            parsedVal = md.parse(md.humanName, val, lineNum=lineNum)
-        except (ValueError, TypeError, KeyError, IndexError, OSError) as e:
-            m.die(f"Error while parsing '{md.humanName}' metadata value:\n  {val}\n{e}")
-            return self
-
-        self.allData[md.humanName].append(val)
-        self.addParsedData(normKey, parsedVal)
-        return self
-
-    def addParsedData(self, key: str, val: t.Any) -> MetadataManager:
-        normKey = key.strip().lower()
-        md = keys.KNOWN_KEYS[normKey]
-        result = md.join(getattr(self, md.attrName), val)
-        setattr(self, md.attrName, result)
-        self.manuallySetKeys.add(normKey)
-        return self
+        self.explicitAttrs: set[str] = set()
 
     def computeImplicitMetadata(self, doc: t.SpecT) -> None:
         # Do some "computed metadata", based on the value of other metadata.
@@ -204,7 +238,7 @@ class MetadataManager:
         if (
             doc.doctype.status
             and doc.doctype.status.name in ("CG-LIVING", "CG-SNAPSHOT")
-            and "metadata order" not in self.manuallySetKeys
+            and "metadataOrder" not in self.explicitAttrs
         ):
             # The redesign's header box names only the people. Everything else
             # bikeshed would list there -- this version, issue tracking -- is
@@ -223,7 +257,7 @@ class MetadataManager:
         if self.displayShortname:
             self.shortname = self.displayShortname.lower()
 
-        if "indent" not in self.manuallySetKeys and doc.indentInfo and doc.indentInfo.size:
+        if "indent" not in self.explicitAttrs and doc.indentInfo and doc.indentInfo.size:
             self.indent = doc.indentInfo.size
 
         if self.dieOn:
@@ -588,14 +622,14 @@ def parsedTextFromRawLines(lines: list[str], doc: t.SpecT, context: str) -> str:
     return h.strFromNodes(parsedNodesFromRawLines(lines, doc=doc, context=context))
 
 
-def parse(text: str, *, extracted: h.ExtractedMetadata | None = None) -> MetadataManager:
+def parse(text: str, *, extracted: h.ExtractedMetadata | None = None) -> MetadataLayer:
     # Extracts all <pre/xmp class=metadata> blocks near the start of the document
     # using the HTML parser and parses their key: value lines.
-    # Returns a filled MetadataManager object.
+    # Returns a sparse MetadataLayer object.
     if extracted is None:
         extracted = h.extractMetadata(text)
 
-    md = MetadataManager()
+    md = MetadataLayer()
     for block in extracted.blocks:
         md.hasMetadata = True
         lastKey: str | None = None
@@ -656,7 +690,7 @@ def parse(text: str, *, extracted: h.ExtractedMetadata | None = None) -> Metadat
                     continue
         if inComment:
             m.die("Unclosed HTML comment in metadata block.", lineNum=commentStartLine)
-    if extracted.h1Title is not None and md.title is None:
+    if extracted.h1Title is not None and "title" not in md.values:
         md.addData("Title", extracted.h1Title, lineNum=extracted.h1Line)
     return md
 
@@ -744,11 +778,11 @@ def spaceIndentFromLine(line: str) -> int:
     return len(line)
 
 
-def fromCommandLine(overrides: list[str]) -> MetadataManager:
+def fromCommandLine(overrides: list[str]) -> MetadataLayer:
     # Given a list of strings representing command-line arguments,
     # finds the args that correspond to metadata keys
-    # and fills a MetadataManager accordingly.
-    md = MetadataManager()
+    # and fills a MetadataLayer accordingly.
+    md = MetadataLayer()
     for o in overrides:
         match = re.match(r"--md-([^ =]+)=(.+)", o)
         if not match:
@@ -761,8 +795,8 @@ def fromCommandLine(overrides: list[str]) -> MetadataManager:
     return md
 
 
-def fromJson(data: str, source: str) -> MetadataManager:
-    md = MetadataManager()
+def fromJson(data: str, source: str) -> MetadataLayer:
+    md = MetadataLayer()
     try:
         defaults = json.loads(data)
     except json.JSONDecodeError as e:
@@ -827,18 +861,62 @@ def parseDoc(doc: t.SpecT) -> None:
         doc.md.issues.append(("Inline In Spec", "#issues-index"))
 
 
-def join(*sources: MetadataManager | None) -> MetadataManager:
-    """
-    MetadataManager is a monoid
-    """
-    md = MetadataManager()
-    md.hasMetadata = any(x.hasMetadata for x in sources if x)
-    for mdsource in sources:
-        if mdsource is None:
+def merge(*layers: MetadataLayer | None) -> MetadataLayer:
+    """Associatively combine sparse metadata layers from lowest to highest precedence."""
+    merged = MetadataLayer()
+    merged.hasMetadata = any(layer.hasMetadata for layer in layers if layer is not None)
+    for layer in layers:
+        if layer is None:
             continue
-        for k in mdsource.manuallySetKeys:
-            mdentry = keys.KNOWN_KEYS[k]
-            md.addParsedData(k, getattr(mdsource, mdentry.attrName))
-        for k, v in mdsource.otherMetadata.items():
-            md.otherMetadata.setdefault(k, []).extend(v)
+        for attr in layer.resets:
+            merged.resets.add(attr)
+            merged.values.pop(attr, None)
+        for attr, val in layer.values.items():
+            entry = keys.ATTR_METADATA[attr]
+            if attr in merged.values:
+                merged.values[attr] = entry.merge.combine(merged.values[attr], val)
+            else:
+                merged.values[attr] = entry.merge.copy(val)
+        for k in layer.otherResets:
+            merged.otherResets.add(k)
+            merged.otherMetadata.pop(k, None)
+        for k, vals in layer.otherMetadata.items():
+            merged.otherMetadata.setdefault(k, []).extend(vals)
+    return merged
+
+
+# Seeded initial flags for accumulative metadata keys, applied beneath all caller layers
+# so MetadataManager() stays bare empty for every accumulator and `Reset Metadata` drops them uniformly.
+_DEFAULT_LAYER: MetadataLayer = (
+    MetadataLayer()
+    .addParsedData("Complain About", {"mixed-indents": True})
+    .addParsedData(
+        "Markup Shorthands",
+        {
+            "css": True,
+            "dfn": True,
+            "biblio": True,
+            "markdown-block": True,
+            "markup": True,
+            "http": True,
+            "idl": True,
+            "cddl": True,
+            "algorithm": True,
+            "repository-links": True,
+        },
+    )
+)
+
+
+def resolve(*layers: MetadataLayer | None) -> MetadataManager:
+    """Apply metadata layers (lowest to highest precedence) onto built-in defaults."""
+    userLayers = merge(*layers)
+    combined = merge(_DEFAULT_LAYER, userLayers)
+    md = MetadataManager()
+    md.hasMetadata = combined.hasMetadata
+    for attr, val in combined.values.items():
+        entry = keys.ATTR_METADATA[attr]
+        setattr(md, attr, entry.merge.apply(getattr(md, attr), val))
+    md.explicitAttrs = set(userLayers.values)
+    md.otherMetadata = {k: list(v) for k, v in combined.otherMetadata.items()}
     return md
