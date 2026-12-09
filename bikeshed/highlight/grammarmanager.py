@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import json
 from pathlib import Path
 
@@ -204,9 +203,6 @@ class HighlightGrammarManager:
                 m.die(f"Couldn't read highlight grammar file at '{filePath}'.", el=el)
                 return
             grammar = parseGrammarText(input_content.content)
-            if not isinstance(grammar, dict):
-                m.die(f"Highlight grammar at '{filePath}' must be a JSON object.", el=el)
-                return
             self.addGrammar(lang, grammar)
         except (OSError, ValueError) as e:
             m.die(f"Error loading highlight grammar from '{filePath}': {e}", el=el)
@@ -294,39 +290,12 @@ class HighlightGrammarManager:
 
 
 def parseGrammarText(text: str) -> dict[str, t.Any]:
-    text = text.strip()
     try:
         res = json.loads(text)
-        if isinstance(res, dict):
-            return res
-    except json.JSONDecodeError:
-        pass
-
-    # Fallback for JS object literal or comments
-    # Strip comments and "export default"
-    lines = [line for line in text.splitlines() if not line.strip().startswith("//")]
-    cleaned = "\n".join(lines).strip()
-    if cleaned.startswith("export default"):
-        cleaned = cleaned[len("export default") :].strip()
-    if cleaned.endswith(";"):
-        cleaned = cleaned[:-1].strip()
-
-    try:
-        res = json.loads(cleaned)
-        if isinstance(res, dict):
-            return res
-    except json.JSONDecodeError:
-        pass
-
-    try:
-        # If it looks like a python/json dict with single quotes / true / false
-        # We can safely evaluate with ast.literal_eval if true/false/null are mapped
-        eval_text = cleaned.replace("true", "True").replace("false", "False").replace("null", "None")
-        res = ast.literal_eval(eval_text)
-        if isinstance(res, dict):
-            return res
-    except (SyntaxError, ValueError, TypeError):
-        pass
-
-    msg = "Could not parse grammar content as JSON"
-    raise ValueError(msg)
+    except json.JSONDecodeError as e:
+        msg = f"Highlight grammar must be valid JSON: {e}"
+        raise ValueError(msg) from e
+    if not isinstance(res, dict):
+        msg = f"Highlight grammar must be a JSON object, got {type(res).__name__}."
+        raise ValueError(msg)
+    return res

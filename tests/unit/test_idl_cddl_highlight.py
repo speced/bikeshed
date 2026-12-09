@@ -574,12 +574,15 @@ class TestSyntaxHighlighting(unittest.TestCase):
         self.assertTrue({"python", "rust", "css"} <= set(subset))
         self.assertNotIn("webidl", subset)
 
-        # parseGrammarText supports JSON, export default + comments, and single-quoted objects
+        # parseGrammarText requires a strict JSON object and reports clear errors otherwise
         self.assertEqual(parseGrammarText('{"scopeName": "source.x"}')["scopeName"], "source.x")
-        jsObj = '// comment\nexport default {\n  "scopeName": "source.y",\n  "patterns": []\n};'
-        self.assertEqual(parseGrammarText(jsObj)["scopeName"], "source.y")
-        self.assertEqual(parseGrammarText("{'scopeName': 'source.z', 'flag': true}")["flag"], True)
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "must be valid JSON"):
+            parseGrammarText('// comment\nexport default {"scopeName": "source.y"};')
+        with self.assertRaisesRegex(ValueError, "must be valid JSON"):
+            parseGrammarText("{'scopeName': 'source.z', 'flag': true}")
+        with self.assertRaisesRegex(ValueError, "must be a JSON object"):
+            parseGrammarText('["not", "an", "object"]')
+        with self.assertRaisesRegex(ValueError, "must be valid JSON"):
             parseGrammarText("not valid grammar")
 
     def test_highlight_features_custom_grammar_precedence_markup_and_legacy_fallback(self) -> None:
