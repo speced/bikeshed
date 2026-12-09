@@ -375,7 +375,7 @@ def markupCDDL(doc: t.SpecT) -> None:
             try:
                 ast = cddlparser.parse(text)
                 builder.buildInto(el, ast)
-            except Exception as err:
+            except cddlparser.ParserError as err:
                 m.die(
                     f"{err}\nInvalid CDDL block (first 100 characters):\n{text[0:100]}{'...' if len(text) > 100 else ''}",
                     el=el,

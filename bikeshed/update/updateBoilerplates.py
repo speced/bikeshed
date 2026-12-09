@@ -21,7 +21,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
     try:
         m.say("Downloading boilerplates...")
         manifestText = requests.get(ghPrefix + "manifest-v1.kdl", timeout=5).text
-    except Exception as e:
+    except requests.RequestException as e:
         m.die(f"Couldn't download boilerplates manifest.\n{e}")
         return None
 
@@ -102,7 +102,7 @@ async def errorFromAsyncErr(res: Result[str, t.Awaitable[str]]) -> str | Excepti
         return t.cast(str, res.ok())
     try:
         x = await t.cast("t.Awaitable[str]", res.err())
-    except Exception as e:
+    except (aiohttp.ClientError, OSError, ValueError) as e:
         return e
     return x
 

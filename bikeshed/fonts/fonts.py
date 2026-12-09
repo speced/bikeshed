@@ -29,7 +29,7 @@ class Font:
     def __init__(self, glyphs: Glyphs, md: FontMetadata) -> None:
         if len(glyphs) == 0:
             m.die("Font file has no character data at all.")
-            raise Exception
+            raise ValueError
         self.md = md
         self.glyphs = normalizeCharacters(glyphs, md)
 

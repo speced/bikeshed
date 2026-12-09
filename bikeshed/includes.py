@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import re
+import tarfile
 
 from . import datablocks, h, t
 from . import messages as m
@@ -42,7 +43,7 @@ def _readIncludedSource(el: t.ElementT, doc: t.SpecT, blockKind: str) -> _Includ
         m.die(f"Couldn't find {blockKind} file '{path}'.", el=el)
         el.remove()
         return None
-    except Exception as err:
+    except (OSError, UnicodeDecodeError, tarfile.TarError) as err:
         m.die(f"Couldn't find {blockKind} file '{path}'. Error was:\n{err}", el=el)
         el.remove()
         return None

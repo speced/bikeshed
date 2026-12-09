@@ -77,38 +77,41 @@ def main() -> None:
 
     m.printOpener()
 
-    if options.subparserName in ("spec", "echidna", "watch", "serve", "refs"):
-        from .. import update
+    try:
+        if options.subparserName in ("spec", "echidna", "watch", "serve", "refs"):
+            from .. import update
 
-        updateMode = UpdateMode.NONE if options.skipUpdate else UpdateMode.BOTH
-        update.fixupDataFiles(updateMode=updateMode)
-    if options.subparserName == "update":
-        handleUpdate(options)
-    elif options.subparserName == "spec":
-        handleSpec(options, extras)
-    elif options.subparserName == "echidna":
-        handleEchidna(options, extras)
-    elif options.subparserName == "watch":
-        handleWatch(options, extras)
-    elif options.subparserName == "serve":
-        handleServe(options, extras)
-    elif options.subparserName == "debug":
-        handleDebug(options, extras)
-    elif options.subparserName == "refs":
-        handleRefs(options, extras)
-    elif options.subparserName == "issues-list":
-        handleIssuesList(options)
-    elif options.subparserName == "source":
-        handleSource(options)
-    elif options.subparserName == "outline":
-        handleOutline(options)
-    elif options.subparserName == "test":
-        handleTest(options, extras)
-    elif options.subparserName == "profile":
-        handleProfile(options, extras, cliMain=main)
-    elif options.subparserName == "template":
-        handleTemplate(options)
-    elif options.subparserName == "wpt":
-        handleWpt(options)
+            updateMode = UpdateMode.NONE if options.skipUpdate else UpdateMode.BOTH
+            update.fixupDataFiles(updateMode=updateMode)
+        if options.subparserName == "update":
+            handleUpdate(options)
+        elif options.subparserName == "spec":
+            handleSpec(options, extras)
+        elif options.subparserName == "echidna":
+            handleEchidna(options, extras)
+        elif options.subparserName == "watch":
+            handleWatch(options, extras)
+        elif options.subparserName == "serve":
+            handleServe(options, extras)
+        elif options.subparserName == "debug":
+            handleDebug(options, extras)
+        elif options.subparserName == "refs":
+            handleRefs(options, extras)
+        elif options.subparserName == "issues-list":
+            handleIssuesList(options)
+        elif options.subparserName == "source":
+            handleSource(options)
+        elif options.subparserName == "outline":
+            handleOutline(options)
+        elif options.subparserName == "test":
+            handleTest(options, extras)
+        elif options.subparserName == "profile":
+            handleProfile(options, extras, cliMain=main)
+        elif options.subparserName == "template":
+            handleTemplate(options)
+        elif options.subparserName == "wpt":
+            handleWpt(options)
+    except m.FatalBuildError as err:
+        sys.exit(err.exitCode)
 
     m.printCloser()

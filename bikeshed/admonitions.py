@@ -126,7 +126,7 @@ def inlineRemoteIssues(doc: t.SpecT) -> None:
             else:
                 m.warn(f"Timeout while fetching issue #{issue.num}", el=issue.el)
                 continue
-        except Exception as e:
+        except requests.RequestException as e:
             # Something else
             if key in responses:
                 data = responses[key]
@@ -204,7 +204,7 @@ def inlineRemoteIssues(doc: t.SpecT) -> None:
     try:
         with open(config.scriptPath("spec-data", "github-issues.json"), "w", encoding="utf-8") as f:
             f.write(json.dumps(responses, ensure_ascii=False, indent=2, sort_keys=True))
-    except Exception as e:
+    except OSError as e:
         m.warn(f"Couldn't save GitHub Issues cache to disk.\n{e}")
     return
 

@@ -78,7 +78,7 @@ def updateByManifest(path: str, dryRun: bool = False, updateMode: UpdateMode = U
     try:
         with open(os.path.join(path, "manifest.txt"), encoding="utf-8") as fh:
             oldManifest = Manifest.fromString(fh.read())
-    except Exception as e:
+    except (OSError, ValueError) as e:
         oldManifest = None
         m.warn(f"Couldn't find manifest from previous update run:\n  {e}")
 
@@ -96,7 +96,7 @@ def updateByManifest(path: str, dryRun: bool = False, updateMode: UpdateMode = U
     m.say("Fetching remote manifest data...")
     try:
         remoteManifestText = requests.get(ghPrefix + "manifest.txt", timeout=5).text
-    except Exception as e:
+    except requests.RequestException as e:
         m.warn(
             f"Couldn't download remote manifest file, so can't update. Please report this!\n{e}",
         )
@@ -168,7 +168,7 @@ def updateByManifest(path: str, dryRun: bool = False, updateMode: UpdateMode = U
         try:
             with open(os.path.join(path, "manifest.txt"), "w", encoding="utf-8") as fh:
                 fh.write(str(newManifest))
-        except Exception as e:
+        except OSError as e:
             m.warn(f"Couldn't save new manifest file.\n{e}")
             return None
     if newManifest is None:
@@ -288,7 +288,7 @@ async def errorFromAsyncErr(res: Result[str, t.Awaitable[str]]) -> str | Excepti
         return t.cast(str, res.ok())
     try:
         x = await t.cast("t.Awaitable[str]", res.err())
-    except Exception as e:
+    except (aiohttp.ClientError, OSError, ValueError) as e:
         return e
     return x
 

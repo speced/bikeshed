@@ -40,12 +40,12 @@ def generateOutline(doc: t.Spec) -> list[OutlineEntry]:
         level = int(el.tag[1])
         try:
             lineNum = int(el.get("bs-line-number", ""))
-        except:
+        except ValueError:
             try:
                 num, _, rest = el.get("bs-line-number", "").partition(":")
                 lineNum = int(num)
                 int(rest)
-            except:  # noqa: S112
+            except ValueError:
                 continue
         entries.append(OutlineEntry(text, id, level, lineNum))
     return entries

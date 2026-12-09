@@ -226,13 +226,15 @@ def handleIssuesList(options: argparse.Namespace) -> None:
 
 def handleSource(options: argparse.Namespace) -> None:
     """Execute `bikeshed source` to format source comments (e.g. Big Text banners)."""
+    import kdl
+
     from .. import fonts
 
     try:
         fontPath = config.scriptPath("fonts", "smallblocks.bsfont")
         font = fonts.Font.fromPath(fontPath)
         fonts.replaceComments(font=font, inputFilename=options.infile, outputFilename=options.outfile)
-    except Exception as e:
+    except (OSError, ValueError, kdl.ParseError) as e:
         m.die(f"Error trying to embiggen text:\n{e}")
         return
 

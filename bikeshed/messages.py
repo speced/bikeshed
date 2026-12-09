@@ -388,9 +388,17 @@ def formatMessage(type: str, text: str, lineNum: str | None = None) -> str | tup
     return printColor(headingText + ":", color, "bold") + " " + text  # pylint: disable=possibly-used-before-assignment
 
 
-def errorAndExit() -> None:
+class FatalBuildError(Exception):
+    """Raised when recorded diagnostics exceed the configured error threshold (`dieOn` / `dieWhen`)."""
+
+    def __init__(self, exitCode: int = 2) -> None:
+        super().__init__("Did not generate, due to errors exceeding the allowed error level.")
+        self.exitCode = exitCode
+
+
+def errorAndExit() -> t.NoReturn:
     failure("Did not generate, due to errors exceeding the allowed error level.")
-    sys.exit(2)
+    raise FatalBuildError
 
 
 @contextlib.contextmanager

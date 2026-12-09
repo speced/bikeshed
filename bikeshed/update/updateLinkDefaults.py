@@ -14,7 +14,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
             "https://raw.githubusercontent.com/speced/bikeshed/main/bikeshed/spec-data/readonly/link-defaults.infotree",
             timeout=5,
         ).text
-    except Exception as e:
+    except requests.RequestException as e:
         m.die(f"Couldn't download link defaults data.\n{e}")
         return None
 
@@ -24,7 +24,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
         try:
             with open(filePath, "w", encoding="utf-8") as f:
                 f.write(data)
-        except Exception as e:
+        except OSError as e:
             m.die(f"Couldn't save link-defaults database to disk.\n{e}")
             return None
     m.say("Success!")

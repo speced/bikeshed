@@ -73,5 +73,5 @@ def writeOutputLines(outputFilename: str | None, inputFilename: str, lines: list
         else:
             with open(outputFilename, "w", encoding="utf-8") as f:
                 f.write("".join(lines))
-    except Exception as e:
+    except OSError as e:
         m.die(f"Something prevented me from saving the output document to {outputFilename}:\n{e}")

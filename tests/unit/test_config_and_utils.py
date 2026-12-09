@@ -681,5 +681,51 @@ class TestVcsHelpers(unittest.TestCase):
             repository.Repository(url="https://code.example.com/spec")  # type: ignore[abstract]
 
 
+class TestFatalBuildError(unittest.TestCase):
+    def test_early_and_late_die_raise_fatal_build_error(self) -> None:
+        bufEarly = io.StringIO()
+        with m.newMessageState(fh=bufEarly, printMode="plain", dieOn="fatal", dieWhen="early"):
+            with self.assertRaises(m.FatalBuildError) as ctx:
+                m.die("boom")
+            self.assertEqual(ctx.exception.exitCode, 2)
+        self.assertIn("FATAL ERROR: boom", bufEarly.getvalue())
+        self.assertIn("Did not generate", bufEarly.getvalue())
+
+        bufLate = io.StringIO()
+        with m.newMessageState(fh=bufLate, printMode="plain", dieOn="warning", dieWhen="late"):
+            m.warn("heads up")
+            with self.assertRaises(m.FatalBuildError) as ctx2:
+                m.retroactivelyCheckErrorLevel(timing="late")
+            self.assertEqual(ctx2.exception.exitCode, 2)
+        self.assertIn("WARNING: heads up", bufLate.getvalue())
+        self.assertIn("Did not generate", bufLate.getvalue())
+
+    def test_metadata_addData_does_not_swallow_fatal_build_error(self) -> None:
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="fatal", dieWhen="early"):
+            md = metadata.MetadataManager()
+            with self.assertRaises(m.FatalBuildError):
+                md.addData("Date", "not-a-valid-date")
+        self.assertNotIn("Error while parsing", buf.getvalue())
+
+    def test_cli_main_translates_fatal_build_error_to_exit_code_2(self) -> None:
+        from bikeshed import cli  # noqa: PLC0415
+
+        buf = io.StringIO()
+        with (
+            m.newMessageState(fh=buf, printMode="plain"),
+            mock.patch.object(
+                sys,
+                "argv",
+                ["bikeshed", "--die-on=fatal", "--die-when=early", "--print=plain", "spec", "--skip-update"],
+            ),
+            mock.patch.object(cli, "handleSpec", side_effect=lambda *_a: m.die("cli boom")),
+            self.assertRaises(SystemExit) as ctx,
+        ):
+            cli.main()
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("cli boom", buf.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

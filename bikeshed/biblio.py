@@ -234,7 +234,7 @@ def processSpecrefBiblioFile(text: str, storage: t.BiblioStorageT, order: int) -
     """
     try:
         datas = json.loads(text)
-    except Exception as e:
+    except json.JSONDecodeError as e:
         m.die(f"Couldn't read the local JSON file:\n{e}")
         return storage
 

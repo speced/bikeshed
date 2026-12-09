@@ -208,7 +208,7 @@ class HighlightGrammarManager:
                 m.die(f"Highlight grammar at '{filePath}' must be a JSON object.", el=el)
                 return
             self.addGrammar(lang, grammar)
-        except Exception as e:
+        except (OSError, ValueError) as e:
             m.die(f"Error loading highlight grammar from '{filePath}': {e}", el=el)
 
     def getGrammar(self, langOrScope: str, doc: t.SpecT | None = None) -> dict[str, t.Any] | None:
@@ -233,7 +233,7 @@ class HighlightGrammarManager:
                     if isinstance(scopeName, str):
                         self.scopes[scopeName] = grammar
                     return grammar
-            except Exception as e:
+            except (OSError, json.JSONDecodeError) as e:
                 m.die(f"Error loading built-in grammar '{normalized}': {e}")
                 return None
         return None
@@ -325,7 +325,7 @@ def parseGrammarText(text: str) -> dict[str, t.Any]:
         res = ast.literal_eval(eval_text)
         if isinstance(res, dict):
             return res
-    except Exception:
+    except (SyntaxError, ValueError, TypeError):
         pass
 
     msg = "Could not parse grammar content as JSON"

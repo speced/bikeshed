@@ -15,13 +15,13 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
             "https://raw.githubusercontent.com/Fyrd/caniuse/main/fulldata-json/data-2.0.json",
             timeout=5,
         )
-    except Exception as e:
+    except requests.RequestException as e:
         m.die(f"Couldn't download the Can I Use data.\n{e}")
         return None
 
     try:
         data = response.json()
-    except Exception as e:
+    except json.JSONDecodeError as e:
         m.die(f"The Can I Use data wasn't valid JSON for some reason. Try downloading again?\n{e}")
         return None
 
@@ -101,7 +101,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
                 writtenPaths.add(p)
                 with open(p, "w", encoding="utf-8") as fh:
                     fh.write(json.dumps(feature, indent=1, ensure_ascii=False, sort_keys=True))
-        except Exception as e:
+        except OSError as e:
             m.die(f"Couldn't save Can I Use database to disk.\n{e}")
             return None
     m.say("Success!")

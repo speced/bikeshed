@@ -26,7 +26,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
                 writtenPaths.add(p)
                 with open(p, "w", encoding="utf-8") as fh:
                     writeBiblioFile(fh, biblios)
-            except Exception as e:
+            except OSError as e:
                 m.die(f"Couldn't save biblio database to disk.\n{e}")
                 return None
 
@@ -73,7 +73,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
             writtenPaths.add(p)
             with open(p, "w", encoding="utf-8") as fh:
                 fh.write(str(json.dumps(reducedNames, indent=0, ensure_ascii=False, sort_keys=True)))
-        except Exception as e:
+        except OSError as e:
             m.die(f"Couldn't save biblio database to disk.\n{e}")
             return None
 
@@ -84,7 +84,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
             writtenPaths.add(p)
             with open(p, "w", encoding="utf-8") as fh:
                 fh.write(str(json.dumps(numberedNames, indent=0, ensure_ascii=False, sort_keys=True)))
-        except Exception as e:
+        except OSError as e:
             m.die(f"Couldn't save biblio numeric-suffix information to disk.\n{e}")
     m.say("Success!")
     return writtenPaths
@@ -93,7 +93,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
 def getSpecrefData() -> str:
     try:
         return requests.get("https://api.specref.org/bibrefs", timeout=5).text
-    except Exception as e:
+    except requests.RequestException as e:
         m.die(f"Couldn't download the SpecRef biblio data.\n{e}")
         return "{}"
 
@@ -101,7 +101,7 @@ def getSpecrefData() -> str:
 def getWG21Data() -> str:
     try:
         return requests.get("https://wg21.link/specref.json", timeout=5).text
-    except Exception as e:
+    except requests.RequestException as e:
         m.die(f"Couldn't download the WG21 biblio data.\n{e}")
         return "{}"
 
@@ -112,7 +112,7 @@ def getCSSWGData() -> list[str]:
             "https://raw.githubusercontent.com/w3c/csswg-drafts/main/biblio.ref",
             timeout=5,
         ).text.splitlines()
-    except Exception as e:
+    except requests.RequestException as e:
         m.die(f"Couldn't download the CSSWG biblio data.\n{e}")
         return []
 

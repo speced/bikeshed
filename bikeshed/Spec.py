@@ -513,7 +513,7 @@ class Spec:
         with self.timer.phase("serialize (HTML)"):
             try:
                 rendered = h.Serializer(self.md.opaqueElements, self.md.blockElements).serialize(self.document)
-            except Exception as e:
+            except ValueError as e:
                 m.die(str(e))
                 return None
             return rendered
@@ -544,7 +544,7 @@ class Spec:
                     else:
                         with open(outputFilename, "w", encoding="utf-8", newline=newline) as f:
                             f.write(rendered)
-                except Exception as e:
+                except OSError as e:
                     m.die(f"Something prevented me from saving the output document to {outputFilename}:\n{e}")
 
     def printResultMessage(self) -> None:
@@ -622,13 +622,14 @@ class Spec:
                     time.sleep(1)
             except KeyboardInterrupt:
                 m.say("Exiting~")
-                if server:
-                    server.shutdown()
-                    thread.join()
                 m.printCloser()
-                sys.exit(0)
-        except Exception as e:
+                return
+        except OSError as e:
             m.die(f"Something went wrong while watching the file:\n{e}")
+        finally:
+            if server:
+                server.shutdown()
+                thread.join()
 
     def printTargets(self) -> None:
         exportMsg = "Exported terms:\n"

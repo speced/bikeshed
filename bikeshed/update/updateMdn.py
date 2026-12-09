@@ -13,13 +13,13 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
     specMapURL = "https://w3c.github.io/mdn-spec-links/SPECMAP.json"
     try:
         response = requests.get(specMapURL, timeout=5)
-    except Exception as e:
+    except requests.RequestException as e:
         m.die(f"Couldn't download the MDN Spec Links data.\n{e}")
         return None
 
     try:
         data = response.json()
-    except Exception as e:
+    except json.JSONDecodeError as e:
         m.die(f"The MDN Spec Links data wasn't valid JSON for some reason. Try downloading again?\n{e}")
         return None
     writtenPaths = set()
@@ -40,7 +40,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
                 mdnSpecLinksBaseURL = "https://w3c.github.io/mdn-spec-links/"
                 try:
                     fileContents = requests.get(mdnSpecLinksBaseURL + specFilename, timeout=5).text
-                except Exception as e:
+                except requests.RequestException as e:
                     m.die(
                         f"Couldn't download the MDN Spec Links {specFilename} file at {mdnSpecLinksBaseURL + specFilename}.\n{e}",
                     )
@@ -48,7 +48,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
                     continue
                 try:
                     json.loads(fileContents)
-                except Exception as e:
+                except json.JSONDecodeError as e:
                     m.die(
                         f"Couldn't JSON-parse the MDN Spec Links {specFilename} file at {mdnSpecLinksBaseURL + specFilename}.\n{e}",
                     )
@@ -62,7 +62,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
             with open(mdnPath, "w", encoding="utf-8") as fh:
                 fh.write(json.dumps(data, indent=1, ensure_ascii=False, sort_keys=False))
             writtenPaths.add(mdnPath)
-        except Exception as e:
+        except OSError as e:
             m.die(f"Couldn't save MDN Spec Links data to disk.\n{e}")
             return None
     m.say("Success!")

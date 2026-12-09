@@ -49,7 +49,7 @@ def printIssueList(infilename: str | None = None, outfilename: str | None = None
                 infile = open(infilename + suffix, encoding="utf-8")  # noqa: SIM115
                 infilename += suffix
                 break
-            except Exception:
+            except OSError:
                 pass
         else:
             m.die("Couldn't read from the infile(s)")
@@ -74,7 +74,7 @@ def printIssueList(infilename: str | None = None, outfilename: str | None = None
     else:
         try:
             outfile = open(outfilename, "w", encoding="utf-8")  # noqa: SIM115
-        except Exception as e:
+        except OSError as e:
             m.die(f"Couldn't write to outfile:\n{e}")
             return False
 

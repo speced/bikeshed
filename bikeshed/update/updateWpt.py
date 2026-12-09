@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 
 import requests
@@ -14,7 +15,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
         response = requests.get("https://wpt.fyi/api/manifest", timeout=5)
         sha = response.headers["x-wpt-sha"]
         jsonData = response.json()
-    except Exception as e:
+    except (requests.RequestException, KeyError, json.JSONDecodeError) as e:
         m.die(f"Couldn't download web-platform-tests data.\n{e}")
         return None
 
@@ -49,7 +50,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
                 f.write(f"sha: {sha}\n")
                 for ordered_path in sorted(paths):
                     f.write(ordered_path + "\n")
-        except Exception as e:
+        except OSError as e:
             m.die(f"Couldn't save web-platform-tests data to disk.\n{e}")
             return None
     m.say("Success!")

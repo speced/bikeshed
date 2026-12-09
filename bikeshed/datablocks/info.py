@@ -262,7 +262,7 @@ def transformHighlightGrammar(data: str, el: t.ElementT | None, doc: t.SpecT) ->
     data = data.strip()
     try:
         grammar = grammarmanager.parseGrammarText(data)
-    except Exception as e:
+    except ValueError as e:
         m.die(f"Error parsing highlight-grammar datablock: {e}", el=el)
         return None
 

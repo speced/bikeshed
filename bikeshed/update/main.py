@@ -68,7 +68,7 @@ def update(
                 "languages": updateLanguages.update(path=path, dryRun=dryRun) if languages else None,
                 "wpt": updateWpt.update(path=path, dryRun=dryRun) if wpt else None,
             }
-        except Exception as e:
+        except (OSError, ValueError, RuntimeError) as e:
             msg = f"Encountered an error during manual update:\n{e}"
             m.die(msg)
             return None
@@ -86,11 +86,11 @@ def fixupDataFiles(updateMode: UpdateMode = UpdateMode.NONE) -> None:
     """
     try:
         liveManifest = manifest.ManifestHeader.fromFile(livePath("manifest.txt"))
-    except:  # pylint: disable=bare-except
+    except (OSError, ValueError):
         liveManifest = None
     try:
         readonlyManifest = manifest.ManifestHeader.fromFile(readonlyPath("manifest.txt"))
-    except:  # pylint: disable=bare-except
+    except (OSError, ValueError):
         readonlyManifest = None
 
     if liveManifest and readonlyManifest and readonlyManifest.version > liveManifest.version:
@@ -104,7 +104,7 @@ def fixupDataFiles(updateMode: UpdateMode = UpdateMode.NONE) -> None:
                 import shutil  # noqa: PLC0415
 
                 shutil.rmtree(livePath("anchors"), ignore_errors=True)
-        except Exception as err:
+        except OSError as err:
             m.warn(
                 f"Bikeshed's datafile format has changed, but I couldn't copy the new files over from cache. Bikeshed might be unstable; try running `bikeshed update`.\n  {err}",
             )
@@ -150,7 +150,7 @@ def updateReadonlyDataFiles() -> None:
             import shutil  # noqa: PLC0415
 
             shutil.rmtree(readonlyPath("anchors"), ignore_errors=True)
-    except Exception as err:
+    except OSError as err:
         m.warn(f"Error copying over the datafiles:\n{err}")
         return
 

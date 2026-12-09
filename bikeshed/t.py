@@ -40,6 +40,7 @@ if TYPE_CHECKING:
         Mapping,
         MutableMapping,
         MutableSequence,
+        NoReturn,
         Protocol,
         Sequence,
         TextIO,

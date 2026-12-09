@@ -202,7 +202,7 @@ class Serializer:
             for child in el.children:
                 if isinstance(child, Element):
                     msg = f"Somehow a CDATA element got an element child:\n{dom.outerHTML(el)}"
-                    raise Exception(msg)
+                    raise ValueError(msg)
                 write(child)
             write(f"</{tag}>")
 

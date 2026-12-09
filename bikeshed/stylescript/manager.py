@@ -211,10 +211,7 @@ class Script(JCResource):
         if self.data:
             text += f"let {self.data[0]} = {{\n"
             for key, val in sorted(self.data[1].items()):
-                try:
-                    jsonVal = val.__json__()
-                except:
-                    jsonVal = val
+                jsonVal = val.__json__() if hasattr(val, "__json__") else val
                 jsonStr = scriptEscapeRe.sub(
                     r"\\u003c",
                     json.dumps(jsonVal, sort_keys=True, separators=(",", ":"), ensure_ascii=False),

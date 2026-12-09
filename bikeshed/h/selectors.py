@@ -445,7 +445,7 @@ def _indexedCandidates(idx: DocumentIndex, simple: _SimpleSelector) -> list[Elem
 def findAll(sel: str, context: t.SpecT | t.ElementT) -> list[t.ElementT]:
     try:
         branches = _compileSelector(sel)
-    except Exception as e:
+    except ValueError as e:
         die(f"The selector '{sel}' returned an error:\n{e}")
         return []
 

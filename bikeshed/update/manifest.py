@@ -246,7 +246,7 @@ def parseDt(s: str) -> datetime | None:
 def trystrptime(s: str, format: str) -> datetime | None:
     try:
         return datetime.strptime(s, format)
-    except:  # pylint: disable=bare-except
+    except ValueError:
         return None
 
 

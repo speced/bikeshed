@@ -225,9 +225,9 @@ def addImageSize(doc: t.SpecT) -> None:
         if localImg is None:
             continue
         imgPath = localImg.sourceName
-        try:
-            from PIL import Image
+        from PIL import Image
 
+        try:
             im = Image.open(imgPath)
             width, height = im.size
         except FileNotFoundError:
@@ -236,7 +236,7 @@ def addImageSize(doc: t.SpecT) -> None:
                 el=el,
             )
             continue
-        except Exception as e:
+        except (OSError, ValueError, Image.DecompressionBombError) as e:
             m.warn(
                 f"Couldn't determine width and height of this image: '{src}'\n{e}",
                 el=el,

@@ -114,7 +114,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
             writtenPaths.add(p)
             with open(p, "w", encoding="utf-8", newline="\n") as f:
                 f.write(json.dumps(specs, ensure_ascii=False, indent=2, sort_keys=True))
-        except Exception as e:
+        except OSError as e:
             m.die(f"Couldn't save spec database to disk.\n{e}")
             return None
         try:
@@ -123,12 +123,12 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
                 writtenPaths.add(p)
                 with open(p, "w", encoding="utf-8", newline="\n") as f:
                     f.write(json.dumps(specHeadings, ensure_ascii=False, indent=2, sort_keys=True))
-        except Exception as e:
+        except OSError as e:
             m.die(f"Couldn't save headings database to disk.\n{e}")
             return None
         try:
             writtenPaths.update(writeAnchorsFile(anchors, path))
-        except Exception as e:
+        except OSError as e:
             m.die(f"Couldn't save anchor database to disk.\n{e}")
             return None
         try:
@@ -139,7 +139,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
             idxPath = f"{p}.idx"
             refIndex.buildJsonObjectIndex(p, idxPath)
             writtenPaths.add(idxPath)
-        except Exception as e:
+        except OSError as e:
             m.die(f"Couldn't save methods database to disk.\n{e}")
             return None
         try:
@@ -150,7 +150,7 @@ def update(path: str, dryRun: bool = False) -> set[str] | None:
             idxPath = f"{p}.idx"
             refIndex.buildJsonObjectIndex(p, idxPath)
             writtenPaths.add(idxPath)
-        except Exception as e:
+        except OSError as e:
             m.die(f"Couldn't save fors database to disk.\n{e}")
             return None
 
@@ -213,7 +213,7 @@ def specsFromWebref(status: t.Literal["current", "snapshot"]) -> list[WebrefSpec
     j = dataFromWebref(url)
     if j is None or j.get("results") is None:
         msg = f"No {status} specs data from WebRef. Got:\n{json.dumps(j, indent=1, ensure_ascii=False)}"
-        raise Exception(msg)
+        raise RuntimeError(msg)
     rawSpecs = t.cast("list[WebrefSpecT]", j["results"])
     filteredSpecs: list[WebrefSpecT] = []
     for spec in rawSpecs:
@@ -228,7 +228,7 @@ def anchorsFromWebref(status: t.Literal["current", "snapshot"], urlSuffix: str) 
     j = dataFromWebref(url)
     if j is None or j.get("dfns") is None:
         msg = f"No WebRef dfns data at {url}. Got:\n{json.dumps(j, indent=1, ensure_ascii=False)}"
-        raise Exception(msg)
+        raise RuntimeError(msg)
     return t.cast("list[WebrefAnchorT]", j["dfns"])
 
 
@@ -237,7 +237,7 @@ def headingsFromWebref(status: t.Literal["current", "snapshot"], urlSuffix: str)
     j = dataFromWebref(url)
     if j is None or j.get("headings") is None:
         msg = f"No WebRef headings data at {url}. Got:\n{json.dumps(j, indent=1, ensure_ascii=False)}"
-        raise Exception(msg)
+        raise RuntimeError(msg)
     return t.cast("list[WebrefHeadingT]", j["headings"])
 
 
@@ -246,14 +246,14 @@ def dataFromWebref(url: str) -> t.JSONObject:
     webrefAPIUrl = "https://raw.githubusercontent.com/w3c/webref/main/"
     try:
         response = requests.get(webrefAPIUrl + url, timeout=5)
-    except Exception as e:
+    except requests.RequestException as e:
         msg = f"Couldn't download data from Webref.\n{e}"
-        raise Exception(msg) from e
+        raise RuntimeError(msg) from e
     try:
         data = response.json()
-    except Exception as e:
+    except json.JSONDecodeError as e:
         msg = f"Data retrieved from Webref wasn't valid JSON for some reason. Try downloading again?\n{e}"
-        raise Exception(msg) from e
+        raise RuntimeError(msg) from e
     return t.cast("t.JSONObject", data)
 
 

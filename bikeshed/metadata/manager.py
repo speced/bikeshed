@@ -172,7 +172,7 @@ class MetadataManager:
         md = keys.KNOWN_KEYS[key]
         try:
             parsedVal = md.parse(key, val, lineNum=lineNum)
-        except Exception as e:
+        except (ValueError, TypeError, KeyError, IndexError, OSError) as e:
             m.die(f"Error while parsing '{key}' metadata value:\n  {val}\n{e}")
             return self
 
@@ -730,7 +730,7 @@ def fromJson(data: str, source: str) -> MetadataManager:
     md = MetadataManager()
     try:
         defaults = json.loads(data)
-    except Exception as e:
+    except json.JSONDecodeError as e:
         if data != "":
             if source == "computed-metadata":
                 m.die(

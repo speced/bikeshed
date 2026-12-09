@@ -98,7 +98,7 @@ def loadMdnData(doc: t.SpecT) -> MdnDataT:
     try:
         data = t.cast("MdnDataT", json.loads(datafile))
         return data
-    except Exception as e:
+    except json.JSONDecodeError as e:
         m.die(f"Couldn't parse MDN data for this spec.\n{e}")
         return {}
 

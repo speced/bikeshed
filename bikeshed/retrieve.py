@@ -212,7 +212,7 @@ def probablyHaveInternet() -> bool:
     try:
         conn.request("HEAD", "/")
         return True
-    except Exception:
+    except (OSError, http.client.HTTPException):
         return False
     finally:
         conn.close()

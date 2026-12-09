@@ -54,7 +54,7 @@ def brokenLinks(doc: t.SpecT) -> None:
         except requests.exceptions.Timeout:
             m.lint(f"Checking the following link timed out:\n{href}", el=el)
             continue
-        except:  # pylint: disable=bare-except
+        except requests.RequestException:
             m.lint(f"The following link caused an error when I tried to request it:\n{href}", el=el)
             continue
         if res.status_code >= 400:
