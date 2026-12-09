@@ -7,6 +7,35 @@ from dataclasses import dataclass, replace
 
 from .. import config, h, idl, t
 from .. import messages as m
+from ..translate import _t, _tMark
+
+CANONICAL_DEF_KEYS: tuple[str, ...] = (
+    _tMark("Name"),
+    _tMark("Value"),
+    _tMark("New values"),
+    _tMark("Initial"),
+    _tMark("Applies to"),
+    _tMark("Inherited"),
+    _tMark("Percentages"),
+    _tMark("Computed value"),
+    _tMark("Canonical order"),
+    _tMark("Animation type"),
+    _tMark("Animatable"),
+    _tMark("Logical property group"),
+    _tMark("For"),
+    _tMark("Categories"),
+    _tMark("Contexts"),
+    _tMark("Content model"),
+    _tMark("Attributes"),
+    _tMark("DOM Interfaces"),
+)
+_CANONICAL_DEF_KEY_SET: frozenset[str] = frozenset(CANONICAL_DEF_KEYS)
+
+
+def _displayKeyNodes(key: str, keyNodes: list[t.NodeT]) -> list[t.NodeT]:
+    if key in _CANONICAL_DEF_KEY_SET and keyNodes == [key]:
+        return [_t(key)]
+    return keyNodes
 
 
 @dataclass(slots=True)
@@ -88,17 +117,17 @@ def transformPropdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | No
             "Computed value",
             "Animation type",
         ]:
-            attrs[defaultKey] = "see individual properties"
-        attrs["Canonical order"] = "per grammar"
+            attrs[defaultKey] = _t("see individual properties")
+        attrs["Canonical order"] = _t("per grammar")
     else:
         attrs["Name"] = None
         attrs["Value"] = None
         attrs["Initial"] = None
-        attrs["Applies to"] = "all elements"
+        attrs["Applies to"] = _t("all elements")
         attrs["Inherited"] = None
-        attrs["Percentages"] = "n/a"
-        attrs["Computed value"] = "as specified"
-        attrs["Canonical order"] = "per grammar"
+        attrs["Percentages"] = _t("n/a")
+        attrs["Computed value"] = _t("as specified")
+        attrs["Canonical order"] = _t("per grammar")
         attrs["Animation type"] = None
     if "Animatable" in parsedAttrs:
         animEntry = parsedAttrs.pop("Animatable")
@@ -107,7 +136,7 @@ def transformPropdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | No
     attrsToPrint = canonicalizeAttrs(parsedAttrs, attrs, "propdef", el)
     for key, entry in attrsToPrint:
         tr = tbody.appendChild(h.E.tr())
-        th = h.E.th({}, *entry.key, ":")
+        th = h.E.th({}, *_displayKeyNodes(key, entry.key), ":")
         td = h.E.td({}, *entry.val)
         tr.appendChild(th, td)
 
@@ -129,12 +158,16 @@ def transformPropdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | No
             th.wrapContents(h.E.a({"href": "https://www.w3.org/TR/cssom/#serializing-css-values"}))
         elif key == "Applies to":
             th.wrapContents(h.E.a({"href": "https://www.w3.org/TR/css-cascade/#applies-to"}))
-            if len(td.children) == 1 and isinstance(td.children[0], str) and td.children[0].lower() == "all elements":
+            if (
+                len(td.children) == 1
+                and isinstance(td.children[0], str)
+                and td.children[0].lower() in ("all elements", _t("all elements").lower())
+            ):
                 td.wrapContents(
                     h.E.a(
                         {
                             "href": "https://www.w3.org/TR/css-pseudo/#generated-content",
-                            "title": "Includes ::before and ::after pseudo-elements.",
+                            "title": _t("Includes ::before and ::after pseudo-elements."),
                         },
                     ),
                 )
@@ -168,8 +201,8 @@ def transformDescdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | No
     for key in requiredKeys:
         tr = tbody.appendChild(h.E.tr())
         entry = parsedAttrs.get(key)
-        th = h.E.th({}, *(entry.key if entry is not None else [key]), ":")
-        td = h.E.td({}, *(entry.val if entry is not None else [f"(no {key} specified)"]))
+        th = h.E.th({}, *(_displayKeyNodes(key, entry.key) if entry is not None else [_t(key)]), ":")
+        td = h.E.td({}, *(entry.val if entry is not None else [_t("(no {key} specified)").format(key=_t(key))]))
         tr.appendChild(th, td)
 
         if key == "For":
@@ -185,7 +218,7 @@ def transformDescdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | No
         if key in requiredKeys:
             continue
         tr = tbody.appendChild(h.E.tr())
-        th = h.E.th({}, *entry.key, ":")
+        th = h.E.th({}, *_displayKeyNodes(key, entry.key), ":")
         td = h.E.td({}, *entry.val)
         tr.appendChild(th, td)
 
@@ -237,7 +270,7 @@ def transformElementdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT |
     attrsToPrint = canonicalizeAttrs(parsedAttrs, attrs, "elementdef", el)
     for key, entry in attrsToPrint:
         tr = tbody.appendChild(h.E.tr())
-        th = h.E.th({}, *entry.key, ":")
+        th = h.E.th({}, *_displayKeyNodes(key, entry.key), ":")
         if key == "Attributes":
             if attributeList is not None:
                 td = h.E.td({}, attributeList)
@@ -252,7 +285,7 @@ def transformElementdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT |
         elif key == "Categories":
             td.replaceContents(wrapCommaList(td.textContent(), "a", "dfn"))
         elif key == "Dom interfaces":
-            th.replaceContents("DOM Interfaces:")
+            th.replaceContents(_t("DOM Interfaces") + ":")
             td.replaceContents(wrapCommaList(td.textContent(), "a", "interface"))
 
     return table
@@ -281,22 +314,22 @@ def transformArgumentdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT 
     table.appendChild(
         h.E.caption(
             {},
-            "Arguments for the ",
+            _t("Arguments for the "),
             h.E.a(
                 {"data-link-type": "idl", "bs-lt": method, "bs-link-for": interface},
                 f"{interface}.{method}",
             ),
-            " method.",
+            _t(" method."),
         ),
         h.E.thead(
             {},
             h.E.tr(
                 {},
-                h.E.th({}, "Parameter"),
-                h.E.th({}, "Type"),
-                h.E.th({"style": "text-align:center"}, "Nullable"),
-                h.E.th({"style": "text-align:center"}, "Optional"),
-                h.E.th("Description"),
+                h.E.th({}, _t("Parameter")),
+                h.E.th({}, _t("Type")),
+                h.E.th({"style": "text-align:center"}, _t("Nullable")),
+                h.E.th({"style": "text-align:center"}, _t("Optional")),
+                h.E.th(_t("Description")),
             ),
         ),
     )

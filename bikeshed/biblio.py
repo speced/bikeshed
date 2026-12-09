@@ -7,6 +7,7 @@ from collections import defaultdict
 
 from . import config, constants, h, t
 from . import messages as m
+from .translate import _t
 
 
 @dataclasses.dataclass
@@ -78,7 +79,7 @@ class NormalBiblioEntry(BiblioEntry):
             etAl = True
 
         if s != "":
-            s += "; et al. " if etAl else ". "
+            s += _t("; et al. ") if etAl else ". "
         ret.append(s)
 
         if self.url:
@@ -101,7 +102,7 @@ class NormalBiblioEntry(BiblioEntry):
         ret.append(s)
 
         if self.url:
-            ret.append("URL: ")
+            ret.append(_t("URL: "))
             ret.append(h.E.a({"href": self.url}, self.url))
 
         return h.E.inline({}, *ret)
@@ -145,7 +146,8 @@ class SpecBiblioEntry(BiblioEntry):
         return h.E.inline(
             {},
             self.title,
-            " URL: ",
+            " ",
+            _t("URL: "),
             h.E.a({"href": self.url}, self.url),
         )
 
@@ -196,7 +198,7 @@ class AliasBiblioEntry(BiblioEntry):
         return True
 
     def toHTML(self) -> t.ElementT:
-        return h.E.small({}, f"(alias of {self.aliasOf})")
+        return h.E.small({}, _t("(alias of {target})").format(target=self.aliasOf))
 
 
 def processSpecrefBiblioFile(text: str, storage: t.BiblioStorageT, order: int) -> t.BiblioStorageT:

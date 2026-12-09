@@ -12,7 +12,20 @@ import textwrap
 import unittest
 from unittest import mock
 
-from bikeshed import InputSource, Spec, config, constants, dfns, h, publish, railroadparser, retrieve, stylescript, test
+from bikeshed import (
+    InputSource,
+    Spec,
+    config,
+    constants,
+    dfns,
+    h,
+    publish,
+    railroadparser,
+    retrieve,
+    stylescript,
+    test,
+    translate,
+)
 from bikeshed import messages as m
 from bikeshed.h.dom import E
 from bikeshed.h.index import DocumentIndex
@@ -857,6 +870,152 @@ class TestTypedScriptData(unittest.TestCase):
             '"foo": {"dfnID":"foo","dfnText":"foo","external":false,"refSections":[{"refs":[{"id":"ref-1"}],"title":"1. Intro"}],"url":"#foo"},',
             jc.scripts["dfn-panel"].toElement().textContent(),
         )
+
+
+class TestTranslations(unittest.TestCase):
+    def test_language_tag_normalization_and_candidates(self) -> None:
+        self.assertEqual(translate.normalizeLanguageTag(" zh-Hans "), "zh_Hans")
+        self.assertEqual(translate.languageCandidates("zh-Hans-CN"), ["zh_Hans_CN", "zh_Hans", "zh"])
+        self.assertEqual(translate.languageCandidates("en"), ["en"])
+        self.assertEqual(translate.languageCandidates("   "), [])
+        self.assertEqual(translate._t("Index"), "Index")
+
+    def test_gettext_tools_and_spec_rendering_round_trip(self) -> None:
+        import shutil  # noqa: PLC0415
+
+        from bikeshed.translate import tools  # noqa: PLC0415
+        from tests.unit.dom_selectors import find, findAll  # noqa: PLC0415
+
+        if any(shutil.which(binName) is None for binName in ("xgettext", "msginit", "msgmerge", "msgfmt")):
+            self.skipTest("GNU gettext CLI tools not installed")
+
+        with tempfile.TemporaryDirectory() as tmpDir:
+            potPath = os.path.join(tmpDir, "messages.pot")
+            localesDir = os.path.join(tmpDir, "locales")
+            buf = io.StringIO()
+            with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+                self.assertTrue(tools.run(extract=True, initLang="xx", potPath=potPath, localesDir=localesDir))
+                poPath = os.path.join(localesDir, "xx", "LC_MESSAGES", "bikeshed.po")
+                self.assertTrue(os.path.isfile(potPath))
+                self.assertTrue(os.path.isfile(poPath))
+                self.assertFalse(tools.initLocale("../evil", potPath=potPath, localesDir=localesDir))
+                self.assertFalse(tools.initLocale("xx", potPath=potPath, localesDir=localesDir))
+
+            poContent = textwrap.dedent(
+                """\
+                msgid ""
+                msgstr ""
+                "Language: xx\\n"
+                "MIME-Version: 1.0\\n"
+                "Content-Type: text/plain; charset=UTF-8\\n"
+                "Content-Transfer-Encoding: 8bit\\n"
+
+                msgid "Index"
+                msgstr "XX-Index"
+
+                msgid "Property Index"
+                msgstr "XX-PropIndex"
+
+                msgid "Editor"
+                msgstr "XX-Editor"
+
+                msgid "Name"
+                msgstr "XX-Name"
+
+                msgid "Value"
+                msgstr "XX-Value"
+
+                msgid "Initial"
+                msgstr "XX-Initial"
+
+                msgid "Inherited"
+                msgstr "XX-Inherited"
+
+                msgid "Inh."
+                msgstr "XX-Inh"
+
+                msgid "Animation type"
+                msgstr "XX-Anim"
+
+                msgid "Anim\xadation type"
+                msgstr "XX-AnimCol"
+
+                msgid "all elements"
+                msgstr "XX-all"
+
+                msgid "(This is a tracking vector.)"
+                msgstr "XX-tv-alt"
+
+                msgid "There is a tracking vector here."
+                msgstr "XX-tv-title"
+                """,
+            )
+            with open(poPath, "w", encoding="utf-8") as fh:
+                fh.write(poContent)
+
+            with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+                self.assertTrue(tools.run(merge=True, compileMo=True, potPath=potPath, localesDir=localesDir))
+            self.assertTrue(os.path.isfile(os.path.join(localesDir, "xx", "LC_MESSAGES", "bikeshed.mo")))
+
+            with translate.usingLanguage("xx-Region", localesDir=localesDir):
+                self.assertEqual(translate._t("Index"), "XX-Index")
+                self.assertEqual(translate._t("Untranslated string"), "Untranslated string")
+            # Active translation resets once the context exits.
+            self.assertEqual(translate._t("Index"), "Index")
+
+            bsText = """<pre class=metadata>
+Title: Translated Spec
+Shortname: tr-spec
+Group: test
+Status: LS
+ED: https://example.com/tr-spec
+Editor: Jane Doe
+Abstract: Testing translations.
+Language: xx-Region
+</pre>
+
+<pre class=propdef>
+Name: foo-prop
+Value: auto | none
+Initial: auto
+Inherited: no
+Animation type: discrete
+</pre>
+
+<p tracking-vector>Tracks users.</p>
+"""
+            with (
+                mock.patch.object(translate.translate, "LOCALES_DIR", localesDir),
+                mock.patch.dict(translate.translate._CATALOG_CACHE, {}, clear=True),
+                m.newMessageState(fh=io.StringIO(), printMode="plain", dieOn="nothing"),
+                Spec(
+                    inputSource=InputSource.StringInputSource(bsText, sourceName="<unit-test>"),
+                    fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                    testing=True,
+                ) as doc,
+            ):
+                doc.applyTestMetadata()
+                doc.preprocess()
+                indexHeading = find("#index .content", doc)
+                assert indexHeading is not None
+                self.assertEqual(indexHeading.textContent(), "XX-Index")
+                propIndexHeading = find("#property-index .content", doc)
+                assert propIndexHeading is not None
+                self.assertEqual(propIndexHeading.textContent(), "XX-PropIndex")
+                propIndexHeaders = [th.textContent() for th in findAll("table.index thead th", doc)]
+                self.assertIn("XX-Name", propIndexHeaders)
+                self.assertIn("XX-Inh", propIndexHeaders)
+                self.assertIn("XX-AnimCol", propIndexHeaders)
+                propDefHeaders = [th.textContent() for th in findAll("table.propdef th", doc)]
+                self.assertIn("XX-Name:", propDefHeaders)
+                self.assertIn("XX-Value:", propDefHeaders)
+                editorDt = find("dt.editor", doc)
+                assert editorDt is not None
+                self.assertEqual(editorDt.textContent(), "XX-Editor:")
+                tvSvg = find("a.tracking-vector svg", doc)
+                assert tvSvg is not None
+                self.assertEqual(tvSvg.get("aria-label"), "XX-tv-alt")
+            self.assertEqual(translate._t("Index"), "Index")
 
 
 if __name__ == "__main__":

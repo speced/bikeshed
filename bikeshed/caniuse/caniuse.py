@@ -187,9 +187,9 @@ class CIUSupport:
         minVersion = unparsed[2:]
         if code == "n" or not minVersion:
             # has to come first, "n all" should output as "none"
-            minVersion = "None"
+            minVersion = _t("None")
         elif minVersion == "all":
-            minVersion = "All"
+            minVersion = _t("All")
         else:
             # numeric
             minVersion += "+"

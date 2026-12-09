@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from . import h, t
+from .translate import _t
 
 trackingVectorId = "b732b3fe"  # hashlib.md5("tracking-vector").hexdigest()[0:8], to minimize chance of collision
 
@@ -49,8 +50,16 @@ def addTrackingVector(doc: t.SpecT) -> None:
                     doc.md.trackingVectorImage,
                     doc.md.trackingVectorImageWidth,
                     doc.md.trackingVectorImageHeight,
-                    doc.md.trackingVectorAltText,
-                    doc.md.trackingVectorTitle,
+                    (
+                        doc.md.trackingVectorAltText
+                        if "trackingVectorAltText" in doc.md.explicitAttrs
+                        else _t(doc.md.trackingVectorAltText)
+                    ),
+                    (
+                        doc.md.trackingVectorTitle
+                        if "trackingVectorTitle" in doc.md.explicitAttrs
+                        else _t(doc.md.trackingVectorTitle)
+                    ),
                 ),
             ),
         )

@@ -39,6 +39,7 @@ from . import (
     retrieve,
     stylescript,
     t,
+    translate,
     wpt,
 )
 from . import messages as m
@@ -267,7 +268,8 @@ class Spec:
             self.doctype = self.doctypes.getDoctype(self.md.rawOrg, self.md.rawGroup, self.md.rawStatus)
 
         # Using all of that, load up the text macros so I can sub them into the computed-metadata file.
-        self.md.fillTextMacros(self.macros, doc=self, nodeMacros=self.nodeMacros, parseHtmlMacros=False)
+        with translate.usingLanguage(self.md.language):
+            self.md.fillTextMacros(self.macros, doc=self, nodeMacros=self.nodeMacros, parseHtmlMacros=False)
         jsonEscapedMacros = {k: json.dumps(v, ensure_ascii=False)[1:-1] for k, v in self.macros.items()}
 
         computedMdText = h.replaceMacrosTextly(
@@ -284,10 +286,11 @@ class Spec:
             self.mdDocument,
             self.mdCommandLine,
         )
-        # Finally, compute the "implicit" things.
-        self.md.computeImplicitMetadata(doc=self)
-        # And compute macros again (parsing HTML-bearing metadata fields once into `nodeMacros`).
-        self.md.fillTextMacros(self.macros, doc=self, nodeMacros=self.nodeMacros, parseHtmlMacros=True)
+        # Finally, compute the "implicit" things and re-expand macros under the resolved language.
+        with translate.usingLanguage(self.md.language):
+            self.md.computeImplicitMetadata(doc=self)
+            # And compute macros again (parsing HTML-bearing metadata fields once into `nodeMacros`).
+            self.md.fillTextMacros(self.macros, doc=self, nodeMacros=self.nodeMacros, parseHtmlMacros=True)
 
         self.md.validate(doc=self)
         self.informativeClassSet = _DEFAULT_INFORMATIVE_CLASSES | frozenset(self.md.informativeClasses)
@@ -325,6 +328,10 @@ class Spec:
         with self.timer.phase("assembleDocument: initMetadata & recordDependencies"):
             self.initMetadata(self.inputContent)
             self.recordDependencies(self.inputSource)
+        with translate.usingLanguage(self.md.language):
+            return self._assembleDocumentBody()
+
+    def _assembleDocumentBody(self) -> Spec:
 
         indentChecker: h.IndentChecker | None = None
         if "mixed-indents" in self.md.complainAbout and self.indentInfo and self.indentInfo.char:
@@ -378,6 +385,10 @@ class Spec:
         return self
 
     def processDocument(self) -> Spec:
+        with translate.usingLanguage(self.md.language):
+            return self._processDocumentBody()
+
+    def _processDocumentBody(self) -> Spec:
         # Fill in and clean up a bunch of data
         with self.timer.phase("processDocument: boilerplate setup"):
             conditional.processConditionals(self)

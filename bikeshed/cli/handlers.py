@@ -336,6 +336,20 @@ def handleTemplate(options: argparse.Namespace) -> None:
             fh.write(template.getTemplate(options.variant) or "")
 
 
+def handleTranslate(options: argparse.Namespace) -> None:
+    """Execute `bikeshed translate` to maintain GNU gettext catalogs."""
+    from ..translate import tools
+
+    ok = tools.run(
+        extract=options.extract,
+        merge=options.merge,
+        compileMo=options.compileMo,
+        initLang=options.initLang,
+    )
+    if not ok:
+        sys.exit(1)
+
+
 def handleWpt(options: argparse.Namespace) -> None:
     """Execute `bikeshed wpt` to output a starter WPT template."""
     from .. import template

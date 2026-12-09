@@ -5,8 +5,32 @@ from __future__ import annotations
 from .. import h, t
 from .. import messages as m
 from ..metadata import parsers
-from ..translate import _t
+from ..translate import _t, _tMark
 from .core import fillWith, isCGRedesign
+
+# Canonical spec-metadata display labels kept in English as dict keys (for Metadata Order/Include)
+# and marked here so `xgettext` extracts them for runtime translation in `createMdEntry()`.
+_BUILTIN_MD_LABELS: tuple[str, ...] = (
+    _tMark("This version"),
+    _tMark("Latest published version"),
+    _tMark("Editor's Draft"),
+    _tMark("Previous Version"),
+    _tMark("Previous Versions"),
+    _tMark("History"),
+    _tMark("Version History"),
+    _tMark("Feedback"),
+    _tMark("Implementation Report"),
+    _tMark("Test Suite"),
+    _tMark("Test Suites"),
+    _tMark("Issue Tracking"),
+    _tMark("Editor"),
+    _tMark("Editors"),
+    _tMark("Former Editor"),
+    _tMark("Former Editors"),
+    _tMark("Translations"),
+    _tMark("Audience"),
+    _tMark("Toggle Diffs"),
+)
 
 if t.TYPE_CHECKING:
     type MetadataValueT = t.NodeT | None
@@ -132,8 +156,8 @@ def addSpecMetadataSection(doc: t.SpecT) -> None:
                 },
                 doc.md.mailingList,
             ),
-            " with subject line “",
-            h.E.kbd("[", mac["SHORTNAME"], "] ", h.E.i("… message topic …")),
+            _t(" with subject line “"),
+            h.E.kbd("[", mac["SHORTNAME"], "] ", h.E.i(_t("… message topic …"))),
             "”",
         )
         if doc.md.mailingListArchives:
@@ -141,7 +165,7 @@ def addSpecMetadataSection(doc: t.SpecT) -> None:
                 " (",
                 h.E.a(
                     {"rel": "discussion", "href": doc.md.mailingListArchives},
-                    "archives",
+                    _t("archives"),
                 ),
                 ")",
             )
@@ -169,7 +193,7 @@ def addSpecMetadataSection(doc: t.SpecT) -> None:
         md["Toggle Diffs"] = [
             h.E.label(
                 {"for": h.safeID(doc, "hidedel"), "id": h.safeID(doc, "hidedel-label")},
-                "Hide deleted text",
+                _t("Hide deleted text"),
             ),
         ]
         doc.body.prependChild(

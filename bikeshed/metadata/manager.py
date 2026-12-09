@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 
 from .. import config, h, repository, t
 from .. import messages as m
-from ..translate import _t
+from ..translate import _t, _tMark
 from ..unset import UNSET
 from . import keys, parsers
 
@@ -144,7 +144,7 @@ class MetadataManager:
         self.dieOn: str | None = None
         self.dieWhen: str | None = None
         self.editors: list[parsers.Editor] = []
-        self.editorTerm: parsers.EditorTerm = parsers.EditorTerm(singular=_t("Editor"), plural=_t("Editors"))
+        self.editorTerm: parsers.EditorTerm = parsers.EditorTerm(singular=_tMark("Editor"), plural=_tMark("Editors"))
         self.expires: date | None = None
         self.externalInfotrees: config.BoolSet = config.BoolSet(default=False)
         self.favicon: str | None = None
@@ -166,6 +166,7 @@ class MetadataManager:
         self.issueClass: str = "issue"
         self.issues: list[tuple[str, str]] = []
         self.issueTrackerTemplate: str | None = None
+        self.language: str | None = None
         self.lineNumbers: bool = False
         self.linkCheckerTimeout: parsers.LinkCheckerTimeout = parsers.LinkCheckerTimeout()
         self.linkDefaults: t.LinkDefaultsT = defaultdict(list)
@@ -197,12 +198,12 @@ class MetadataManager:
         self.title: str | None = None
         self.toggleDiffs: bool = False
         self.TR: str | None = None
-        self.trackingVectorAltText: str = _t("(This is a tracking vector.)")
+        self.trackingVectorAltText: str = _tMark("(This is a tracking vector.)")
         self.trackingVectorClass: str = "tracking-vector"
         self.trackingVectorImage: str | None = None
         self.trackingVectorImageHeight: str = "64"
         self.trackingVectorImageWidth: str = "46"
-        self.trackingVectorTitle: str = _t("There is a tracking vector here.")
+        self.trackingVectorTitle: str = _tMark("There is a tracking vector here.")
         self.translateIDs: dict[str, str] = {}
         self.translations: list[parsers.Translation] = []
         self.useDfnPanels: bool = True
@@ -342,9 +343,9 @@ class MetadataManager:
         if self.displayVshortname:
             macros["VSHORTNAME"] = self.displayVshortname
         if doc.doctype.status and doc.doctype.status.name == "FINDING" and doc.doctype.group:
-            macros["LONGSTATUS"] = f"Finding of the {doc.doctype.group.name}"
+            macros["LONGSTATUS"] = _t("Finding of the {group}").format(group=doc.doctype.group.name)
         elif doc.doctype.status and doc.doctype.status.name == "DRAFT-FINDING" and doc.doctype.group:
-            macros["LONGSTATUS"] = f"Draft Finding of the {doc.doctype.group.name}"
+            macros["LONGSTATUS"] = _t("Draft Finding of the {group}").format(group=doc.doctype.group.name)
         elif doc.doctype.status:
             macros["LONGSTATUS"] = doc.doctype.status.longName
         else:
@@ -372,7 +373,7 @@ class MetadataManager:
                 m.warn(
                     "CG Maturity is 'transferred' but CG Transferred To is not set; the notice will not name an organization.",
                 )
-            macros["CG-TRANSFERRED-TO"] = self.cgTransferredTo or "Another organization"
+            macros["CG-TRANSFERRED-TO"] = self.cgTransferredTo or _t("Another organization")
             shortname = self.displayShortname or ""
             macros["CG-SNAPSHOTS-INDEX"] = f"https://incubation.w3.org/specs/{shortname}/snapshots/"
             macros["CG-SNAPSHOT-ADDRESS"] = (
@@ -857,7 +858,7 @@ def parseDoc(doc: t.SpecT) -> None:
         and h.hasByClass(doc, doc.md.issueClass)
     ):
         # There's at least one inline issue.
-        doc.md.issues.append(("Inline In Spec", "#issues-index"))
+        doc.md.issues.append((_t("Inline In Spec"), "#issues-index"))
 
 
 def merge(*layers: MetadataLayer | None) -> MetadataLayer:

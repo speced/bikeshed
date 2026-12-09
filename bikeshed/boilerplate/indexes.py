@@ -9,6 +9,7 @@ from collections import defaultdict
 from .. import config, dfnpanels, h, t
 from .. import messages as m
 from .. import refs as r
+from ..datablocks.defs import CANONICAL_DEF_KEYS
 from ..translate import _t
 from .core import getFillContainer
 
@@ -306,7 +307,7 @@ def addIndexOfExternallyDefinedTerms(doc: t.SpecT, container: t.ElementT) -> Non
             "bs-okay-to-fail": "true",
         }
         specLi = ul.appendChild(
-            h.E.li(h.E.a(attrs, "[", formatBiblioTerm(printableSpec), "]"), " defines the following terms:"),
+            h.E.li(h.E.a(attrs, "[", formatBiblioTerm(printableSpec), "]"), _t(" defines the following terms:")),
         )
         termsUl = specLi.appendChild(h.E.ul())
         for _, refGroup in specData.sorted():
@@ -318,7 +319,10 @@ def addIndexOfExternallyDefinedTerms(doc: t.SpecT, container: t.ElementT) -> Non
             else:
                 for forVal, ref in refGroup.sorted():
                     if forVal:
-                        entry = makeEntry(ref, [ref.displayText, " ", h.E.small({}, f"({_t('for')} {forVal})")])
+                        entry = makeEntry(
+                            ref,
+                            [ref.displayText, " ", h.E.small({}, _t("(for {forVal})").format(forVal=forVal))],
+                        )
                     else:
                         entry = makeEntry(ref, ref.displayText)
                     termsUl.appendChild(h.E.li(entry))
@@ -351,6 +355,8 @@ def addPropertyIndex(doc: t.SpecT) -> None:
         ),
     )
 
+    canonicalByLabel = {_t(k).lower(): k for k in CANONICAL_DEF_KEYS}
+
     def extractKeyValFromRow(cells: list[t.ElementT], table: t.ElementT) -> tuple[str, str]:
         # Extract the key, minus the trailing :
         result = re.match(r"(.*):", cells[0].textContent().strip())
@@ -360,7 +366,8 @@ def addPropertyIndex(doc: t.SpecT) -> None:
                 el=table,
             )
             return "", ""
-        key = result.group(1).strip().capitalize()
+        rawKey = result.group(1).strip()
+        key = canonicalByLabel.get(rawKey.lower(), rawKey.capitalize())
         # Extract the value from the second cell
         val = cells[1].textContent().strip()
         return key, val
@@ -425,16 +432,16 @@ def addPropertyIndex(doc: t.SpecT) -> None:
 
         def formatColumnName(name: str) -> str:
             if name == "Inherited":
-                return "Inh."
+                return _t("Inh.")
             if name == "Percentages":
-                return "%ages"
+                return _t("%ages")
             if name == "Animatable":
-                return "Ani\xadmat\xadable"
+                return _t("Ani\xadmat\xadable")
             if name == "Animation type":
-                return "Anim\xadation type"
+                return _t("Anim\xadation type")
             if name == "Computed value":
-                return "Com\xadputed value"
-            return name
+                return _t("Com\xadputed value")
+            return _t(name)
 
         html.appendChild(
             h.E.div(
@@ -447,7 +454,7 @@ def addPropertyIndex(doc: t.SpecT) -> None:
             ),
         )
     else:
-        html.appendChild(h.E.p("No properties defined."))
+        html.appendChild(h.E.p(_t("No properties defined.")))
 
     if len(atRules) > 0:
         atRuleNames = sorted(atRules.keys())
@@ -464,14 +471,14 @@ def addPropertyIndex(doc: t.SpecT) -> None:
                     h.E.h3(
                         {"class": "no-num no-ref", "id": h.safeID(doc, id)},
                         h.E.a({"data-link-type": "at-rule"}, atRuleName),
-                        " Descriptors",
+                        _t(" Descriptors"),
                     ),
                 )
             else:
                 html.appendChild(
                     h.E.h3(
                         {"class": "no-num no-ref", "id": h.safeID(doc, id)},
-                        "Miscellaneous Descriptors",
+                        _t("Miscellaneous Descriptors"),
                     ),
                 )
             html.appendChild(
@@ -479,7 +486,7 @@ def addPropertyIndex(doc: t.SpecT) -> None:
                     {"class": "big-element-wrapper"},
                     h.E.table(
                         {"class": "index"},
-                        h.E.thead(h.E.tr(*[h.E.th({"scope": "col"}, column) for column in columns])),
+                        h.E.thead(h.E.tr(*[h.E.th({"scope": "col"}, _t(column)) for column in columns])),
                         h.E.tbody(*[createRow(desc, "descriptor", for_=atRuleName or None) for desc in descs]),
                     ),
                 ),

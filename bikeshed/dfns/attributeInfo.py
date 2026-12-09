@@ -5,6 +5,7 @@ import re
 
 from .. import config, h, t
 from .. import messages as m
+from ..translate import _t
 
 
 def annotateDfns(doc: t.SpecT) -> None:
@@ -115,13 +116,13 @@ def htmlFromInfo(info: TargetInfo) -> list[t.NodeT]:
     if match := _SIMPLE_GENERIC_RE.match(info.type):
         # Simple higher-kinded types
         types = [h.E.a({"data-link-type": "idl-name"}, x.strip()) for x in match.group(2).split(",")]
-        deco.extend([" of type ", match[1], "<", *config.intersperse(types, ", "), ">"])
+        deco.extend([_t(" of type "), match[1], "<", *config.intersperse(types, ", "), ">"])
     elif "<" in info.type or "(" in info.type:
         # Unions or more-complex higher-kinded types
         # Currently just bail, but I need to address this at some point.
         deco.extend(
             [
-                " of type ",
+                _t(" of type "),
                 h.E.code({"class": "idl-code"}, info.type),
             ],
         )
@@ -129,17 +130,17 @@ def htmlFromInfo(info: TargetInfo) -> list[t.NodeT]:
         # Everything else
         deco.extend(
             [
-                " of type ",
+                _t(" of type "),
                 h.E.a({"data-link-type": "idl-name"}, info.type),
             ],
         )
 
     if info.readonly:
-        deco.append(", readonly")
+        deco.append(_t(", readonly"))
     if info.nullable:
-        deco.append(", nullable")
+        deco.append(_t(", nullable"))
     if info.default is not None:
-        deco.append(", defaulting to ")
+        deco.append(_t(", defaulting to "))
         deco.append(h.E.code(info.default))
 
     return deco

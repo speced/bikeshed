@@ -19,6 +19,7 @@ from .handlers import (
     handleSpec,
     handleTemplate,
     handleTest,
+    handleTranslate,
     handleUpdate,
     handleWatch,
     handleWpt,
@@ -38,6 +39,7 @@ __all__ = [
     "handleSpec",
     "handleTemplate",
     "handleTest",
+    "handleTranslate",
     "handleUpdate",
     "handleWatch",
     "handleWpt",
@@ -107,6 +109,8 @@ def main() -> None:
             handleProfile(options, extras, cliMain=main)
         elif options.subparserName == "template":
             handleTemplate(options)
+        elif options.subparserName == "translate":
+            handleTranslate(options)
         elif options.subparserName == "wpt":
             handleWpt(options)
     except m.FatalBuildError as err:

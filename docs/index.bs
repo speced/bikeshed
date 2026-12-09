@@ -1322,6 +1322,14 @@ These keys specify the URLs for current, published, previous, and translated ver
 		(unless the [=[HISTORY]=] macro is automatically populated, as on dated W3C `/TR` specs).
 		Can be specified multiple times for multiple URLs.
 
+	: <dfn>Language</dfn>
+	:: A BCP 47 language tag (such as `ja` or `zh-Hans`, defaulting to `en`)
+		selecting which compiled GNU gettext catalog under `bikeshed/translate/locales/<lang>/LC_MESSAGES/bikeshed.mo`
+		Bikeshed uses for generated document strings
+		(falling back progressively across subtags, then to English if no catalog is available).
+		Use `bikeshed translate` (`--extract`, `--init LANG`, `--merge`, `--compile`) to manage `bikeshed/translate/messages.pot` and locale catalogs.
+		See [[#translations]] for details.
+
 	: <dfn>Translation</dfn>
 	:: Indicates a translation of the document.
 		Can be specified multiple times for multiple translations.
@@ -5451,6 +5459,115 @@ This uses several of Bikeshed's boilerplating features:
 	The list of Bikeshed-provided `data-fill-with` / `data-replace-with` values can be found at [[#bp-sections]].
 	At minimum, you want to include the `abstract`, `table-of-contents`, and `spec-metadata` sections here;
 	they're all most useful at the top of the document.
+
+Translations {#translations}
+============================
+
+The Bikeshed-generated text in a document can be automatically switched to non-English languages
+using GNU gettext message catalogs.
+Set the [=metadata/Language=] metadata key to a BCP 47 language tag (via `<pre class=metadata>`, `defaults.include`, or `--md-language=...`) to select a catalog:
+
+```bikeshed
+<pre class=metadata>
+Language: zh-Hans
+</pre>
+```
+
+Language tags are normalized from `-` to `_` and resolved with progressive subtag fallback
+(for example, `zh-Hans-CN` checks `zh_Hans_CN`, then `zh_Hans`, then `zh`),
+falling back to the default English strings when no catalog or entry exists.
+Host environment variables such as `LANG` and `LC_ALL` are ignored so builds stay reproducible.
+
+Note: If you just want to link a spec to existing translations in other languages
+(rendered under "Translations" in the spec metadata block),
+use the separate [=metadata/Translation=] metadata key instead.
+
+Managing Translation Catalogs {#translate-cli}
+----------------------------------------------
+
+If you want to add or edit an existing translation,
+you must have an editable install of Bikeshed.
+(See [[#install-dev]].)
+Translatable strings are extracted into `bikeshed/translate/messages.pot`,
+and locale catalogs live under `bikeshed/translate/locales/<lang>/LC_MESSAGES/bikeshed.po`
+(compiled beside them to `bikeshed.mo`).
+
+With GNU gettext (`xgettext`, `msginit`, `msgmerge`, and `msgfmt`) installed on your `PATH`,
+use the `bikeshed translate` subcommand to maintain them:
+
+```bash
+bikeshed translate --extract       # Regenerate messages.pot from bikeshed/
+bikeshed translate --init ja       # Create locales/ja/LC_MESSAGES/bikeshed.po
+bikeshed translate --merge         # Merge messages.pot updates into existing .po files
+bikeshed translate --compile       # Compile existing .po files into .mo files
+bikeshed translate                 # Run --extract, --merge, and --compile
+```
+
+To contribute a new translation (or update an existing one):
+
+1. **Create or refresh the `.po` file.**
+	For a new locale, run `bikeshed translate --init <lang>` (for example, `ja` or `zh-Hans`).
+	This generates `bikeshed/translate/locales/<lang>/LC_MESSAGES/bikeshed.po` from `messages.pot`,
+	converting hyphens in the directory name to underscores (such as `zh_Hans`).
+	To update an existing locale after Bikeshed adds or changes strings, run `bikeshed translate --extract --merge` instead.
+	Don't edit `messages.pot` directly; it is generated from the source code.
+
+2. **Translate `bikeshed.po`.**
+	Open the locale's `bikeshed.po` file and fill in the `msgstr ""` line under each `msgid "..."`
+	(leave `msgid` lines unchanged; any entry left empty falls back to English).
+	Each entry includes `#: bikeshed/...` source comments if you need surrounding context:
+
+	```
+	#: bikeshed/boilerplate/indexes.py:591
+	msgid "References"
+	msgstr "参考文献"
+	```
+
+	`.po` files are plain UTF-8 text, so any text editor works,
+	or you can use a dedicated gettext editor such as Poedit, Lokalize, Gtranslator, Emacs `po-mode`, or a VS Code gettext extension
+	(which make it easier to filter untranslated entries and check formatting).
+	A few details to preserve while editing:
+	* Keep the `{name}` placeholder identifiers unchanged on entries marked `#, python-brace-format`
+		(you can reorder them to match your language's grammar).
+	* Preserve meaningful leading or trailing spaces when an `msgid` is stitched adjacent to inline markup
+		(for example, `" Descriptors"` or `" of type "`).
+	* Some compact Property Index column headers (such as `"Com­puted value"`) contain literal UTF-8 soft hyphen characters (`U+00AD`) for optional line breaks;
+		don't alter the `msgid`, and include soft hyphens in your `msgstr` only if helpful for your language.
+	* After a `--merge`, review any entries flagged `#, fuzzy` and remove the `fuzzy` line once confirmed (gettext skips fuzzy entries when compiling).
+
+3. **Compile the catalog.**
+	Run `bikeshed translate --compile` to generate `bikeshed.mo` next to `bikeshed.po`.
+	This runs `msgfmt --check`, which catches syntax mistakes and mismatched format placeholders.
+	(Bikeshed reads the compiled `.mo` file at build time, not the `.po` file.)
+
+4. **Preview your changes.**
+	Build a spec with `bikeshed spec --md-language=<lang> path/to/spec.bs`
+	(or temporarily set `Language: <lang>` in its metadata block) to check the output in context.
+
+5. **Include both files in your PR.**
+	Commit both `bikeshed.po` and the compiled `bikeshed.mo` under `bikeshed/translate/locales/<lang>/LC_MESSAGES/`.
+	You only need to include `bikeshed/translate/messages.pot` if you also changed translatable Python strings.
+
+Marking Strings in Bikeshed {#translate-marking}
+------------------------------------------------
+
+When adding new Bikeshed-generated document text in Python,
+wrap user-visible literals in `_t("...")` from `bikeshed.translate`
+(CLI errors and diagnostics stay in English and should not be wrapped).
+
+When a literal must stay in canonical English where it is written—such as
+metadata defaults initialized before [=metadata/Language=] is loaded,
+or canonical dictionary keys matched against metadata options—wrap it in `_tMark("...")` instead.
+`_tMark()` returns its input unchanged at runtime so `xgettext` still extracts the literal,
+and the value is translated later by passing the variable to `_t(...)` when rendered.
+
+Current Limitations {#translate-limitations}
+--------------------------------------------
+
+Translation catalogs currently cover Bikeshed's Python-generated document text only.
+Client-side widget scripts, external boilerplate `.include` templates,
+month names in date macros, the standalone `bikeshed issues-list` command,
+and the document's `<html lang>` attribute (see [[#metadata-html]]) are not translated automatically.
 
 <!-- Big Text: railroad
 

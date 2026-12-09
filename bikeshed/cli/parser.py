@@ -614,6 +614,35 @@ def createParser() -> argparse.ArgumentParser:
     )
     templateParser.add_argument("outfile", nargs="?", default=None, help="Path to the output file.")
 
+    translateParser = subparsers.add_parser(
+        "translate",
+        help="Extract, initialize, merge, or compile GNU gettext translation catalogs.",
+        epilog="If no options are specified, extracts messages.pot, merges existing .po catalogs, and compiles .mo files.",
+    )
+    translateParser.add_argument(
+        "--extract",
+        action="store_true",
+        help="Extract translatable Python strings into bikeshed/translate/messages.pot via xgettext.",
+    )
+    translateParser.add_argument(
+        "--init",
+        dest="initLang",
+        default=None,
+        metavar="LANG",
+        help="Initialize a new locale .po catalog (e.g. 'ja' or 'zh-Hans') via msginit.",
+    )
+    translateParser.add_argument(
+        "--merge",
+        action="store_true",
+        help="Merge updated messages.pot strings into existing locale .po catalogs via msgmerge.",
+    )
+    translateParser.add_argument(
+        "--compile",
+        dest="compileMo",
+        action="store_true",
+        help="Compile existing locale .po catalogs into binary .mo files via msgfmt.",
+    )
+
     wptParser = subparsers.add_parser("wpt", help="Tools for writing Web Platform Tests.")
     wptParser.add_argument(
         "--template",

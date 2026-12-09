@@ -78,6 +78,7 @@ _KNOWN_METADATA: tuple[Metadata, ...] = (
     Metadata("Issue Class", "issueClass", MergeStrategy.VALUE, parsers.parseHtmlClass),
     Metadata("Issue Tracker Template", "issueTrackerTemplate", MergeStrategy.VALUE, parsers.parseLiteral),
     Metadata("Issue Tracking", "issues", MergeStrategy.LIST, parsers.parseLinkedText),
+    Metadata("Language", "language", MergeStrategy.VALUE, parsers.parseLiteral),
     Metadata("Level", "level", MergeStrategy.VALUE, parsers.parseLevel),
     Metadata("Line Numbers", "lineNumbers", MergeStrategy.VALUE, parsers.parseBoolean),
     Metadata("Link Checker Timeout", "linkCheckerTimeout", MergeStrategy.VALUE, parsers.parseLinkCheckerTimeout),

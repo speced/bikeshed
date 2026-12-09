@@ -7,6 +7,7 @@ from datetime import datetime
 
 from .. import conditional, config, h, repository, retrieve, t
 from .. import messages as m
+from ..translate import _t
 
 _BIKESHED_VERSION_CACHE: dict[tuple[str, str | None], str] = {}
 
@@ -239,7 +240,7 @@ def addAtRisk(doc: t.SpecT) -> None:
     if len(doc.md.atRisk) == 0:
         return
     html = [
-        h.E.p({}, "The following features are at-risk, and may be dropped during the CR period:\n"),
+        h.E.p({}, _t("The following features are at-risk, and may be dropped during the CR period:\n")),
     ]
     ul = h.E.ul()
     html.append(ul)
@@ -249,10 +250,12 @@ def addAtRisk(doc: t.SpecT) -> None:
     html.append(
         h.E.p(
             {},
-            "“At-risk” is a W3C Process term-of-art, and does not necessarily imply that the feature is in danger of being dropped or delayed. "
-            + "It means that the WG believes the feature may have difficulty being interoperably implemented in a timely manner, "
-            + "and marking it as such allows the WG to drop the feature if necessary when transitioning to the Proposed Rec stage, "
-            + "without having to publish a new Candidate Rec without the feature first.",
+            _t(
+                "“At-risk” is a W3C Process term-of-art, and does not necessarily imply that the feature is in danger of being dropped or delayed. "
+                + "It means that the WG believes the feature may have difficulty being interoperably implemented in a timely manner, "
+                + "and marking it as such allows the WG to drop the feature if necessary when transitioning to the Proposed Rec stage, "
+                + "without having to publish a new Candidate Rec without the feature first.",
+            ),
         ),
     )
     fillWith("at-risk", html, doc=doc)

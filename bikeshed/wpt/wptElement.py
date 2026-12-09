@@ -159,7 +159,7 @@ def processWptElements(doc: t.SpecT) -> None:
         elif not pathPrefix:
             testSuiteUrl = guessTestSuiteUrl(seenTestNames)
         if testSuiteUrl:
-            doc.md.otherMetadata.setdefault(_t("Test Suite"), []).append(
+            doc.md.otherMetadata.setdefault("Test Suite", []).append(
                 h.E.dd(
                     {"class": "wpt-overview"},
                     h.E.a(
@@ -281,11 +281,16 @@ def appendTestList(
                     ),
                 )
             elif testType in ("manual", "visual"):
+                label = (
+                    _t("{name} (manual test) ").format(name=lastNameFragment)
+                    if testType == "manual"
+                    else _t("{name} (visual test) ").format(name=lastNameFragment)
+                )
                 singleTestEl = h.E.li(
                     {"class": "wpt-test"},
                     h.E.span(
                         {"class": "wpt-name"},
-                        f"{lastNameFragment} ({testType} test) ",
+                        label,
                     ),
                     h.E.a(
                         {

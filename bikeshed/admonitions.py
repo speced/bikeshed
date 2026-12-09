@@ -33,7 +33,7 @@ def processIssuesAndExamples(doc: t.SpecT) -> None:
         remoteIssueURL = None
         if githubMatch:
             org, repo, num = githubMatch.groups()
-            text = f"[{org}/{repo} Issue #{num}]"
+            text = _t("[{org}/{repo} Issue #{num}]").format(org=org, repo=repo, num=num)
             remoteIssueURL = f"https://github.com/{org}/{repo}/issues/{num}"
             if doc.md.inlineGithubIssues:
                 el.set("bs-inline-github", f"{org} {repo} {num}")
@@ -41,13 +41,13 @@ def processIssuesAndExamples(doc: t.SpecT) -> None:
             if isinstance(doc.md.repository, repository.GithubRepository):
                 remoteIssueURL = doc.md.repository.formatIssueUrl(numberMatch.group(1))
                 num = numberMatch.group(1)
-                text = f"[Issue #{num}]"
+                text = _t("[Issue #{num}]").format(num=num)
                 if doc.md.inlineGithubIssues:
                     org = doc.md.repository.user
                     repo = doc.md.repository.repo
                     el.set("bs-inline-github", f"{org} {repo} {num}")
             elif doc.md.issueTrackerTemplate:
-                text = f"[Issue {remoteIssueID}]"
+                text = _t("[Issue {id}]").format(id=remoteIssueID)
                 remoteIssueURL = doc.md.issueTrackerTemplate.format(remoteIssueID)
             else:
                 m.die(
@@ -56,7 +56,7 @@ def processIssuesAndExamples(doc: t.SpecT) -> None:
                 )
                 continue
         elif doc.md.issueTrackerTemplate:
-            text = f"[Issue {remoteIssueID}]"
+            text = _t("[Issue {id}]").format(id=remoteIssueID)
             remoteIssueURL = doc.md.issueTrackerTemplate.format(remoteIssueID)
         else:
             m.die(f"Can't parse '{remoteIssueID}' as an issue ID.", el=el)
