@@ -16,7 +16,7 @@ and elsewhere!
 ![CI](https://github.com/speced/bikeshed/workflows/CI/badge.svg)
 [![Gitter](https://img.shields.io/badge/Gitter-Join%20Chat%20↣-blue.svg)](https://gitter.im/tabatkins/bikeshed?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge)
 [![Docs](https://img.shields.io/badge/docs-available-orange.svg)](https://speced.github.io/bikeshed)
-[![Release Notes](https://img.shields.io/badge/release-notes-purple.svg)](https://github.com/speced/bikeshed/issues/1773)
+[![Release Notes](https://img.shields.io/badge/release-notes-purple.svg)](https://github.com/speced/bikeshed/blob/main/CHANGELOG.md)
 
 The processor can be easily [installed](https://speced.github.io/bikeshed/#installing) and run locally (requiring no
 network access unless you're updating), or accessed online through [spec-generator](https://www.w3.org/publications/spec-generator/).

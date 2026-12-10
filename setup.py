@@ -15,6 +15,7 @@ setup(
     long_description=long_description,
     long_description_content_type="text/markdown",
     url="https://github.com/speced/bikeshed/",
+    project_urls={"Changelog": "https://github.com/speced/bikeshed/blob/main/CHANGELOG.md"},
     license_expression="CC0-1.0",
     license_files=["LICENSE", "bikeshed/highlight/LICENSE"],
     packages=find_namespace_packages(include=["bikeshed*"]),
