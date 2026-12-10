@@ -4,6 +4,8 @@ Notable user-facing changes to Bikeshed are documented here, newest first. To ge
 
 ## Unreleased
 
+## 9.0.0 - 2026-12-10
+
 ### Breaking Changes
 
 * **Mutable data and caches moved out of the install directory.** Downloaded spec data now lives in your platform's user data directory, namespaced by schema version (`v2`, override with `BIKESHED_DATA_DIR`), and caches like `github-issues.json` live in the platform cache directory (`BIKESHED_CACHE_DIR`). Read-only installs (such as Nix) now work out of the box.
