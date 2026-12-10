@@ -25,6 +25,7 @@ from .dfnTypes import (
     unexportedIgnorableTypes,
 )
 from .main import (
+    DATA_FORMAT_VERSION,
     cachePath,
     chrootPath,
     dataPath,

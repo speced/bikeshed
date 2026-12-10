@@ -733,6 +733,7 @@ class TestFatalBuildError(unittest.TestCase):
 
 class TestPlatformPathsAndReadonly(unittest.TestCase):
     def test_platform_data_and_cache_defaults(self) -> None:
+        ver = f"v{config.DATA_FORMAT_VERSION}"
         with (
             mock.patch.object(sys, "platform", "linux"),
             mock.patch.object(os, "path", posixpath),
@@ -741,7 +742,7 @@ class TestPlatformPathsAndReadonly(unittest.TestCase):
             with mock.patch.dict(os.environ, {}, clear=True):
                 self.assertEqual(
                     config.dataPath("manifest.txt"),
-                    "/home/alice/.local/share/bikeshed/spec-data/manifest.txt",
+                    f"/home/alice/.local/share/bikeshed/spec-data/{ver}/manifest.txt",
                 )
                 self.assertEqual(
                     config.cachePath("github-issues.json"),
@@ -752,7 +753,7 @@ class TestPlatformPathsAndReadonly(unittest.TestCase):
                 {"XDG_DATA_HOME": "/srv/data", "XDG_CACHE_HOME": "/srv/cache"},
                 clear=True,
             ):
-                self.assertEqual(config.dataPath(), "/srv/data/bikeshed/spec-data")
+                self.assertEqual(config.dataPath(), f"/srv/data/bikeshed/spec-data/{ver}")
                 self.assertEqual(config.cachePath(), "/srv/cache/bikeshed")
             # Relative XDG paths must be ignored per the XDG Base Directory Specification.
             with mock.patch.dict(
@@ -760,7 +761,7 @@ class TestPlatformPathsAndReadonly(unittest.TestCase):
                 {"XDG_DATA_HOME": "rel/data", "XDG_CACHE_HOME": "rel/cache"},
                 clear=True,
             ):
-                self.assertEqual(config.dataPath(), "/home/alice/.local/share/bikeshed/spec-data")
+                self.assertEqual(config.dataPath(), f"/home/alice/.local/share/bikeshed/spec-data/{ver}")
                 self.assertEqual(config.cachePath(), "/home/alice/.cache/bikeshed")
 
         with (
@@ -769,7 +770,7 @@ class TestPlatformPathsAndReadonly(unittest.TestCase):
             mock.patch.object(posixpath, "expanduser", return_value="/Users/alice"),
             mock.patch.dict(os.environ, {"XDG_DATA_HOME": "/ignored", "XDG_CACHE_HOME": "/ignored"}, clear=True),
         ):
-            self.assertEqual(config.dataPath(), "/Users/alice/Library/Application Support/bikeshed/spec-data")
+            self.assertEqual(config.dataPath(), f"/Users/alice/Library/Application Support/bikeshed/spec-data/{ver}")
             self.assertEqual(config.cachePath(), "/Users/alice/Library/Caches/bikeshed")
 
         with (
@@ -778,13 +779,13 @@ class TestPlatformPathsAndReadonly(unittest.TestCase):
             mock.patch.object(ntpath, "expanduser", return_value=r"C:\Users\alice"),
         ):
             with mock.patch.dict(os.environ, {"LOCALAPPDATA": r"D:\LocalAppData"}, clear=True):
-                self.assertEqual(config.dataPath(), r"D:\LocalAppData\bikeshed\spec-data")
+                self.assertEqual(config.dataPath(), rf"D:\LocalAppData\bikeshed\spec-data\{ver}")
                 self.assertEqual(config.cachePath(), r"D:\LocalAppData\bikeshed\Cache")
             with mock.patch.dict(os.environ, {"LOCALAPPDATA": r"\drive-relative"}, clear=True):
-                self.assertEqual(config.dataPath(), r"C:\Users\alice\AppData\Local\bikeshed\spec-data")
+                self.assertEqual(config.dataPath(), rf"C:\Users\alice\AppData\Local\bikeshed\spec-data\{ver}")
                 self.assertEqual(config.cachePath(), r"C:\Users\alice\AppData\Local\bikeshed\Cache")
             with mock.patch.dict(os.environ, {}, clear=True):
-                self.assertEqual(config.dataPath(), r"C:\Users\alice\AppData\Local\bikeshed\spec-data")
+                self.assertEqual(config.dataPath(), rf"C:\Users\alice\AppData\Local\bikeshed\spec-data\{ver}")
                 self.assertEqual(config.cachePath(), r"C:\Users\alice\AppData\Local\bikeshed\Cache")
 
     def test_env_overrides_and_requester_paths(self) -> None:
@@ -925,6 +926,83 @@ Inline GitHub Issues: title
             with open(cacheFile, encoding="utf-8") as fh:
                 saved = json.load(fh)
             self.assertEqual(saved["example/repo/42"]["title"], "Cached Title")
+
+    def test_manifest_sunset_and_channel_incompatibility_skip_manual_fallback(self) -> None:
+        from bikeshed.update import main as updateMain  # noqa: PLC0415
+        from bikeshed.update import manifest as manifestMod  # noqa: PLC0415
+        from bikeshed.update import updateBoilerplates, updateCrossRefs, updateManifest  # noqa: PLC0415
+        from bikeshed.update.mode import UpdateMode  # noqa: PLC0415
+
+        ver = manifestMod.CURRENT_VERSION
+        with self.assertRaises(manifestMod.UnsupportedManifestVersionError):
+            manifestMod.Manifest.fromString(f"manifest version={ver + 1} {{\n}}\n")
+
+        sunsetManifest = manifestMod.Manifest(version=ver, sunset="Upgrade to next major.")
+        reparsed = manifestMod.Manifest.fromString(str(sunsetManifest))
+        self.assertIsNotNone(reparsed)
+        assert reparsed is not None
+        self.assertEqual(reparsed.sunset, "Upgrade to next major.")
+
+        stubParsed = manifestMod.Manifest.fromString(f'manifest version={ver} sunset="Retired." {{\n}}\n')
+        self.assertIsNotNone(stubParsed)
+        assert stubParsed is not None
+        self.assertEqual(stubParsed.sunset, "Retired.")
+
+        cases = [
+            (404, "Not Found", "HTTP 404"),
+            (410, "Gone", "HTTP 410"),
+            (200, f'manifest version={ver} sunset="Please upgrade." {{\n}}\n', "Please upgrade."),
+            (200, f"manifest version={ver + 1} {{\n}}\n", f"Manifest version {ver + 1}"),
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            for statusCode, body, expectedMsg in cases:
+                fakeResp = mock.Mock(status_code=statusCode, text=body)
+                buf = io.StringIO()
+                with (
+                    m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+                    mock.patch.object(updateManifest.requests, "get", return_value=fakeResp),
+                    mock.patch.object(
+                        updateCrossRefs,
+                        "update",
+                        side_effect=AssertionError("must not fall back to manual update"),
+                    ),
+                ):
+                    self.assertIsNone(updateMain.update(path=tmpdir, updateMode=UpdateMode.BOTH))
+                self.assertIn(expectedMsg, buf.getvalue())
+                self.assertNotIn("Falling back to a manual update", buf.getvalue())
+
+            bpVer = updateBoilerplates.BOILERPLATE_VERSION
+            bpCases = [
+                (410, "Gone", "HTTP 410"),
+                (200, f'manifest version={bpVer} sunset="Use v2." {{\n}}\n', "Use v2."),
+                (200, f"manifest version={bpVer + 1} {{\n}}\n", f"Manifest version {bpVer + 1}"),
+            ]
+            for statusCode, body, expectedMsg in bpCases:
+                fakeResp = mock.Mock(status_code=statusCode, text=body)
+                buf = io.StringIO()
+                with (
+                    m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+                    mock.patch.object(updateBoilerplates.requests, "get", return_value=fakeResp),
+                ):
+                    self.assertIsNone(updateBoilerplates.update(tmpdir))
+                self.assertIn(expectedMsg, buf.getvalue())
+                self.assertNotIn("Error parsing the boilerplate manifest", buf.getvalue())
+
+            # Matching timestamp does not skip updating when local manifest version differs.
+            sameDt = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+            oldLocal = manifestMod.Manifest(dt=sameDt, version=ver - 1, entries={"specs.json": "abc"})
+            newRemote = manifestMod.Manifest(dt=sameDt, version=ver, entries={"specs.json": "def"})
+            oldLocal.save(tmpdir)
+            with open(os.path.join(tmpdir, "specs.json"), "w", encoding="utf-8") as fh:
+                fh.write("{}")
+            fakeResp = mock.Mock(status_code=200, text=str(newRemote))
+            buf = io.StringIO()
+            with (
+                m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+                mock.patch.object(updateManifest.requests, "get", return_value=fakeResp),
+            ):
+                updateManifest.updateByManifest(tmpdir, dryRun=True, updateMode=UpdateMode.MANIFEST)
+            self.assertNotIn("already up-to-date", buf.getvalue())
 
 
 if __name__ == "__main__":

@@ -98,7 +98,7 @@ def addSpecMetadataSection(doc: t.SpecT) -> None:
                 missingInfo = True
         if missingInfo:
             m.warn(
-                f"Bikeshed doesn't have all the translation info for '{lang}'. Please add to bikeshed/spec-data/readonly/languages.json and submit a PR!",
+                f"Bikeshed doesn't have all the translation info for '{lang}'. Please add to source/languages.json in speced/bikeshed-data and submit a PR!",
             )
         if nativeName:
             return h.E.span(

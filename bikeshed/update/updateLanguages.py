@@ -10,10 +10,12 @@ from .. import messages as m
 def update(path: str, dryRun: bool = False) -> set[str] | None:
     try:
         m.say("Downloading languages...")
-        data = requests.get(
-            "https://raw.githubusercontent.com/speced/bikeshed/main/bikeshed/spec-data/readonly/languages.json",
+        response = requests.get(
+            "https://raw.githubusercontent.com/speced/bikeshed-data/main/source/languages.json",
             timeout=5,
-        ).text
+        )
+        response.raise_for_status()
+        data = response.text
     except requests.RequestException as e:
         m.die(f"Couldn't download languages data.\n{e}")
         return None

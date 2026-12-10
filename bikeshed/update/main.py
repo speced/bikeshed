@@ -37,7 +37,10 @@ def update(
     from . import updateManifest
 
     if updateMode & UpdateMode.MANIFEST:
-        newManifest = updateManifest.updateByManifest(path=path, dryRun=dryRun, updateMode=updateMode)
+        try:
+            newManifest = updateManifest.updateByManifest(path=path, dryRun=dryRun, updateMode=updateMode)
+        except manifest.ChannelIncompatibleError:
+            return None
         if newManifest:
             return newManifest
         if updateMode & UpdateMode.MANUAL:

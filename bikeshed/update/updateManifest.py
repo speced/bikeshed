@@ -17,7 +17,7 @@ from .. import messages as m
 from .. import t
 from ..bsresult import Err, Ok, Result, isErr, isOk
 from ..refs import index as refIndex
-from .manifest import Manifest
+from .manifest import CURRENT_VERSION, ChannelIncompatibleError, Manifest, UnsupportedManifestVersionError
 from .mode import UpdateMode
 
 # Manifest creation relies on these data structures.
@@ -43,7 +43,7 @@ KNOWN_FOLDERS = [
     "mdn",
 ]
 
-ghPrefix = "https://raw.githubusercontent.com/speced/bikeshed-data/main/data/"
+ghPrefix = f"https://raw.githubusercontent.com/speced/bikeshed-data/main/data-v{CURRENT_VERSION}/"
 
 
 # To avoid 'Event loop is closed' RuntimeError due to compatibility issue with aiohttp
@@ -89,24 +89,43 @@ def updateByManifest(path: str, dryRun: bool = False, updateMode: UpdateMode = U
     localManifest = Manifest.fromPath(path, allowedFiles=KNOWN_FILES, allowedFolders=[*KNOWN_FOLDERS, "anchors"])
     if oldManifest:
         localManifest.dt = oldManifest.dt
+        localManifest.version = oldManifest.version
     else:
         # Ensure it thinks it's old
         localManifest.dt = dtZero()
+        localManifest.version = 0
 
     m.say("Fetching remote manifest data...")
     try:
-        remoteManifestText = requests.get(ghPrefix + "manifest.txt", timeout=5).text
+        response = requests.get(ghPrefix + "manifest.txt", timeout=5)
+        if response.status_code in (404, 410):
+            msg = (
+                f"Data channel v{CURRENT_VERSION} is unavailable (HTTP {response.status_code}). Please update Bikeshed."
+            )
+            m.die(msg)
+            raise ChannelIncompatibleError(msg)
+        response.raise_for_status()
+        remoteManifestText = response.text
     except requests.RequestException as e:
         m.warn(
             f"Couldn't download remote manifest file, so can't update. Please report this!\n{e}",
         )
         m.warn("If absolutely necessary, you can update manually with `bikeshed update --skip-manifest`.")
         return None
-    remoteManifest = Manifest.fromString(remoteManifestText)
+    try:
+        remoteManifest = Manifest.fromString(remoteManifestText, maxVersion=CURRENT_VERSION)
+    except UnsupportedManifestVersionError as e:
+        m.die(str(e))
+        raise ChannelIncompatibleError(str(e)) from e
 
     if remoteManifest is None:
         m.die("Something's gone wrong with the remote data; I can't read its timestamp. Please report this!")
         return None
+    if remoteManifest.sunset is not None:
+        detail = f": {remoteManifest.sunset}" if remoteManifest.sunset else "."
+        msg = f"Data channel v{CURRENT_VERSION} has been retired{detail}"
+        m.die(msg)
+        raise ChannelIncompatibleError(msg)
 
     if oldManifest and oldManifest.hasError():
         # A previous update run didn't complete successfully,
@@ -118,7 +137,7 @@ def updateByManifest(path: str, dryRun: bool = False, updateMode: UpdateMode = U
             m.warn(
                 f"Remote data ({printDt(remoteManifest.dt)}) is more than two days older than local time ({printDt(dtNow())}); either your local time is wrong (no worries, this warning will just repeat each time) or the update process has fallen over (please report this!).",
             )
-        if not (updateMode & UpdateMode.FORCE):
+        if not (updateMode & UpdateMode.FORCE) and localManifest.version == remoteManifest.version:
             # If the update isn't forced, allow it to be skipped
             # if the data is already sufficiently fresh.
             if localManifest.dt == remoteManifest.dt and localManifest.dt != dtZero():

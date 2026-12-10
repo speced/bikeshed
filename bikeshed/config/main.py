@@ -181,6 +181,8 @@ def splitForValues(forValues: str | None) -> list[str] | None:
 
 
 SCRIPT_PATH_BASE = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+# Bump whenever the spec-data wire/on-disk schema changes incompatibly.
+DATA_FORMAT_VERSION: t.Final[int] = 2
 
 
 def scriptPath(*pathSegs: str) -> str:
@@ -197,14 +199,22 @@ def _envAbsDir(envVar: str, *fallbackRel: str) -> str:
 def dataPath(*pathSegs: str) -> str:
     """Return a path inside Bikeshed's writable per-user spec-data directory."""
     override = os.environ.get("BIKESHED_DATA_DIR")
+    versionDir = f"v{DATA_FORMAT_VERSION}"
     if override:
         base = os.path.abspath(os.path.expanduser(override))
     elif sys.platform == "win32":
-        base = os.path.join(_envAbsDir("LOCALAPPDATA", "AppData", "Local"), "bikeshed", "spec-data")
+        base = os.path.join(_envAbsDir("LOCALAPPDATA", "AppData", "Local"), "bikeshed", "spec-data", versionDir)
     elif sys.platform == "darwin":
-        base = os.path.join(os.path.expanduser("~"), "Library", "Application Support", "bikeshed", "spec-data")
+        base = os.path.join(
+            os.path.expanduser("~"),
+            "Library",
+            "Application Support",
+            "bikeshed",
+            "spec-data",
+            versionDir,
+        )
     else:
-        base = os.path.join(_envAbsDir("XDG_DATA_HOME", ".local", "share"), "bikeshed", "spec-data")
+        base = os.path.join(_envAbsDir("XDG_DATA_HOME", ".local", "share"), "bikeshed", "spec-data", versionDir)
     return os.path.join(base, *pathSegs)
 
 
