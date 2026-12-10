@@ -32,6 +32,7 @@ from bikeshed.idl.queries import IDLParser
 from bikeshed.lint.accidental2119 import accidental2119
 from bikeshed.refs import Ref
 from bikeshed.Spec import BuildOptions
+from bikeshed.translate import _t
 
 MINIMAL_SPEC = """<pre class='metadata'>
 Title: Unit Test Spec
@@ -904,7 +905,7 @@ class TestTranslations(unittest.TestCase):
         self.assertEqual(translate.languageCandidates("zh-Hans-CN"), ["zh_Hans_CN", "zh_Hans", "zh"])
         self.assertEqual(translate.languageCandidates("en"), ["en"])
         self.assertEqual(translate.languageCandidates("   "), [])
-        self.assertEqual(translate._t("Index"), "Index")
+        self.assertEqual(_t("Index"), "Index")
 
     def test_gettext_tools_and_spec_rendering_round_trip(self) -> None:
         import shutil  # noqa: PLC0415
@@ -984,10 +985,10 @@ class TestTranslations(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(localesDir, "xx", "LC_MESSAGES", "bikeshed.mo")))
 
             with translate.usingLanguage("xx-Region", localesDir=localesDir):
-                self.assertEqual(translate._t("Index"), "XX-Index")
-                self.assertEqual(translate._t("Untranslated string"), "Untranslated string")
+                self.assertEqual(_t("Index"), "XX-Index")
+                self.assertEqual(_t("Untranslated string"), "Untranslated string")
             # Active translation resets once the context exits.
-            self.assertEqual(translate._t("Index"), "Index")
+            self.assertEqual(_t("Index"), "Index")
 
             bsText = """<pre class=metadata>
 Title: Translated Spec
@@ -1012,7 +1013,11 @@ Animation type: discrete
 """
             with (
                 mock.patch.object(translate.translate, "LOCALES_DIR", localesDir),
-                mock.patch.dict(translate.translate._CATALOG_CACHE, {}, clear=True),
+                mock.patch.dict(
+                    translate.translate._CATALOG_CACHE,  # pylint: disable=protected-access
+                    {},
+                    clear=True,
+                ),
                 m.newMessageState(fh=io.StringIO(), printMode="plain", dieOn="nothing"),
                 Spec(
                     inputSource=InputSource.StringInputSource(bsText, sourceName="<unit-test>"),
@@ -1041,7 +1046,7 @@ Animation type: discrete
                 tvSvg = find("a.tracking-vector svg", doc)
                 assert tvSvg is not None
                 self.assertEqual(tvSvg.get("aria-label"), "XX-tv-alt")
-            self.assertEqual(translate._t("Index"), "Index")
+            self.assertEqual(_t("Index"), "Index")
 
 
 if __name__ == "__main__":
