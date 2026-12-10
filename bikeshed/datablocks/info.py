@@ -7,7 +7,7 @@ import io
 import re
 from collections import defaultdict
 
-from .. import biblio, config, h, printjson, railroadparser, refs, t
+from .. import biblio, config, h, printjson, refs, t
 from .. import messages as m
 from ..highlight import grammarmanager
 from .dedent import removeIndent
@@ -18,6 +18,8 @@ if t.TYPE_CHECKING:
 
 def transformRailroad(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | None:
     """Transform a `railroad` datablock into an inline SVG diagram wrapped in `<div class="railroad">`."""
+    import railroad
+
     ret = el.transferAttributes(h.E.div())
     ret.addClass("railroad")
     lines = data.split("\n")
@@ -26,15 +28,17 @@ def transformRailroad(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT | N
     if lines and lines[-1].strip() == "":
         lines = lines[:-1]
     data = "\n".join(lines)
-    diagram = railroadparser.parse(data, el=el)
-    if diagram:
-        doc.extraJC.addRailroad()
-        temp = io.StringIO()
-        diagram.writeSvg(temp.write)
-        elLine = h.approximateLineNumber(el)
-        railroadContext = f"railroad diagram (at line {elLine})" if elLine else "railroad diagram"
-        return h.parseInto(ret, temp.getvalue(), context=railroadContext)
-    return None
+    try:
+        diagram = railroad.parse(data)
+    except railroad.ParseError as err:
+        m.die(str(err), el=el)
+        return None
+    doc.extraJC.addRailroad()
+    temp = io.StringIO()
+    diagram.writeSvg(temp.write)
+    elLine = h.approximateLineNumber(el)
+    railroadContext = f"railroad diagram (at line {elLine})" if elLine else "railroad diagram"
+    return h.parseInto(ret, temp.getvalue(), context=railroadContext)
 
 
 def transformBiblio(data: str, el: t.ElementT | None, doc: t.SpecT) -> t.ElementT | None:

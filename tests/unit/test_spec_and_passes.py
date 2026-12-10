@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
 import dataclasses
 import io
 import os
@@ -20,7 +19,6 @@ from bikeshed import (
     dfns,
     h,
     publish,
-    railroadparser,
     retrieve,
     stylescript,
     test,
@@ -574,6 +572,8 @@ class TestAccidental2119Lint(unittest.TestCase):
 
 class TestRailroadParser(unittest.TestCase):
     def test_valid_railroad_diagram_dsl(self) -> None:
+        from bikeshed.datablocks.info import transformRailroad  # noqa: PLC0415
+
         dsl = textwrap.dedent(
             """
             Sequence:
@@ -588,36 +588,62 @@ class TestRailroadParser(unittest.TestCase):
             """,
         ).strip()
         buf = io.StringIO()
-        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
-            diagram = railroadparser.parse(dsl)
+        with (
+            m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+            Spec(
+                inputSource=InputSource.StringInputSource(MINIMAL_SPEC, sourceName="<unit-test>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            ) as doc,
+        ):
+            result = transformRailroad(dsl, E.pre({"class": "railroad"}), doc)
         self.assertEqual(buf.getvalue(), "")
-        assert diagram is not None
-        svgBuf = io.StringIO()
-        diagram.writeSvg(svgBuf.write)
-        svg = svgBuf.getvalue()
+        assert result is not None
+        svg = h.outerHTML(result)
         self.assertIn("<svg", svg)
         self.assertIn("foo", svg)
         self.assertIn("bar", svg)
         self.assertIn("baz", svg)
 
+        kdlDiagram = 'sequence {\n    terminal "alpha"\n    non-terminal "beta"\n}'
+        kdlBuf = io.StringIO()
+        with (
+            m.newMessageState(fh=kdlBuf, printMode="plain", dieOn="nothing"),
+            Spec(
+                inputSource=InputSource.StringInputSource(MINIMAL_SPEC, sourceName="<unit-test>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            ) as doc,
+        ):
+            kdlResult = transformRailroad(kdlDiagram, E.pre({"class": "railroad"}), doc)
+        self.assertEqual(kdlBuf.getvalue(), "")
+        assert kdlResult is not None
+        kdlSvg = h.outerHTML(kdlResult)
+        self.assertIn("<svg", kdlSvg)
+        self.assertIn("alpha", kdlSvg)
+        self.assertIn("beta", kdlSvg)
+
     def test_railroad_parser_errors(self) -> None:
+        from bikeshed.datablocks.info import transformRailroad  # noqa: PLC0415
+
         cases = [
-            ("UnknownCmd: foo", "valid railroad-diagram command"),
+            ("UnknownCmd: foo", "Unknown command 'UnknownCmd'"),
             ("Sequence:\n\tTerminal: a\n\t\t\tTerminal: jumped two levels", "jumps more than 1 indent level"),
             ("Sequence:\n\tTerminal: ok\n\tTerminal: a\n\t\tTerminal: child", "cannot have children"),
             ("Sequence:\n\tTerminal: ok\n\tSkip: no text allowed", "cannot have text"),
             ("Sequence:\n\tTerminal: ok\n\tOptional:\n\t\tTerminal: a\n\t\tTerminal: b", "exactly one child"),
         ]
-        for bad, expectedMsg in cases:
-            with self.subTest(dsl=bad):
-                buf = io.StringIO()
-                with (
-                    m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
-                    contextlib.suppress(IndexError),
-                ):
-                    # rr.Diagram() with zero items can raise IndexError after logging m.die()
-                    railroadparser.parse(bad)
-                self.assertIn(expectedMsg, buf.getvalue())
+        with Spec(
+            inputSource=InputSource.StringInputSource(MINIMAL_SPEC, sourceName="<unit-test>"),
+            fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+            testing=True,
+        ) as doc:
+            for bad, expectedMsg in cases:
+                with self.subTest(dsl=bad):
+                    buf = io.StringIO()
+                    with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+                        self.assertIsNone(transformRailroad(bad, E.pre({"class": "railroad"}), doc))
+                    self.assertIn(expectedMsg, buf.getvalue())
 
 
 class TestWebIdlMethods(unittest.TestCase):
@@ -814,7 +840,7 @@ UnknownCmd: foo
         self.assertNotIn("bad dfn</dfn>", console)
         self.assertRegex(console, r"LINE \d+:\d+: Multiple declarations of the 'dup' algorithm\.")
         self.assertRegex(console, r"LINE \d+: <pre class=anchors> anchor was defined with a local link '#local'\.")
-        self.assertRegex(console, r"LINE \d+:\d+: Line 1 doesn't contain a valid railroad-diagram command\.")
+        self.assertRegex(console, r"LINE \d+:\d+: Line 1 - Unknown command 'UnknownCmd'\.")
 
 
 class TestTypedScriptData(unittest.TestCase):
