@@ -146,7 +146,7 @@ class HighlightGrammarManager:
     @property
     def builtins(self) -> set[str]:
         if self._builtins is None:
-            grammars_dir = Path(config.scriptPath("highlight/grammars"))
+            grammars_dir = Path(config.scriptPath("spec-data", "grammars"))
             if grammars_dir.is_dir():
                 self._builtins = {p.stem for p in grammars_dir.glob("*.json")}
             else:
@@ -220,7 +220,7 @@ class HighlightGrammarManager:
         if langOrScope in self.scopes:
             return self.scopes[langOrScope]
         if normalized and normalized in self.builtins:
-            grammar_path = Path(config.scriptPath(f"highlight/grammars/{normalized}.json"))
+            grammar_path = Path(config.scriptPath("spec-data", "grammars", f"{normalized}.json"))
             try:
                 with grammar_path.open("r", encoding="utf-8") as fh:
                     grammar = json.load(fh)
