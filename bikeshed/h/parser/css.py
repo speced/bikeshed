@@ -334,18 +334,20 @@ def parseMaybeValue(
 
     nodes: list[ParserNode] = []
     textEnd = -1
-    for i in generateExperimentalNodes(s, textStart, nodes):
-        if s.chars.count("\n", start, i) > 3:
-            break
-        if s.slice(i, i + 2) == "''":
-            textEnd = i
-            break
+    with reporter.buffered() as buffered:
+        for i in generateExperimentalNodes(s, textStart, nodes):
+            if s.chars.count("\n", start, i) > 3:
+                break
+            if s.slice(i, i + 2) == "''":
+                textEnd = i
+                break
     if textEnd == -1:
         reporter.die(
             "CSS-maybe autolink (''foo'') was opened, but no closing '' was found within a few lines. Either close your autolink, switch to the <css></css> element if you need the contents to stretch across that many lines, or escape the initial '' as &bs';&bs'; if it wasn't intended at all.",
             lineNum=s.loc(textStart),
         )
         return Err(textStart)
+    buffered.flush()
     nodeEnd = textEnd + 2
 
     rawText = s.slice(textStart, textEnd)

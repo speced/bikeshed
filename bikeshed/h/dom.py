@@ -792,9 +792,12 @@ def replaceMacrosTextly(text: str, macros: t.Mapping[str, str], context: str) ->
             return macros[innerText]
         if optional:
             return ""
+        pos = match.start()
+        line = text.count("\n", 0, pos) + 1
+        col = pos - text.rfind("\n", 0, pos)
         die(
             f"Found unmatched text macro {fullText}. Correct the macro, or escape it with a leading backslash.",
-            lineNum=context,
+            lineNum=f"{line}:{col} of {context}",
         )
         return fullText
 

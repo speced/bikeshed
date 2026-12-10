@@ -34,6 +34,7 @@ PRINT_MODES = [
 ]
 
 _SMOOTH_PROGRESS_CHARS = "▏▎▍▌▋▊▉█▁▂▃▄▅▆▇⚠✗"
+_NULL_STREAM: t.Final[io.StringIO] = io.StringIO()
 
 
 @dataclasses.dataclass
@@ -68,20 +69,26 @@ class MessagesState:
     printMode: str = "console"
     asciiOnly: bool = False
     fh: t.TextIO = sys.stdout
-    seenMessages: set[str | tuple[str, str]] = dataclasses.field(default_factory=set)
     categoryCounts: Counter[str] = dataclasses.field(default_factory=Counter)
     closed: bool = False
+    warnedUnicode: bool = False
 
     def __post_init__(self) -> None:
         if isinstance(self.fh, io.TextIOWrapper):
             self.fh.reconfigure(encoding="utf-8")
 
-    def record(self, category: str, message: str | tuple[str, str]) -> None:
+    def record(self, category: str) -> None:
         self.categoryCounts[category] += 1
-        self.seenMessages.add(message)
 
     def replace(self, **kwargs: t.Any) -> MessagesState:
-        return dataclasses.replace(self, seenMessages=set(), categoryCounts=Counter(), **kwargs)
+        return dataclasses.replace(self, categoryCounts=Counter(), warnedUnicode=False, **kwargs)
+
+    @contextlib.contextmanager
+    def buffered(self) -> t.Iterator[BufferedMessages]:
+        """Temporarily capture diagnostics targeting `self` until `flush()` is called."""
+        buf = BufferedMessages(self)
+        with usingMessageState(buf):
+            yield buf
 
     def shouldDie(self, category: str, timing: str = "early") -> bool:
         if self.dieWhen == "never":
@@ -139,13 +146,14 @@ class MessagesState:
             if ascii is not None:
                 print(ascii, file=self.fh)
             else:
-                warning = self.formatMessage(
-                    "warning",
-                    "Your console does not understand Unicode.\n  Messages may be slightly corrupted.",
-                )
-                if warning not in self.seenMessages:
+                if not self.warnedUnicode:
+                    self.warnedUnicode = True
+                    warning = self.formatMessage(
+                        "warning",
+                        "Your console does not understand Unicode.\n  Messages may be slightly corrupted.",
+                    )
                     print(warning, file=self.fh)
-                    self.record("warning", warning)
+                    self.record("warning")
                 print(msg.encode("ascii", "xmlcharrefreplace"), file=self.fh)
 
     def printOpener(self) -> None:
@@ -182,10 +190,9 @@ class MessagesState:
     ) -> None:
         resolvedLine = getLineNum(lineNum, el)
         formattedMsg = self.formatMessage(msgType, msg, lineNum=resolvedLine)
-        if formattedMsg not in self.seenMessages:
-            self.record(category, formattedMsg)
-            if self.shouldPrint(category):
-                self.p(formattedMsg)
+        self.record(category)
+        if self.shouldPrint(category):
+            self.p(formattedMsg)
         if self.shouldDie(category):
             self.errorAndExit()
 
@@ -209,14 +216,14 @@ class MessagesState:
         if self.shouldPrint("success"):
             formattedMsg = self.formatMessage("success", msg)
             self.p(formattedMsg)
-            self.record("success", formattedMsg)
+            self.record("success")
             self.printCloser()
 
     def failure(self, msg: str) -> None:
         if self.shouldPrint("failure"):
             formattedMsg = self.formatMessage("failure", msg)
             self.p(formattedMsg)
-            self.record("failure", formattedMsg)
+            self.record("failure")
             self.printCloser()
 
     def retroactivelyCheckErrorLevel(self, timing: str = "early") -> bool:
@@ -325,6 +332,46 @@ class MessagesState:
     def errorAndExit(self) -> t.NoReturn:
         self.failure("Did not generate, due to errors exceeding the allowed error level.")
         raise FatalBuildError
+
+
+class BufferedMessages(MessagesState):
+    """Captures diagnostics during speculative parsing until explicitly flushed into the target state."""
+
+    def __init__(self, target: MessagesState) -> None:
+        super().__init__(
+            dieOn="nothing",
+            dieWhen=target.dieWhen,
+            printOn=target.printOn,
+            silent=target.silent,
+            printMode=target.printMode,
+            asciiOnly=target.asciiOnly,
+            fh=_NULL_STREAM,
+        )
+        self._target = target
+        self._pending: list[tuple[str, str, str, str | None] | tuple[str]] = []
+
+    def _emit(
+        self,
+        category: str,
+        msgType: str,
+        msg: str,
+        el: t.ElementT | None = None,
+        lineNum: str | int | None = None,
+    ) -> None:
+        self._pending.append((category, msgType, msg, getLineNum(lineNum, el)))
+
+    def say(self, msg: str) -> None:
+        self._pending.append((msg,))
+
+    def flush(self) -> None:
+        pending = self._pending
+        self._pending = []
+        for entry in pending:
+            if len(entry) == 1:
+                self._target.say(entry[0])
+            else:
+                category, msgType, msg, resolvedLine = entry
+                self._target._emit(category, msgType, msg, lineNum=resolvedLine)  # pylint: disable=protected-access
 
 
 _DEFAULT_STATE: t.Final[MessagesState] = MessagesState()

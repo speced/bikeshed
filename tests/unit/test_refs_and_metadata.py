@@ -952,6 +952,18 @@ class TestMetadataParsersJoinsAndIndent(unittest.TestCase):
         )
         self.assertEqual(flags, {"header": True, "footer": False})
 
+    def test_parseIdList_empty_entries(self) -> None:
+        buf = io.StringIO()
+        rep = m.MessagesState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything")
+        # A single trailing comma is ignored silently.
+        self.assertEqual(parsers.parseIdList("Required IDs", "a, b, ", 1, reporter=rep), ["a", "b"])
+        self.assertEqual(parsers.parseIdList("Required IDs", "", 1, reporter=rep), [])
+        self.assertEqual(buf.getvalue(), "")
+        # Leading or mid-list empty entries are dropped with a warning.
+        self.assertEqual(parsers.parseIdList("Required IDs", ", a, , b, ", 4, reporter=rep), ["a", "b"])
+        self.assertEqual(rep.categoryCounts["warning"], 2)
+        self.assertIn("LINE 4:", buf.getvalue())
+
     def test_joins(self) -> None:
         ms = joins.MergeStrategy
         self.assertEqual(ms.VALUE.combine(1, 2), 2)

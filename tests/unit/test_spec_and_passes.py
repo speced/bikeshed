@@ -836,6 +836,7 @@ UnknownCmd: foo
             doc.preprocess()
         console = buf.getvalue()
         self.assertRegex(console, r"LINE \d+:\d+: Unknown link status 'bogus'\.")
+        self.assertEqual(console.count("Unknown link status 'bogus'."), 1)
         self.assertNotIn("bad status</a>", console)
         self.assertRegex(console, r"LINE \d+:\d+: Unknown dfn type 'bogus'\.")
         self.assertNotIn("bad dfn</dfn>", console)

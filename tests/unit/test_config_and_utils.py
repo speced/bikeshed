@@ -805,6 +805,18 @@ Die On: nothing
         self.assertEqual(ambientBuf.getvalue(), "")
         self.assertEqual(explicit.categoryCounts["fatal"], 4)
 
+    def test_speculative_markdown_link_does_not_duplicate_errors(self) -> None:
+        cfg = h.ParseConfig(markdownInline=True)
+        abortedBuf = io.StringIO()
+        with m.newMessageState(fh=abortedBuf, printMode="plain", dieOn="nothing"):
+            h.parseText("[note &bad text]", cfg, context=None)
+        self.assertEqual(abortedBuf.getvalue().count("&bad"), 1)
+
+        committedBuf = io.StringIO()
+        with m.newMessageState(fh=committedBuf, printMode="plain", dieOn="nothing"):
+            h.parseText("[link &bad text](https://example.com)", cfg, context=None)
+        self.assertEqual(committedBuf.getvalue().count("&bad"), 1)
+
 
 class TestPlatformPathsAndReadonly(unittest.TestCase):
     def test_platform_data_and_cache_defaults(self) -> None:

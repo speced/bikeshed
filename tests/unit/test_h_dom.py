@@ -461,9 +461,9 @@ class TestLinkTextsMacrosSectionsAndIds(unittest.TestCase):
 
         buf = io.StringIO()
         with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
-            out = h.replaceMacrosTextly("[UNKNOWN]", macros, "ctx")
-        self.assertEqual(out, "[UNKNOWN]")
-        self.assertIn("unmatched text macro [UNKNOWN]", buf.getvalue())
+            out = h.replaceMacrosTextly("line 1\n  [UNKNOWN]", macros, "ctx")
+        self.assertEqual(out, "line 1\n  [UNKNOWN]")
+        self.assertIn("LINE 2:3 of ctx: Found unmatched text macro [UNKNOWN].", buf.getvalue())
 
     def test_collectLinksWithSectionNames(self) -> None:
         spec = makeSpec(

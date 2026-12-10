@@ -284,7 +284,7 @@ class Spec:
         computedMdText = h.replaceMacrosTextly(
             retrieve.retrieveBoilerplateFile(self, "computed-metadata"),
             macros=jsonEscapedMacros,
-            context="? of computed-metadata.include",
+            context="computed-metadata.include",
         )
         self.mdOverridingDefaults = metadata.fromJson(data=computedMdText, source="computed-metadata")
         # And create the final, complete md combo

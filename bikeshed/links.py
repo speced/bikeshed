@@ -102,6 +102,9 @@ def fixIntraDocumentReferences(doc: t.SpecT) -> None:
 
 def fixInterDocumentReferences(doc: t.SpecT) -> None:
     for el in h.findByBs(doc, "bs-spec-section"):
+        section = el.get("bs-spec-section")
+        # Remove up front so the second fixInterDocumentReferences() pass doesn't reprocess this link, even on error.
+        el.removeAttr("bs-spec-section")
         if el.get("bs-link-spec") is None:
             m.die(
                 "Spec-section autolink doesn't have a 'spec' attribute.",
@@ -109,13 +112,12 @@ def fixInterDocumentReferences(doc: t.SpecT) -> None:
             )
             continue
         spec = el.get("bs-link-spec", "").lower()
-        if el.get("bs-spec-section") is None:
+        if section is None:
             m.die(
                 "Spec-section autolink doesn't have a 'spec-section' attribute.",
                 el=el,
             )
             continue
-        section = el.get("bs-spec-section", "")
         if spec in doc.refs.specs:
             # Bikeshed recognizes the spec
             fillInterDocumentReferenceFromShepherd(doc, el, spec, section)
@@ -154,9 +156,6 @@ def fillInterDocumentReferenceFromShepherd(doc: t.SpecT, el: t.ElementT, specNam
     if el.isEmpty():
         el.appendChild(h.E.cite("{spec}".format(**heading)))
         el.appendChild(" §\u202f{number} {text}".format(**heading))
-    # Remove so the second fixInterDocumentReferences() pass doesn't reprocess this link.
-    el.removeAttr("bs-spec-section")
-
     # Mark this as a used biblio ref
     biblioRef = doc.refs.getBiblioRef(
         specName,
@@ -187,9 +186,6 @@ def fillInterDocumentReferenceFromSpecref(doc: t.SpecT, el: t.ElementT, spec: st
     if el.isEmpty():
         el.clearContents()
         el.appendText(bib.title + " §\u202f" + section[1:])
-    # Remove so the second fixInterDocumentReferences() pass doesn't reprocess this link.
-    el.removeAttr("bs-spec-section")
-
     # Mark this as a used biblio ref
     biblio.registerBiblioUsage(doc, bib, el=el)
 
@@ -442,6 +438,7 @@ def processAutolinks(doc: t.SpecT) -> None:
             else:
                 normStatus = _normalizeLinkStatus(rawStatus, el)
                 if normStatus is _INVALID_LINK_STATUS:
+                    _markLinkError(el, f"Unknown link status '{rawStatus}'.")
                     continue
                 status = t.cast(str, normStatus)
 

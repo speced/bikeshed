@@ -373,7 +373,16 @@ def parseCommaSeparated(key: str, val: str, lineNum: str | int | None, *, report
 
 
 def parseIdList(key: str, val: str, lineNum: str | int | None, *, reporter: m.MessagesState) -> list[str]:
-    return [term.strip() for term in val.split(",")]
+    terms = [term.strip() for term in val.split(",")]
+    if terms and terms[-1] == "":
+        terms.pop()
+    ids: list[str] = []
+    for term in terms:
+        if term:
+            ids.append(term)
+        else:
+            reporter.warn(f"'{key}' contains an empty entry (extra comma).", lineNum=lineNum)
+    return ids
 
 
 def parseLinkDefaults(key: str, val: str, lineNum: str | int | None, *, reporter: m.MessagesState) -> t.LinkDefaultsT:

@@ -418,14 +418,16 @@ def parseDefBlock(
         )
         if type in ("propdef", "descdef") and dictKey == "Name":
             nameNodes: list[h.ParserNode] = []
+            reportedMarkup = False
             for node in h.nodesFromHtml(val, valConfig, startLine=lineNum, closeElements=True, context=el):
                 if isinstance(node, h.parser.Text):
                     nameNodes.append(node)
-                else:
+                elif not reportedMarkup:
                     m.die(
                         f"'Name' key should contain just the property/descriptor name, or a comma-separated list. Found markup:\n  {val}",
                         lineNum=lineNum,
                     )
+                    reportedMarkup = True
             valNodes = h.buildFragment(nameNodes).childNodes(clear=True)
         else:
             isProdVal = (type == "propdef" and dictKey in ("Value", "New values")) or (
