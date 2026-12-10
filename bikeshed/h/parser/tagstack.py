@@ -218,7 +218,7 @@ class TagStack:
         entry.startTag = node
         el = node._el
         entry.isOpaque = tag in self.opaqueTags or (el.rareBs is not None and "bs-opaque" in el.rareBs)
-        entry.isProd = tag == "pre" and el.classes is not None and "prod" in el.classes
+        entry.isProd = el.classes is not None and "prod" in el.classes
         self.pushEntry(entry)
         if tag in _TAG_CONTEXT_REQS:
             self.verifyTagContext(node)
@@ -549,7 +549,7 @@ class TagStackEntry:
         tag = st.tag
         el = st._el
         self.isOpaque = tag in opaqueTags or (el.rareBs is not None and "bs-opaque" in el.rareBs)
-        self.isProd = tag == "pre" and el.classes is not None and "prod" in el.classes
+        self.isProd = el.classes is not None and "prod" in el.classes
 
     @property
     def name(self) -> str:

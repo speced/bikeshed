@@ -109,7 +109,7 @@ class ParseConfig:
     rawHtml: bool = False
     # Treat this stream's contents as inside an opaque element (inherited by `[MACRO]` substreams).
     inOpaque: bool = False
-    # Parse CSS production grammar symbols (active inside <pre class=prod> and propdef/descdef Value cells).
+    # Parse CSS production grammar symbols (active inside `.prod` elements and propdef/descdef Value cells).
     inProd: bool = False
     # Maximum number of non-metadata characters to scan from the start of a document when extracting metadata blocks.
     metadataScanLimit: int = 16_384
@@ -461,7 +461,7 @@ class Stream:
         return self.config.inOpaque or self.openEls.inOpaqueElement()
 
     def inProdElement(self) -> bool:
-        """Return True if CSS production grammar parsing is active (`config.inProd` or inside `<pre class=prod>`)."""
+        """Return True if CSS production grammar parsing is active (`config.inProd` or inside a `.prod` element)."""
         return self.config.inProd or self.openEls.inProdElement()
 
     def inTagContext(self, tagName: str) -> bool:

@@ -439,9 +439,9 @@ Value: alpha || beta* | gamma{3}
 Initial: alpha
 </pre>
 
-<div id=no1 class=prod>div: foo | bar?</div>
-<span id=no2 class=prod>span: foo | bar?</span>
-<code id=no3 class=prod>code: foo | bar?</code>
+<div id=p3 class=prod>div: foo | bar?</div>
+<span id=p4 class=prod>span: foo | bar?</span>
+<code id=p5 class=prod>code: foo | bar?</code>
 <pre id=no4>plain pre: foo | bar?</pre>
 """
         doc, console = _preprocessSpec(body, extraMeta="Text Macro: GRAMMAR-PART foo | bar+")
@@ -475,11 +475,21 @@ Initial: alpha
                     3,
                 )
 
-            # div.prod, span.prod, code.prod, and plain <pre> do NOT get grammar links
-            for eid in ("no1", "no2", "no3", "no4"):
+            # div.prod, span.prod, and code.prod also get grammar links (deduped to span[id^=ref-for-] in same section)
+            for eid in ("p3", "p4", "p5"):
                 el = find(f"#{eid}", doc)
                 assert el is not None
-                self.assertEqual(h.findByTag(el, "a"), [])
+                linkedTexts = {
+                    child.textContent()
+                    for child in el.iterChildElements()
+                    if child.get("data-link-type") == "grammar" or (child.get("id") or "").startswith("ref-for-")
+                }
+                self.assertEqual(linkedTexts, {"|", "?"})
+
+            # Plain <pre> without class=prod does NOT get grammar links
+            no4 = find("#no4", doc)
+            assert no4 is not None
+            self.assertEqual(h.findByTag(no4, "a"), [])
 
     def test_css_production_grammar_quoted_literals(self) -> None:
         body = """
