@@ -465,6 +465,46 @@ class TestLinkTextsMacrosSectionsAndIds(unittest.TestCase):
         self.assertEqual(out, "line 1\n  [UNKNOWN]")
         self.assertIn("LINE 2:3 of ctx: Found unmatched text macro [UNKNOWN].", buf.getvalue())
 
+    def test_hashContents_uses_normalized_utf8_source_slice(self) -> None:
+        cfg = h.ParseConfig(css=True, markdownBlock=True, markdownInline=True)
+        src = """<div class=example>
+  don't &amp;  'color' café
+</div>
+
+<div class=example>don't &amp; 'color' café</div>
+
+<xmp class=example>
+  <span>raw</span>
+</xmp>
+
+  Issue: check  don't
+  across lines
+
+Issue(w3c/csswg-drafts#1234): remote  text
+
+<p class=example>implicit  'width'
+
+Following paragraph.
+"""
+        _, _, body = h.buildDocument(h.initialDocumentParse(src, cfg))
+        examples = h.findByClass(body, "example")
+        issues = h.findByClass(body, "issue")
+        expectedDiv = h.parser.hashSourceText("don't &amp; 'color' café")
+        self.assertEqual(h.hashContents(examples[0]), expectedDiv)
+        self.assertEqual(h.hashContents(examples[1]), expectedDiv)
+        self.assertEqual(h.hashContents(examples[2]), h.parser.hashSourceText("<span>raw</span>"))
+        self.assertEqual(h.hashContents(examples[3]), h.parser.hashSourceText("implicit 'width'"))
+        self.assertEqual(h.hashContents(issues[0]), h.parser.hashSourceText("check don't across lines"))
+        self.assertEqual(h.hashContents(issues[1]), h.parser.hashSourceText("remote text"))
+
+        # Mutating parsed DOM children does not change the precomputed source-slice hash.
+        examples[0].appendChild("injected marker")
+        self.assertEqual(h.hashContents(examples[0]), expectedDiv)
+
+        # Synthetic elements without a source span fall back to ASCII-whitespace + UTF-8 textContent.
+        synth = E.div({}, "  a\t\nb\xa0café  ")
+        self.assertEqual(h.hashContents(synth), h.parser.hashSourceText("a b\xa0café"))
+
     def test_collectLinksWithSectionNames(self) -> None:
         spec = makeSpec(
             """

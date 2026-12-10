@@ -772,11 +772,13 @@ def unfixTypography(text: str) -> str:
 
 
 def hashContents(el: t.ElementT) -> str:
-    # Hash the contents of an element into an 8-character alphanum string.
-    # Generally used for generating probably-unique IDs.
-    # Normalize whitespace away to avoid git-related newline normalization issues.
-    text = _WS_RE.sub(" ", el.textContent().strip()).encode("ascii", "xmlcharrefreplace")
-    return hashlib.md5(text).hexdigest()[0:8]
+    # Hash the contents of an element into an 8-character lowercase hex MD5 digest.
+    # Prefer the precomputed digest from the element's raw inner source slice (falling back to
+    # textContent for synthetic or cross-stream elements), normalized for HTML ASCII whitespace
+    # and encoded as UTF-8 so internal rendering tweaks do not churn generated IDs.
+    if el.rareBs is not None and (precomputed := el.rareBs.get("bs-content-hash")) is not None:
+        return precomputed
+    return parser.hashSourceText(el.textContent())
 
 
 def replaceMacrosTextly(text: str, macros: t.Mapping[str, str], context: str) -> str:

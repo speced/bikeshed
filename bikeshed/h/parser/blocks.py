@@ -445,8 +445,10 @@ def _parseParagraphOpener(
                     prefixNodes.append(RawText(text=matchNote.group(2)))
                 return prefixNodes, contentNodes, endTags
             if lowerPrefix.startswith("issue:"):
+                first = contentNodes[0]
+                startTag = _makeIssueStartTag(lineNum, {"class": cfg.issueClass}, first, 6, "issue:")
                 contentNodes = sliceFirstText(contentNodes, 6)
-                return [makeStartTag("p", lineNum, {"class": cfg.issueClass})], contentNodes, endTags
+                return [startTag], contentNodes, endTags
             if lowerPrefix.startswith("assert:"):
                 return [makeStartTag("p", lineNum, {"class": cfg.assertionClass})], contentNodes, endTags
             if lowerPrefix.startswith("advisement:"):
@@ -457,13 +459,44 @@ def _parseParagraphOpener(
                 ]
                 return prefixNodes, contentNodes, [EndTag(tag="strong"), EndTag(tag="p")]
             if match := _ISSUE_PAREN_START_RE.match(firstText):
-                contentNodes = sliceFirstText(contentNodes, match.start(2))
-                return (
-                    [makeStartTag("p", lineNum, {"bs-remote-issue-id": match.group(1), "class": cfg.issueClass})],
-                    contentNodes,
-                    endTags,
+                first = contentNodes[0]
+                prefixLen = match.start(2)
+                startTag = _makeIssueStartTag(
+                    lineNum,
+                    {"bs-remote-issue-id": match.group(1), "class": cfg.issueClass},
+                    first,
+                    prefixLen,
+                    firstText[:prefixLen].lower(),
                 )
-    return [makeStartTag("p", lineNum)], contentNodes, endTags
+                contentNodes = sliceFirstText(contentNodes, prefixLen)
+                return [startTag], contentNodes, endTags
+    startTag = makeStartTag("p", lineNum)
+    if contentNodes and contentNodes[0].s is not None:
+        startTag.s = contentNodes[0].s
+        startTag.start = contentNodes[0].start
+        startTag.end = contentNodes[0].start
+    return [startTag], contentNodes, endTags
+
+
+def _makeIssueStartTag(
+    lineNum: int,
+    attrs: dict[str, str],
+    firstNode: ParserNode,
+    prefixLen: int,
+    expectedPrefixLower: str,
+) -> StartTag:
+    startTag = makeStartTag("p", lineNum, attrs)
+    src = firstNode.s
+    if src is not None:
+        rawStart = firstNode.start
+        chars = src.chars
+        while rawStart < firstNode.end and chars[rawStart].isspace():
+            rawStart += 1
+        if chars[rawStart : rawStart + prefixLen].lower() == expectedPrefixLower:
+            startTag.s = src
+            startTag.start = rawStart
+            startTag.end = rawStart + prefixLen
+    return startTag
 
 
 def parseParagraph(
@@ -484,6 +517,7 @@ def parseParagraph(
     prefixNodes, contentNodes, endTags = _parseParagraphOpener(lineNum, list(firstStrippedNodes), s.config)
 
     i = startAfterLine1
+    lastContentEnd = startAfterLine1
     chars = s.chars
     length = s.length
     cfg = s.config
@@ -559,6 +593,7 @@ def parseParagraph(
             contentNodes.append(_NEWLINE_NODE)
             contentNodes.extend(lineNodes)
             i = nextI
+            lastContentEnd = nextI
             continue
         if lineNodes and (type(lineNodes[0]) is StartTag or type(lineNodes[0]) is EndTag):
             classified: ParserNode | _CommentOnlySentinel | None = lineNodes[0]
@@ -578,8 +613,13 @@ def parseParagraph(
         contentNodes.append(_NEWLINE_NODE)
         contentNodes.extend(lineNodes)
         i = nextI
+        lastContentEnd = nextI
 
     rstripNodes(contentNodes)
+    if prefixNodes[0].s is s and endTags[-1].s is None:
+        endTags[-1].s = s
+        endTags[-1].start = lastContentEnd
+        endTags[-1].end = lastContentEnd
     prefixNodes.extend(contentNodes)
     prefixNodes.extend(endTags)
     if not isMidLine(s, i):

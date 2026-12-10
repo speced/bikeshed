@@ -37,4 +37,5 @@ from .stream import (
 from .treebuilder import (
     buildDocument,
     buildFragment,
+    hashSourceText,
 )
