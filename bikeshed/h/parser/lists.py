@@ -205,7 +205,7 @@ def blankEndsList(s: Stream, blankLineEnd: int, stopAt: ListStop) -> tuple[bool,
     indent = s.config.indent
     j = nextLinePos(blankLineEnd, length)
     while j < length:
-        if (nextAfterComment := html.trySkipCommentOrDoctypeLine(s, j, peekOnly=True)) is not None:
+        if (nextAfterComment := html.trySkipCommentOrDoctypeLine(s, j)) is not None:
             j = nextAfterComment
             continue
         jEnd = findLineEnd(s, j)
@@ -353,7 +353,7 @@ def skipBlanksToNextListItem(
     indent = s.config.indent
     j = start
     while j < length:
-        if (nextAfterComment := html.trySkipCommentOrDoctypeLine(s, j, peekOnly=True)) is not None:
+        if (nextAfterComment := html.trySkipCommentOrDoctypeLine(s, j)) is not None:
             j = nextAfterComment
             continue
         jEnd = findLineEnd(s, j)
@@ -377,7 +377,7 @@ def skipBlanksToNextListItem(
     while pos < j:
         if indentChecker is not None:
             indentChecker.checkLine(s, pos)
-        if (nextAfterComment := html.trySkipCommentOrDoctypeLine(s, pos)) is not None:
+        if (nextAfterComment := html.trySkipCommentOrDoctypeLine(s, pos, reporter=m.getState())) is not None:
             pos = nextAfterComment
             continue
         posEnd = findLineEnd(s, pos)
@@ -611,7 +611,7 @@ def parseList(
                 curPos = i
                 j = skipHws(chars, curPos, remEnd)
                 while j < remEnd and chars.startswith("<!--", j):
-                    commentNode, afterComment, _ = html.parseComment(s, j)
+                    commentNode, afterComment, _ = html.parseComment(s, j, reporter=m.getState())
                     if commentNode is None:
                         break
                     if j > curPos:

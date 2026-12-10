@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextvars
 import dataclasses
 import io
 import json
@@ -22,6 +23,9 @@ from bikeshed import messages as m
 from bikeshed.config.BoolSet import BoolSet
 from bikeshed.h.dom import E
 from bikeshed.h.index import DocumentIndex
+from bikeshed.h.parser import DEFAULT_PARSE_CONFIG, Stream
+from bikeshed.h.parser import css as parserCss
+from bikeshed.h.parser import html as parserHtml
 from bikeshed.h.tree import Element
 from bikeshed.stringEnum import StringEnum
 from tests.unit.dom_selectors import find
@@ -664,7 +668,8 @@ class TestVcsHelpers(unittest.TestCase):
         self.assertIsNone(repository.parseGithubRepositoryUrl("https://github.com/w3c/."))
         self.assertIsNone(repository.parseGithubRepositoryUrl("https://github.com/w3c/.."))
 
-        parsedShorthand = metadata.parsers.parseRepository("Repository", "w3c/w3c.github.io", None)
+        rep = m.MessagesState(fh=io.StringIO(), printMode="plain", dieOn="nothing")
+        parsedShorthand = metadata.parsers.parseRepository("Repository", "w3c/w3c.github.io", None, reporter=rep)
         self.assertIsInstance(parsedShorthand, repository.GithubRepository)
         assert isinstance(parsedShorthand, repository.GithubRepository)
         self.assertEqual(parsedShorthand.name, "w3c/w3c.github.io")
@@ -674,7 +679,13 @@ class TestVcsHelpers(unittest.TestCase):
         self.assertEqual(ghRepo.formatIssueUrl(), "https://github.com/w3c/w3c.github.io/issues/")
         self.assertEqual(ghRepo.formatIssueUrl("42"), "https://github.com/w3c/w3c.github.io/issues/42")
 
-        parsedUnknown = metadata.parsers.parseRepository("Repository", "https://code.example.com/spec", None)
+        rep = m.MessagesState(fh=io.StringIO(), printMode="plain", dieOn="nothing")
+        parsedUnknown = metadata.parsers.parseRepository(
+            "Repository",
+            "https://code.example.com/spec",
+            None,
+            reporter=rep,
+        )
         self.assertIsInstance(parsedUnknown, repository.UnknownRepository)
         assert isinstance(parsedUnknown, repository.UnknownRepository)
         self.assertEqual(parsedUnknown.formatIssueUrl(), "https://code.example.com/spec")
@@ -729,6 +740,70 @@ class TestFatalBuildError(unittest.TestCase):
             cli.main()
         self.assertEqual(ctx.exception.code, 2)
         self.assertIn("cli boom", buf.getvalue())
+
+    def test_context_scoped_message_state_isolation(self) -> None:
+        outerBuf = io.StringIO()
+        innerBuf = io.StringIO()
+        ctx = contextvars.copy_context()
+
+        def emitInCopiedContext() -> None:
+            with m.newMessageState(fh=innerBuf, printMode="plain", dieOn="nothing"):
+                m.warn("from copy")
+
+        with m.newMessageState(fh=outerBuf, printMode="plain", dieOn="nothing"):
+            ctx.run(emitInCopiedContext)
+            m.warn("from outer")
+            self.assertEqual(m.getState().categoryCounts["warning"], 1)
+
+        self.assertIn("from outer", outerBuf.getvalue())
+        self.assertNotIn("from copy", outerBuf.getvalue())
+        self.assertIn("from copy", innerBuf.getvalue())
+        self.assertNotIn("from outer", innerBuf.getvalue())
+
+    def test_spec_context_isolates_dieOn_and_propagates_closed(self) -> None:
+        from bikeshed import InputSource  # noqa: PLC0415
+        from bikeshed.Spec import Spec  # noqa: PLC0415
+
+        bsText = """<pre class=metadata>
+Title: Isolation Check
+Group: test
+Shortname: iso
+Level: 1
+Status: LS
+ED: https://example.com/iso
+Abstract: Test.
+Editor: Example
+Die On: nothing
+</pre>
+"""
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="json", dieOn="fatal", dieWhen="late"):
+            m.printOpener()
+            with Spec(
+                inputSource=InputSource.StringInputSource(bsText, sourceName="<unit-test>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+            ) as doc:
+                doc.preprocess()
+                self.assertEqual(m.getState().dieOn, "nothing")
+                m.success("done")
+            self.assertEqual(m.getState().dieOn, "fatal")
+            self.assertTrue(m.getState().closed)
+            m.printCloser()
+        parsed = json.loads(buf.getvalue())
+        self.assertEqual([entry["messageType"] for entry in parsed], ["success"])
+
+    def test_parser_leaves_emit_to_explicit_reporter(self) -> None:
+        ambientBuf = io.StringIO()
+        explicitBuf = io.StringIO()
+        explicit = m.MessagesState(fh=explicitBuf, printMode="plain", dieOn="nothing", printOn="everything")
+        with m.newMessageState(fh=ambientBuf, printMode="plain", dieOn="nothing", printOn="everything"):
+            parserHtml.parseStartTag(Stream("<div", DEFAULT_PARSE_CONFIG), 0, reporter=explicit)
+            parserCss.parseCSSProduction(Stream("<<unclosed", DEFAULT_PARSE_CONFIG), 0, reporter=explicit)
+            metadata.parsers.parseBoolean("Dark Mode", "nope", lineNum=1, reporter=explicit)
+            doctypes.utils.reconcileOrgs("W3C", "WHATWG", None, reporter=explicit)
+            self.assertEqual(m.getState().categoryCounts["fatal"], 0)
+        self.assertEqual(ambientBuf.getvalue(), "")
+        self.assertEqual(explicit.categoryCounts["fatal"], 4)
 
 
 class TestPlatformPathsAndReadonly(unittest.TestCase):

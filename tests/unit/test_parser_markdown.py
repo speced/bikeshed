@@ -188,7 +188,7 @@ class TestMarkdownHeadingsListsAndIndents(unittest.TestCase):
         with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
             nodes = initialDocumentParse(mismatchedSrc, cfg)
             _, _, mismatchedBody = buildDocument(nodes)
-            fatalCount = m.state.categoryCounts["fatal"]
+            fatalCount = m.getState().categoryCounts["fatal"]
         self.assertEqual(
             [
                 (el.tag, el.get("id"), el.textContent())

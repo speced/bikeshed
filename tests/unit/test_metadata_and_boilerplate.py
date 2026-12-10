@@ -94,44 +94,51 @@ class TestParseEditor(unittest.TestCase):
                 parsers.Editor(name="Example Editor", w3cid="67890", org="Megacorp"),
             ),
         ]
+        rep = m.MessagesState(fh=io.StringIO(), printMode="plain", dieOn="nothing")
         for raw, expected in cases:
             with self.subTest(editor=raw):
-                self.assertEqual(parsers.parseEditor("Editor", raw, 1), [expected])
+                self.assertEqual(parsers.parseEditor("Editor", raw, 1, reporter=rep), [expected])
 
     def test_invalid_editor_logs_error(self) -> None:
         buf = io.StringIO()
-        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
-            res = parsers.parseEditor("Editor", "Name, Org1, Org2, Org3", 1)
+        rep = m.MessagesState(fh=buf, printMode="plain", dieOn="nothing")
+        res = parsers.parseEditor("Editor", "Name, Org1, Org2, Org3", 1, reporter=rep)
         self.assertEqual(res, [])
         self.assertIn("'Editor' format is", buf.getvalue())
 
     def test_typed_translation_editor_term_previous_version_and_toc_depth(self) -> None:
+        rep = m.MessagesState(fh=io.StringIO(), printMode="plain", dieOn="nothing")
         self.assertEqual(
-            parsers.parseTranslation("Translation", "ja https://example.jp, name Japanese, native-name 日本語", 1),
+            parsers.parseTranslation(
+                "Translation",
+                "ja https://example.jp, name Japanese, native-name 日本語",
+                1,
+                reporter=rep,
+            ),
             [parsers.Translation(langCode="ja", url="https://example.jp", name="Japanese", nativeName="日本語")],
         )
         self.assertEqual(
-            parsers.parseEditorTerm("Editor Term", "Author, Authors", 1),
+            parsers.parseEditorTerm("Editor Term", "Author, Authors", 1, reporter=rep),
             parsers.EditorTerm(singular="Author", plural="Authors"),
         )
         self.assertEqual(
-            parsers.parsePreviousVersion("Previous Version", "https://example.com/v1", 1),
+            parsers.parsePreviousVersion("Previous Version", "https://example.com/v1", 1, reporter=rep),
             [parsers.PreviousVersionUrl("https://example.com/v1")],
         )
         self.assertEqual(
-            parsers.parsePreviousVersion("Previous Version", "from biblio", 1),
+            parsers.parsePreviousVersion("Previous Version", "from biblio", 1, reporter=rep),
             [parsers.PreviousVersionBiblio(None)],
         )
         self.assertEqual(
-            parsers.parsePreviousVersion("Previous Version", "from biblio foo-1", 1),
+            parsers.parsePreviousVersion("Previous Version", "from biblio foo-1", 1, reporter=rep),
             [parsers.PreviousVersionBiblio("foo-1")],
         )
         self.assertIsNone(metadata.MetadataManager().maxToCDepth)
-        self.assertIsNone(parsers.parseMaxToCDepth("Max ToC Depth", "none", 1))
-        self.assertEqual(parsers.parseMaxToCDepth("Max ToC Depth", "3", 1), 3)
+        self.assertIsNone(parsers.parseMaxToCDepth("Max ToC Depth", "none", 1, reporter=rep))
+        self.assertEqual(parsers.parseMaxToCDepth("Max ToC Depth", "3", 1, reporter=rep), 3)
         buf = io.StringIO()
-        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
-            self.assertIs(parsers.parseMaxToCDepth("Max ToC Depth", "9", 1), UNSET)
+        errRep = m.MessagesState(fh=buf, printMode="plain", dieOn="nothing")
+        self.assertIs(parsers.parseMaxToCDepth("Max ToC Depth", "9", 1, reporter=errRep), UNSET)
         self.assertIn("Max ToC Depth", buf.getvalue())
 
     def test_editor_rendering_in_metadata_section(self) -> None:
@@ -631,18 +638,18 @@ Advisement: A custom advisement.
 
     def test_admonition_class_metadata_validation(self) -> None:
         # Leading/trailing whitespace is stripped; valid HTML class tokens pass.
-        self.assertEqual(parsers.parseHtmlClass("Issue Class", "  XXX  ", None), "XXX")
-        self.assertEqual(parsers.parseHtmlClass("Note Class", "my_note:2", None), "my_note:2")
+        rep = m.MessagesState(fh=io.StringIO(), printMode="plain", dieOn="nothing", printOn="everything")
+        self.assertEqual(parsers.parseHtmlClass("Issue Class", "  XXX  ", None, reporter=rep), "XXX")
+        self.assertEqual(parsers.parseHtmlClass("Note Class", "my_note:2", None, reporter=rep), "my_note:2")
 
         # Empty, multi-token, control-char, and noncharacter values fail and return UNSET.
         for badVal in ("", "   ", "two classes", "tab\there", "ctrl\x07char", "nonchar\ufdd0"):
             with self.subTest(badVal=repr(badVal)):
                 buf = io.StringIO()
-                with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
-                    parsed = parsers.parseHtmlClass("Issue Class", badVal, lineNum=5)
-                    fatalCount = m.state.categoryCounts["fatal"]
+                errRep = m.MessagesState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything")
+                parsed = parsers.parseHtmlClass("Issue Class", badVal, lineNum=5, reporter=errRep)
                 self.assertIs(parsed, UNSET)
-                self.assertEqual(fatalCount, 1)
+                self.assertEqual(errRep.categoryCounts["fatal"], 1)
                 self.assertIn("must be a single valid HTML class name", buf.getvalue())
 
         # End-to-end metadata parsing rejects invalid admonition class values and keeps defaults.
@@ -659,7 +666,7 @@ Advisement: A custom advisement.
         buf = io.StringIO()
         with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
             md = metadata.resolve(metadata.parse(badMeta))
-            fatalCount = m.state.categoryCounts["fatal"]
+            fatalCount = m.getState().categoryCounts["fatal"]
         self.assertEqual(md.noteClass, "note")
         self.assertEqual(md.issueClass, "issue")
         self.assertEqual(md.assertionClass, "ok-assert")

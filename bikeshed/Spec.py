@@ -141,6 +141,9 @@ class Spec:
     ) -> None:
         self.timer: PhaseTimer = timer or PhaseTimer(enabled=False)
         self.valid: bool = False
+        self._messageStateScope: (
+            tuple[contextlib.AbstractContextManager[m.MessagesState], m.MessagesState, m.MessagesState] | None
+        ) = None
         self.lineNumbers: bool = lineNumbers
         self.buildOptions: BuildOptions = buildOptions or BuildOptions()
         if lineNumbers:
@@ -516,6 +519,11 @@ class Spec:
         return self
 
     def __enter__(self) -> t.Self:
+        outer = m.getState()
+        buildState = outer.replace()
+        cm = m.usingMessageState(buildState)
+        cm.__enter__()
+        self._messageStateScope = (cm, outer, buildState)
         return self
 
     def __exit__(
@@ -524,7 +532,16 @@ class Spec:
         excVal: BaseException | None,
         excTb: types.TracebackType | None,
     ) -> None:
-        self.close()
+        scope = self._messageStateScope
+        self._messageStateScope = None
+        try:
+            self.close()
+        finally:
+            if scope is not None:
+                cm, outer, buildState = scope
+                if buildState.closed and buildState.fh is outer.fh:
+                    outer.closed = True
+                cm.__exit__(excType, excVal, excTb)
 
     def close(self) -> None:
         """Release DOM tree and index references to avoid cyclic GC overhead in multi-spec runs."""
@@ -589,9 +606,10 @@ class Spec:
 
     def printResultMessage(self) -> None:
         # If I reach this point, I've succeeded, but maybe with reservations.
-        fatals = m.state.categoryCounts["fatal"]
-        linkErrors = m.state.categoryCounts["link-error"]
-        warnings = m.state.categoryCounts["warning"]
+        counts = m.getState().categoryCounts
+        fatals = counts["fatal"]
+        linkErrors = counts["link-error"]
+        warnings = counts["warning"]
         if self.lineNumbers:
             m.warn("Because --line-numbers was used, no output was saved.")
         if fatals:
@@ -606,7 +624,7 @@ class Spec:
 
     def watch(self, outputFilename: str | None, port: int | None = None, localhost: bool = False) -> None:
         if m.wrappedOutput():
-            m.die(f"Watch mode only supports console output; you've set --print={m.state.printMode}")
+            m.die(f"Watch mode only supports console output; you've set --print={m.getState().printMode}")
             return
 
         outputFilename = self.fixMissingOutputFilename(outputFilename)
@@ -639,26 +657,28 @@ class Spec:
 
         mdCommandLine = self.mdCommandLine
 
+        watchBaseState = m.getState()
         try:
-            self.preprocess()
-            self.finish(outputFilename)
-            lastInputModified = {dep: dep.mtime() for dep in self.transitiveDependencies}
-            printDone()
+            with m.usingMessageState(watchBaseState.replace()):
+                self.preprocess()
+                self.finish(outputFilename)
+                lastInputModified = {dep: dep.mtime() for dep in self.transitiveDependencies}
+                printDone()
             try:
                 while True:
                     # Comparing mtimes with "!=" handles when a file starts or
                     # stops existing, and it's fine to rebuild if an mtime
                     # somehow gets older.
                     if any(input.mtime() != lastModified for input, lastModified in lastInputModified.items()):
-                        m.state = m.state.replace()
-                        m.say("Source file modified. Rebuilding...")
-                        self.close()
-                        self.initializeState()
-                        self.mdCommandLine = mdCommandLine
-                        self.preprocess()
-                        self.finish(outputFilename)
-                        lastInputModified = {dep: dep.mtime() for dep in self.transitiveDependencies}
-                        printDone()
+                        with m.usingMessageState(watchBaseState.replace()):
+                            m.say("Source file modified. Rebuilding...")
+                            self.close()
+                            self.initializeState()
+                            self.mdCommandLine = mdCommandLine
+                            self.preprocess()
+                            self.finish(outputFilename)
+                            lastInputModified = {dep: dep.mtime() for dep in self.transitiveDependencies}
+                            printDone()
                     time.sleep(1)
             except KeyboardInterrupt:
                 m.say("Exiting~")
@@ -696,7 +716,7 @@ class Spec:
 def printDone() -> None:
     contents = f"Finished at {datetime.now().strftime('%H:%M:%S %b-%d-%Y')}"
     contentLen = len(contents) + 2
-    if not m.state.asciiOnly:
+    if not m.getState().asciiOnly:
         m.p(f"╭{'─'*contentLen}╮")
         m.p(f"│ {contents} │")
         m.p(f"╰{'─'*contentLen}╯")

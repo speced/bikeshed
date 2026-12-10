@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 
+from .. import messages as m
 from .. import t
 from . import utils
 
@@ -195,7 +196,7 @@ class DoctypeManager:
         return self.orgs.get(orgName)
 
     def getDoctype(self, orgName: str | None, groupName: str | None, statusName: str | None) -> Doctype:
-        org, group, status = utils.canonicalize(self, orgName, groupName, statusName)
+        org, group, status = utils.canonicalize(self, orgName, groupName, statusName, reporter=m.getState())
         return Doctype(org, group, status)
 
 

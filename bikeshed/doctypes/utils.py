@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from .. import config, t
-from .. import messages as m
 
 if t.TYPE_CHECKING:
+    from ..messages import MessagesState
     from . import DoctypeManager, Group, Org, Status  # pylint: disable=cyclic-import
 
 
@@ -12,6 +12,8 @@ def canonicalize(
     rawOrg: str | None,
     rawGroup: str | None,
     rawStatus: str | None,
+    *,
+    reporter: MessagesState,
 ) -> tuple[Org | None, Group | None, Status | None]:
     # Takes raw Org/Status/Group names (something written in the Org/Status/Group metadata),
     # and, if possible, converts them into Org/Status/Group objects.
@@ -27,7 +29,7 @@ def canonicalize(
     orgFromGroup = orgFromGroup.upper() if orgFromGroup is not None else None
     groupName = groupName.upper() if groupName is not None else None
 
-    orgName = reconcileOrgs(rawOrg, orgFromStatus, orgFromGroup)
+    orgName = reconcileOrgs(rawOrg, orgFromStatus, orgFromGroup, reporter=reporter)
 
     if orgName is not None and rawOrg is None:
         orgInferredFrom = "Org (inferred from "
@@ -42,7 +44,7 @@ def canonicalize(
     if orgName is not None:
         org = manager.getOrg(orgName)
         if org is None:
-            m.die(f"Unknown {orgInferredFrom} '{orgName}'. See docs for recognized Org values.")
+            reporter.die(f"Unknown {orgInferredFrom} '{orgName}'. See docs for recognized Org values.")
     else:
         org = None
 
@@ -56,11 +58,11 @@ def canonicalize(
                         (x.orgName for x in groups if x.orgName is not None),
                         "and",
                     )
-                    m.die(
+                    reporter.die(
                         f"Your Group '{groupName}' exists under several Orgs ({orgNamesForGroup}). Specify which org you want in an Org metadata.",
                     )
                 else:
-                    m.die(f"Unknown Group '{groupName}'. See docs for recognized Group values.")
+                    reporter.die(f"Unknown Group '{groupName}'. See docs for recognized Group values.")
             else:
                 groups = manager.getGroups(None, groupName)
                 if len(groups) > 0:
@@ -68,11 +70,11 @@ def canonicalize(
                         (x.orgName for x in groups if x.orgName is not None),
                         "and",
                     )
-                    m.die(
+                    reporter.die(
                         f"Your Group '{groupName}' doesn't exist under the {orgInferredFrom} '{orgName}', but does exist under {orgNamesForGroup}. Specify the correct Org (or the correct Group).",
                     )
                 else:
-                    m.die(f"Unknown Group '{rawGroup}'. See docs for recognized Group values.")
+                    reporter.die(f"Unknown Group '{rawGroup}'. See docs for recognized Group values.")
     else:
         group = None
 
@@ -98,14 +100,16 @@ def canonicalize(
 
     # See if your org-specific Status matches your Org
     if org and status and status.orgName is not None and status.orgName != org.name:
-        m.die(f"Your {orgInferredFrom} is '{org.name}', but your Status is only usable in the '{status.orgName}' Org.")
+        reporter.die(
+            f"Your {orgInferredFrom} is '{org.name}', but your Status is only usable in the '{status.orgName}' Org.",
+        )
 
     groupOrg = manager.getOrg(group.orgName) if group and group.orgName is not None else None
     if group and groupOrg and status and status.orgName is not None and status.orgName != groupOrg.name:
         # If using an org-specific Status, Group must match.
         # (Any group can use a generic status.)
         possibleStatusNames = [x.name for x in groupOrg.statuses.values()]
-        m.die(
+        reporter.die(
             f"Your Group ({group.name}) is in the '{groupOrg.name}' Org, but your Status ({status.name}) is only usable in the '{status.orgName}' Org. Allowed Status values for '{groupOrg.name}' are {config.englishFromList(sorted(possibleStatusNames))}",
         )
 
@@ -119,17 +123,17 @@ def canonicalize(
     ):
         allowedStatuses = [s.name for s in groupOrg.statuses.values() if group.type in s.groupTypes]
         if allowedStatuses:
-            m.warn(
+            reporter.warn(
                 f"You used Status {status.name}, but your Group ({group.name}) is limited to the statuses {config.englishFromList(sorted(allowedStatuses))}.",
             )
         else:
-            m.die(
+            reporter.die(
                 f"PROGRAMMING ERROR: Group '{group.fullName()}' has type '{group.type}', but none of the {groupOrg.name} Statuses are associated with that type.",
             )
 
     if group and status and group.orgName == "W3C":
         # Apply the special w3c rules
-        validateW3CStatus(status)
+        validateW3CStatus(status, reporter=reporter)
 
     # Reconciliation done, return everything if Status exists.
     if status:
@@ -139,16 +143,16 @@ def canonicalize(
 
     possibleStatuses = manager.getStatuses(statusName)
     if len(possibleStatuses) == 0:
-        m.die(f"Unknown Status metadata '{rawStatus}'. Check the docs for valid Status values.")
+        reporter.die(f"Unknown Status metadata '{rawStatus}'. Check the docs for valid Status values.")
         return org, group, status
     elif len(possibleStatuses) == 1:
         possibleStatus = possibleStatuses[0]
         if possibleStatus.orgName is None:
-            m.die(
+            reporter.die(
                 f"Your Status '{statusName}' is a generic status, but you explicitly specified '{rawStatus}'. Remove the org prefix from your Status.",
             )
         else:
-            m.die(
+            reporter.die(
                 f"Your Status '{statusName}' only exists in the '{possibleStatus.orgName}' Org, but you specified the {orgInferredFrom} '{orgName}'.",
             )
     else:
@@ -165,7 +169,7 @@ def canonicalize(
                 msg += f" Your specified {orgInferredFrom} is an unknown value '{orgName}'."
         else:
             msg += " Declare one of those Orgs in your Org metadata."
-        m.die(msg)
+        reporter.die(msg)
 
     return org, group, status
 
@@ -181,7 +185,13 @@ def splitOrg(st: str | None) -> tuple[str | None, str | None]:
         return None, st.strip()
 
 
-def reconcileOrgs(fromRaw: str | None, fromStatus: str | None, fromGroup: str | None) -> str | None:
+def reconcileOrgs(
+    fromRaw: str | None,
+    fromStatus: str | None,
+    fromGroup: str | None,
+    *,
+    reporter: MessagesState,
+) -> str | None:
     # Since there are three potential sources of "org" name,
     # figure out what the name actually is,
     # and complain if they disagree.
@@ -197,7 +207,7 @@ def reconcileOrgs(fromRaw: str | None, fromStatus: str | None, fromGroup: str | 
         elif orgName == fromStatus:
             pass
         else:
-            m.die(
+            reporter.die(
                 f"Your Org metadata specifies '{fromRaw}', but your Status metadata states an org of '{fromStatus}'. These must agree - either fix them or remove one of them.",
             )
 
@@ -207,22 +217,22 @@ def reconcileOrgs(fromRaw: str | None, fromStatus: str | None, fromGroup: str | 
         elif orgName == fromGroup:
             pass
         else:
-            m.die(
+            reporter.die(
                 f"Your Org metadata specifies '{fromRaw}', but your Group metadata states an org of '{fromGroup}'. These must agree - either fix them or remove one of them.",
             )
 
     return orgName
 
 
-def validateW3CStatus(status: Status) -> None:
+def validateW3CStatus(status: Status, *, reporter: MessagesState) -> None:
     if status.name == "DREAM":
-        m.warn("You used Status:DREAM for a W3C document. Consider Status:UD instead.")
+        reporter.warn("You used Status:DREAM for a W3C document. Consider Status:UD instead.")
 
     if status.name in ("IG-NOTE", "WG-NOTE"):
-        m.die(
+        reporter.die(
             f"Under Process2021, {status.name} is no longer a valid status. Use NOTE (or one of its variants NOTE-ED, NOTE-FPWD, NOTE-WD) instead.",
         )
     if status.name == "NOTE-FPWD":
-        m.die(
+        reporter.die(
             "Under Process2021, Notes no longer have a 'first public' draft stage. Use NOTE-WD instead.",
         )

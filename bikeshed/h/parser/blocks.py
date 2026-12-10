@@ -306,7 +306,7 @@ def peekSetextUnderline(
             return None
         ch = chars[cStart]
         if ch == "<":
-            if (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, cStart, peekOnly=True)) is not None:
+            if (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, cStart)) is not None:
                 j = nextAfterComment
                 continue
             return None
@@ -508,7 +508,10 @@ def parseParagraph(
         if cStart == lineEnd:
             break
         firstCh = chars[cStart]
-        if firstCh == "<" and (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, cStart)) is not None:
+        if (
+            firstCh == "<"
+            and (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, cStart, reporter=m.getState())) is not None
+        ):
             i = nextAfterComment
             continue
         if stopAt is not None and shouldStopForList(s, i, lineEnd, absIndent, stopAt, cStart=cStart):
@@ -629,7 +632,7 @@ def parseBlockBsMacro(
     checkIndents: bool,
 ) -> tuple[list[ParserNode], int, bool]:
     """Parse a block-level `<bs-macro>` starting at `cStart` and expand the macro or its fallback via `parseBlocks()`."""
-    startTag, afterStart, _ = html.parseStartTag(s, cStart)
+    startTag, afterStart, _ = html.parseStartTag(s, cStart, reporter=m.getState())
     if not isinstance(startTag, StartTag) or startTag.tag != "bs-macro":
         restNodes, nextI = parseInlineNodes(
             s,
@@ -869,7 +872,7 @@ def _parseInlineBlockLine(
         while scanI < afterUnderline:
             if checkIndents and state.indentChecker is not None and not cfgInOpaque and openEls._opaqueCount == 0:
                 state.indentChecker.checkLine(s, scanI)
-            if (afterC := html.trySkipCommentOrDoctypeLine(s, scanI)) is not None:
+            if (afterC := html.trySkipCommentOrDoctypeLine(s, scanI, reporter=m.getState())) is not None:
                 scanI = afterC
                 continue
             break
@@ -1005,7 +1008,10 @@ def parseBlocks(
                 canStartParagraph = True
                 i = lineEnd + 1 if lineEnd < length else length
                 continue
-            if chars[cStart] == "<" and (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, cStart)) is not None:
+            if (
+                chars[cStart] == "<"
+                and (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, cStart, reporter=m.getState())) is not None
+            ):
                 i = nextAfterComment
                 continue
             underIndented = False
@@ -1032,7 +1038,10 @@ def parseBlocks(
                 canStartParagraph = True
                 i = lineEnd + 1 if lineEnd < length else length
                 continue
-            if chars[cStart] == "<" and (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, cStart)) is not None:
+            if (
+                chars[cStart] == "<"
+                and (nextAfterComment := html.trySkipCommentOrDoctypeAt(s, cStart, reporter=m.getState())) is not None
+            ):
                 i = nextAfterComment
                 continue
             if stopAt is not None and shouldStopForList(s, lineStart, lineEnd, absIndent, stopAt, cStart=cStart):

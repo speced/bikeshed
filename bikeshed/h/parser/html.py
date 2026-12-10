@@ -6,7 +6,6 @@ import re
 from enum import Enum
 
 from ... import config, t
-from ... import messages as m
 from .. import elements
 from ..tree import Element
 from . import macros, preds
@@ -27,6 +26,7 @@ from .shortcuts import canonicalizeShortcuts
 from .stream import Stream
 
 if t.TYPE_CHECKING:
+    from ...messages import MessagesState
     from .result import OkT, ResultT
 
 
@@ -56,6 +56,8 @@ def parseStartTag(
     s: Stream,
     start: int,
     parseRepoLink: t.Callable[[Stream, int, str, int], ResultT[list[ParserNode]]] | None = None,
+    *,
+    reporter: MessagesState,
 ) -> ResultT[StartTag | SelfClosedTag | list[ParserNode]]:
     """Parse an HTML start tag (or void/self-closed tag, or `<org/repo#123>` repository link) at `start`."""
     chars = s.chars
@@ -92,7 +94,7 @@ def parseStartTag(
     # After this point we're committed to a start tag,
     # so failure will really be a parse error.
 
-    attrs, i, _ = parseAttributeList(s, i)
+    attrs, i, _ = parseAttributeList(s, i, reporter=reporter)
     if attrs is None:
         return Err(start)
 
@@ -115,11 +117,11 @@ def parseStartTag(
             domEl = buildElementFromRawAttrs(tagname, attrs) if attrs else Element.newEmpty(tagname)
             return Ok(SelfClosedTag.fromElement(domEl, s, start, i + 2), i + 2)
         elif tagname in elements.VOID_ELEMENTS:
-            m.die(f"Void element (<{tagname}>) with a spurious trailing /.", lineNum=s.loc(start))
+            reporter.die(f"Void element (<{tagname}>) with a spurious trailing /.", lineNum=s.loc(start))
             i += 1
             # Skip past and handle it normally
         else:
-            m.die(
+            reporter.die(
                 f"Invalid use of self-closing syntax (trailing / on start tag) on a non-XML element (<{tagname}>).",
                 lineNum=s.loc(start),
             )
@@ -135,7 +137,7 @@ def parseStartTag(
         return Ok(StartTag.fromElement(domEl, s, start, i + 1), i + 1)
 
     if i >= length:
-        m.die(f"Tag <{tagname}> wasn't closed at end of file.", lineNum=s.loc(start))
+        reporter.die(f"Tag <{tagname}> wasn't closed at end of file.", lineNum=s.loc(start))
         return Err(start)
 
     # If I can, guess at what the 'garbage' is so I can display it.
@@ -143,12 +145,15 @@ def parseStartTag(
     next20 = chars[i : i + 20]
     if ">" in next20 or " " in next20:
         garbageEnd = min(config.safeIndex(next20, ">", 20), config.safeIndex(next20, " ", 20))
-        m.die(
+        reporter.die(
             f"While trying to parse a <{tagname}> start tag, ran into some unparseable stuff ({next20[:garbageEnd]}).",
             lineNum=s.loc(i),
         )
     else:
-        m.die(f"While trying to parse a <{tagname}> start tag, ran into some unparseable stuff.", lineNum=s.loc(i))
+        reporter.die(
+            f"While trying to parse a <{tagname}> start tag, ran into some unparseable stuff.",
+            lineNum=s.loc(i),
+        )
     return Err(start)
 
 
@@ -166,7 +171,7 @@ def parseTagName(s: Stream, start: int) -> ResultT[str]:
     return Ok(chars[start:end].lower(), end)
 
 
-def parseAttributeList(s: Stream, start: int) -> ResultT[dict[str, str]]:
+def parseAttributeList(s: Stream, start: int, *, reporter: MessagesState) -> ResultT[dict[str, str]]:
     """Parse zero or more HTML attributes (and attribute-list macros) inside a start tag."""
     chars = s.chars
     length = s.length
@@ -185,13 +190,17 @@ def parseAttributeList(s: Stream, start: int) -> ResultT[dict[str, str]]:
 
         # Macros are allowed in attr list context, *if* they expand to an attribute list.
         if not rawHtml and ch == "[":
-            macroAttrs, i, _ = macros.parseMacroToAttrs(s, i, parseAttributeList)
+            macroAttrs, i, _ = macros.parseMacroToAttrs(
+                s,
+                i,
+                lambda subS, subI: parseAttributeList(subS, subI, reporter=reporter),
+            )
             if macroAttrs is None:
                 break
             macroName = chars[startAttr:i]
             for k, v in macroAttrs.items():
                 if k in attrs:
-                    m.die(
+                    reporter.die(
                         f"Attribute '{k}', coming from the {macroName} macro, already exists on the element.",
                         lineNum=s.loc(startAttr),
                     )
@@ -228,7 +237,7 @@ def parseAttributeList(s: Stream, start: int) -> ResultT[dict[str, str]]:
             elif ch < minNonAscii or not preds.isAttrNameChar(ch):
                 break
             if attrName is None:
-                attr, i, _ = parseAttribute(s, i)
+                attr, i, _ = parseAttribute(s, i, reporter=reporter)
                 if attr is None:
                     break
                 attrName, attrValue = attr
@@ -241,7 +250,7 @@ def parseAttributeList(s: Stream, start: int) -> ResultT[dict[str, str]]:
                     if i == wsStart:
                         break
                     continue
-                m.die(f"Attribute '{attrName}' appears twice in the tag.", lineNum=s.loc(startAttr))
+                reporter.die(f"Attribute '{attrName}' appears twice in the tag.", lineNum=s.loc(startAttr))
                 return Err(start)
             if not rawHtml and "[" in attrValue:
                 attrValue = macros.replaceMacrosInText(
@@ -264,7 +273,7 @@ def parseAttributeList(s: Stream, start: int) -> ResultT[dict[str, str]]:
             if chars[i] in ("/", ">"):
                 # End of a tag
                 break
-            m.die(
+            reporter.die(
                 f"Expected whitespace between attributes. ({chars[startAttr : i + 5]}...)",
                 lineNum=s.loc(i),
             )
@@ -272,7 +281,7 @@ def parseAttributeList(s: Stream, start: int) -> ResultT[dict[str, str]]:
     return Ok(attrs, i)
 
 
-def parseAttribute(s: Stream, start: int) -> ResultT[tuple[str, str]]:
+def parseAttribute(s: Stream, start: int, *, reporter: MessagesState) -> ResultT[tuple[str, str]]:
     """Parse a single HTML attribute (`name` or `name=value`) at `start`."""
     chars = s.chars
     length = s.length
@@ -302,31 +311,31 @@ def parseAttribute(s: Stream, start: int) -> ResultT[tuple[str, str]]:
         i += 1
 
     if i < length and (chars[i] == '"' or chars[i] == "'"):
-        attrValue, i, _ = parseQuotedAttrValue(s, i)
+        attrValue, i, _ = parseQuotedAttrValue(s, i, reporter=reporter)
     else:
-        attrValue, i, _ = parseUnquotedAttrValue(s, i)
+        attrValue, i, _ = parseUnquotedAttrValue(s, i, reporter=reporter)
     if attrValue is None:
-        m.die(f"Garbage after {attrName}=.", lineNum=s.loc(i))
+        reporter.die(f"Garbage after {attrName}=.", lineNum=s.loc(i))
         return Err(start)
 
     return Ok((attrName, attrValue), i)
 
 
-def parseQuotedAttrValue(s: Stream, start: int) -> ResultT[str]:
+def parseQuotedAttrValue(s: Stream, start: int, *, reporter: MessagesState) -> ResultT[str]:
     """Parse a single- or double-quoted HTML attribute value, normalizing character references."""
     chars = s.chars
     endChar = chars[start]
     i = start + 1
     endIndex = chars.find(endChar, i)
     if endIndex == -1:
-        m.die("Quoted attribute was never closed", lineNum=s.loc(start))
+        reporter.die("Quoted attribute was never closed", lineNum=s.loc(start))
         return Err(start)
     ampIndex = chars.find("&", i, endIndex)
     if ampIndex == -1:
         return Ok(chars[i:endIndex], endIndex + 1)
     val = chars[i:ampIndex]
     while True:
-        ch, i, _ = parseCharRef(s, ampIndex, context=CharRefContext.Attr)
+        ch, i, _ = parseCharRef(s, ampIndex, context=CharRefContext.Attr, reporter=reporter)
         if ch is None:
             val += "&"
             i = ampIndex + 1
@@ -336,7 +345,7 @@ def parseQuotedAttrValue(s: Stream, start: int) -> ResultT[str]:
         if i > endIndex:
             endIndex = chars.find(endChar, i)
             if endIndex == -1:
-                m.die("Quoted attribute was never closed", lineNum=s.loc(start))
+                reporter.die("Quoted attribute was never closed", lineNum=s.loc(start))
                 return Err(start)
         ampIndex = chars.find("&", i, endIndex)
         if ampIndex == -1:
@@ -344,7 +353,7 @@ def parseQuotedAttrValue(s: Stream, start: int) -> ResultT[str]:
         val += chars[i:ampIndex]
 
 
-def parseUnquotedAttrValue(s: Stream, start: int) -> ResultT[str]:
+def parseUnquotedAttrValue(s: Stream, start: int, *, reporter: MessagesState) -> ResultT[str]:
     """Parse an unquoted HTML attribute value up to whitespace or `>`, normalizing character references."""
     i = start
     val = ""
@@ -356,14 +365,14 @@ def parseUnquotedAttrValue(s: Stream, start: int) -> ResultT[str]:
             i = stopIndex
             break
         if ch in "\"'<`":
-            m.die(
+            reporter.die(
                 f"Character {ch} (at {s.loc(stopIndex)}) is invalid in unquoted attribute values.",
                 lineNum=s.loc(start),
             )
             return Err(start)
         # Otherwise ch == "&"
         val += s.chars[i:stopIndex]
-        ref, i, _ = parseCharRef(s, stopIndex, context=CharRefContext.Attr)
+        ref, i, _ = parseCharRef(s, stopIndex, context=CharRefContext.Attr, reporter=reporter)
         if ref is None:
             val += "&"
             i = stopIndex + 1
@@ -373,7 +382,7 @@ def parseUnquotedAttrValue(s: Stream, start: int) -> ResultT[str]:
         val += s.chars[i:]
         i = s.length
     if i == start:
-        m.die("Missing attribute value.", lineNum=s.loc(start))
+        reporter.die("Missing attribute value.", lineNum=s.loc(start))
         return Err(start)
     return Ok(val, i)
 
@@ -401,7 +410,13 @@ class CharRefContext(Enum):
     DatablockPre = "DatablockPre"
 
 
-def parseCharRef(s: Stream, start: int, context: CharRefContext) -> ResultT[str | SafeText]:
+def parseCharRef(
+    s: Stream,
+    start: int,
+    context: CharRefContext,
+    *,
+    reporter: MessagesState,
+) -> ResultT[str | SafeText]:
     """Parse an HTML named/numeric or Bikeshed `&bs...;` character reference at `start`."""
     if s[start] != "&":
         return Err(start)
@@ -410,7 +425,7 @@ def parseCharRef(s: Stream, start: int, context: CharRefContext) -> ResultT[str 
     if s.slice(i, i + 2) == "bs":
         bsEscape, endI, _ = s.skipToSameLine(i, ";")
         if bsEscape is None:
-            m.die(
+            reporter.die(
                 "Saw the start of an &bs...; escape, but couldn't find the ending semicolon. If this wasn't intended, escape the & with &amp;",
                 lineNum=s.loc(start),
             )
@@ -428,7 +443,7 @@ def parseCharRef(s: Stream, start: int, context: CharRefContext) -> ResultT[str 
         elif bsEscape == "bs->":
             return Ok("→", i)
         else:
-            m.die(
+            reporter.die(
                 f"&{bsEscape}; isn't a valid Bikeshed character reference. See <https://speced.github.io/bikeshed/#bs-charref>.",
                 lineNum=s.loc(start),
             )
@@ -448,12 +463,12 @@ def parseCharRef(s: Stream, start: int, context: CharRefContext) -> ResultT[str 
             else:
                 t.assert_never(context)
         if s[i] != ";":
-            m.die(f"Character reference '{s.slice(start, i)}' didn't end in ;.", lineNum=s.loc(start))
+            reporter.die(f"Character reference '{s.slice(start, i)}' didn't end in ;.", lineNum=s.loc(start))
             return Ok(SafeText.fromStream(s, start, i), i)
         i += 1
         ref = s.slice(start, i)
         if (resolved := charRefs.get(ref)) is None:
-            m.die(f"'{ref} isn't a valid character reference.", lineNum=s.loc(start))
+            reporter.die(f"'{ref} isn't a valid character reference.", lineNum=s.loc(start))
             return Ok(SafeText.fromStream(s, start, i), i)
         return Ok(resolved, i)
     elif s[i] == "#":
@@ -467,37 +482,37 @@ def parseCharRef(s: Stream, start: int, context: CharRefContext) -> ResultT[str 
             i += 1
         if i == numStart:
             kind = "hex" if isHex else "decimal"
-            m.die(
+            reporter.die(
                 f"Saw the start of a {kind} char ref ({s.slice(start, i)}), but no {kind} digits follow it.",
                 lineNum=s.loc(start),
             )
             return Ok(SafeText.fromStream(s, start, i), i)
         if s[i] != ";":
-            m.die(f"Char ref '{s.slice(start, i)}' didn't end in ;.", lineNum=s.loc(start))
+            reporter.die(f"Char ref '{s.slice(start, i)}' didn't end in ;.", lineNum=s.loc(start))
             return Ok(SafeText.fromStream(s, start, i), i)
         cp = int(s.slice(numStart, i), 16 if isHex else 10)
         i += 1
         if cp == 0:
-            m.die("Char refs can't resolve to U+0000 NULL.", lineNum=s.loc(start))
+            reporter.die("Char refs can't resolve to U+0000 NULL.", lineNum=s.loc(start))
             return Ok(SafeText.fromStream(s, start, i), i)
         if cp > 0x10FFFF:
-            m.die(f"Char ref '{s.slice(start, i)}' is outside of Unicode.", lineNum=s.loc(start))
+            reporter.die(f"Char ref '{s.slice(start, i)}' is outside of Unicode.", lineNum=s.loc(start))
             return Ok(SafeText.fromStream(s, start, i), i)
         if 0xD800 <= cp <= 0xDFFF:
-            m.die(f"Char ref '{s.slice(start, i)}' is a lone surrogate.", lineNum=s.loc(start))
+            reporter.die(f"Char ref '{s.slice(start, i)}' is a lone surrogate.", lineNum=s.loc(start))
             return Ok(SafeText.fromStream(s, start, i), i)
         if preds.isNoncharacter(cp):
-            m.die(f"Char ref '{s.slice(start, i)}' is a non-character.", lineNum=s.loc(start))
+            reporter.die(f"Char ref '{s.slice(start, i)}' is a non-character.", lineNum=s.loc(start))
             return Ok(SafeText.fromStream(s, start, i), i)
         if cp == 0xD or (preds.isControl(cp) and not preds.isWhitespace(cp)):
-            m.die(f"Char ref '{s.slice(start, i)}' is a control character.", lineNum=s.loc(start))
+            reporter.die(f"Char ref '{s.slice(start, i)}' is a control character.", lineNum=s.loc(start))
             return Ok(SafeText.fromStream(s, start, i), i)
         return Ok(chr(cp), i)
     else:
         return Err(start)
 
 
-def parseEndTag(s: Stream, start: int) -> ResultT[EndTag]:
+def parseEndTag(s: Stream, start: int, *, reporter: MessagesState) -> ResultT[EndTag]:
     """Parse an HTML closing tag (`</tag>`) at `start`."""
     chars = s.chars
     length = s.length
@@ -517,33 +532,33 @@ def parseEndTag(s: Stream, start: int) -> ResultT[EndTag]:
     # committed now
 
     if i < length and chars[i] == ">":
-        m.die("Missing end tag name. (Got </>.)", lineNum=s.loc(start))
+        reporter.die("Missing end tag name. (Got </>.)", lineNum=s.loc(start))
         return Err(start)
     if i >= length:
-        m.die("Hit EOF in the middle of an end tag.", lineNum=s.loc(start))
+        reporter.die("Hit EOF in the middle of an end tag.", lineNum=s.loc(start))
         return Err(start)
     tagnameOpt, i, _ = parseTagName(s, i)
     if tagnameOpt is None:
-        m.die("Garbage in an end tag.", lineNum=s.loc(start))
+        reporter.die("Garbage in an end tag.", lineNum=s.loc(start))
         return Err(start)
     if tagnameOpt in elements.VOID_ELEMENTS:
-        m.die(f"Saw an end tag </{tagnameOpt}> for a void element.", lineNum=s.loc(start))
+        reporter.die(f"Saw an end tag </{tagnameOpt}> for a void element.", lineNum=s.loc(start))
         return Err(start)
     if i >= length:
-        m.die(f"Hit EOF in the middle of an end tag </{tagnameOpt}>.", lineNum=s.loc(start))
+        reporter.die(f"Hit EOF in the middle of an end tag </{tagnameOpt}>.", lineNum=s.loc(start))
         return Err(start)
     if s.config.rawHtml:
         wsChars = preds.WHITESPACE_CHARS
         while i < length and chars[i] in wsChars:
             i += 1
     if i >= length or chars[i] != ">":
-        m.die(f"Garbage after the tagname in </{tagnameOpt}>.", lineNum=s.loc(start))
+        reporter.die(f"Garbage after the tagname in </{tagnameOpt}>.", lineNum=s.loc(start))
         return Err(start)
     i += 1
     return Ok(EndTag(s=s, start=start, end=i, tag=tagnameOpt), i)
 
 
-def parseComment(s: Stream, start: int) -> ResultT[Comment]:
+def parseComment(s: Stream, start: int, *, reporter: MessagesState) -> ResultT[Comment]:
     """Parse an HTML `<!-- ... -->` comment at `start`."""
     if s.slice(start, start + 2) != "<!":
         return Err(start)
@@ -551,23 +566,23 @@ def parseComment(s: Stream, start: int) -> ResultT[Comment]:
 
     # committed
     if s.slice(i, i + 2) != "--":
-        m.die(f"Malformed HTML comment '{s.slice(start, start+10)}'.", lineNum=s.loc(start))
+        reporter.die(f"Malformed HTML comment '{s.slice(start, start+10)}'.", lineNum=s.loc(start))
         return Err(start)
     i += 2
 
     dataStart = i
     match = _COMMENT_END_RE.search(s.chars, i)
     if match is None:
-        m.die("Hit EOF in the middle of a comment.", lineNum=s.loc(start))
+        reporter.die("Hit EOF in the middle of a comment.", lineNum=s.loc(start))
         return Err(start)
     if match.group(1):
-        m.die("Malformed comment - don't use a ! at the end.", lineNum=s.loc(start))
+        reporter.die("Malformed comment - don't use a ! at the end.", lineNum=s.loc(start))
         return Err(start)
     end = match.end()
     return Ok(Comment.fromStream(s, start, end, s.slice(dataStart, match.start())), end)
 
 
-def parseDoctype(s: Stream, start: int) -> ResultT[Doctype]:
+def parseDoctype(s: Stream, start: int, *, reporter: MessagesState) -> ResultT[Doctype]:
     """Parse an HTML `<!doctype ...>` declaration, rejecting non-leading doctypes in Bikeshed markup."""
     if s.slice(start, start + 2) != "<!":
         return Err(start)
@@ -575,19 +590,19 @@ def parseDoctype(s: Stream, start: int) -> ResultT[Doctype]:
         return Err(start)
     endIndex = s.chars.find(">", start + 9)
     if endIndex == -1:
-        m.die("Hit EOF in the middle of a doctype.", lineNum=s.loc(start))
+        reporter.die("Hit EOF in the middle of a doctype.", lineNum=s.loc(start))
         end = len(s)
     else:
         end = endIndex + 1
         # Check `startLine`/`colOffset` too because blockquote/macro substreams begin at local offset 0 mid-document.
         if start != 0 or s.startLine != 1 or s.colOffset(0) != 0:
             if _SVG_DOCTYPE_RE.match(s.slice(start + 9, endIndex)):
-                m.die(
+                reporter.die(
                     "Inline SVG fragments must not include a doctype or processing instruction.",
                     lineNum=s.loc(start),
                 )
             else:
-                m.die("Bikeshed markup does not use a doctype.", lineNum=s.loc(start))
+                reporter.die("Bikeshed markup does not use a doctype.", lineNum=s.loc(start))
     node = Doctype.fromStream(s, start, end, s.slice(start, end))
     return Ok(node, end)
 
@@ -624,9 +639,9 @@ def trySkipCommentOrDoctypeAt(
     s: Stream,
     cStart: int,
     *,
-    peekOnly: bool = False,
+    reporter: MessagesState | None = None,
 ) -> int | None:
-    """If `cStart` (already past leading whitespace) starts a standalone Comment or Doctype line, return the index after its trailing newline."""
+    """If `cStart` (already past leading whitespace) starts a standalone Comment or Doctype line, return the index after its trailing newline; pass `reporter` to report invalid doctypes instead of peeking."""
     chars = s.chars
     length = s.length
     if cStart + 1 >= length or chars[cStart] != "<" or chars[cStart + 1] != "!":
@@ -647,9 +662,9 @@ def trySkipCommentOrDoctypeAt(
         afterDt = gtIdx + 1
         afterLineEnd = findLineEnd(s, afterDt)
         if skipHws(chars, afterDt, afterLineEnd) == afterLineEnd:
-            if not peekOnly:
+            if reporter is not None:
                 # Invoked solely to report invalid/non-leading/SVG doctype errors.
-                parseDoctype(s, cStart)
+                parseDoctype(s, cStart, reporter=reporter)
             return nextLinePos(afterLineEnd, length)
     return None
 
@@ -658,40 +673,40 @@ def trySkipCommentOrDoctypeLine(
     s: Stream,
     lineStart: int,
     *,
-    peekOnly: bool = False,
+    reporter: MessagesState | None = None,
 ) -> int | None:
-    """If `lineStart` is a standalone single Comment or Doctype line (possibly multi-line), return the index after its trailing newline."""
+    """If `lineStart` is a standalone single Comment or Doctype line (possibly multi-line), return the index after its trailing newline; pass `reporter` to report invalid doctypes instead of peeking."""
     lineEnd = findLineEnd(s, lineStart)
     cStart = skipHws(s.chars, lineStart, lineEnd)
-    return trySkipCommentOrDoctypeAt(s, cStart, peekOnly=peekOnly)
+    return trySkipCommentOrDoctypeAt(s, cStart, reporter=reporter)
 
 
-def parseRawElementToEnd(s: Stream, start: int, tag: str) -> OkT[str]:
+def parseRawElementToEnd(s: Stream, start: int, tag: str, *, reporter: MessagesState) -> OkT[str]:
     """Read raw `<script>`, `<style>`, or `<xmp>` contents from `start` through `</tag>` (or EOF)."""
     endTag = f"</{tag}>"
     i = s.chars.find(endTag, start)
     if i == -1:
         article = "an" if tag == "xmp" else "a"
-        m.die(f"Hit EOF in the middle of {article} <{tag}>.", lineNum=s.loc(start))
+        reporter.die(f"Hit EOF in the middle of {article} <{tag}>.", lineNum=s.loc(start))
         return Ok(s.slice(start, None), len(s))
     return Ok(s.slice(start, i), i + len(endTag))
 
 
-def parseTitleToEnd(s: Stream, start: int) -> ResultT[str]:
+def parseTitleToEnd(s: Stream, start: int, *, reporter: MessagesState) -> ResultT[str]:
     """Read `<title>` contents through `</title>`, normalizing HTML character references and expanding text macros."""
     i = start
     val = ""
     startSeg = i
     while True:
         if s.eof(i):
-            m.die("Hit EOF while the document's <title> was still open.", lineNum=s.loc(start))
+            reporter.die("Hit EOF while the document's <title> was still open.", lineNum=s.loc(start))
             return Err(start)
         elif s.slice(i, i + 8) == "</title>":
             val += s.slice(startSeg, i)
             break
         elif s[i] == "&":
             startRef = i
-            ch, i, _ = parseCharRef(s, i, context=CharRefContext.NonAttr)
+            ch, i, _ = parseCharRef(s, i, context=CharRefContext.NonAttr, reporter=reporter)
             if ch is None:
                 i += 1
                 continue
@@ -712,7 +727,7 @@ def parseTitleToEnd(s: Stream, start: int) -> ResultT[str]:
     return Ok(val, i + 8)
 
 
-def parseDatablockPreToEnd(s: Stream, start: int) -> ResultT[str]:
+def parseDatablockPreToEnd(s: Stream, start: int, *, reporter: MessagesState) -> ResultT[str]:
     """Read a datablock `<pre>` body through `</pre>`, normalizing named HTML entities to numeric ones for `unescapeHtml()`/`TreeBuilder`."""
     i = start
     val = ""
@@ -720,14 +735,14 @@ def parseDatablockPreToEnd(s: Stream, start: int) -> ResultT[str]:
     while True:
         match = _DATABLOCK_PRE_STOP_RE.search(s.chars, i)
         if match is None:
-            m.die("Hit EOF in the middle of a <pre> datablock.", lineNum=s.loc(start))
+            reporter.die("Hit EOF in the middle of a <pre> datablock.", lineNum=s.loc(start))
             return Err(start)
         i = match.start()
         if match.group(0) == "</pre>":
             val += s.slice(startSeg, i)
             return Ok(val, i + 6)
         startRef = i
-        ch, i, _ = parseCharRef(s, i, context=CharRefContext.DatablockPre)
+        ch, i, _ = parseCharRef(s, i, context=CharRefContext.DatablockPre, reporter=reporter)
         if ch is None:
             i += 1
             continue

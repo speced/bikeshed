@@ -375,7 +375,7 @@ class TestInlineAndBlockParsing(unittest.TestCase):
         buf = io.StringIO()
         with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
             fallbackSet, fallbackRe = _getInlineMode(True, False, True, True, s=s, pos=4)
-            self.assertEqual(m.state.categoryCounts["fatal"], 1)
+            self.assertEqual(m.getState().categoryCounts["fatal"], 1)
         self.assertIn("PROGRAMMING ERROR:", buf.getvalue())
         self.assertIn("LINE 2:1:", buf.getvalue())
         self.assertIsInstance(fallbackSet, frozenset)

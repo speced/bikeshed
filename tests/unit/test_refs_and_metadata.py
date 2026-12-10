@@ -905,41 +905,50 @@ class TestMetadataParsersJoinsAndIndent(unittest.TestCase):
         self.assertIs(parsers.boolish("OFF"), False)
         self.assertIsNone(parsers.boolish("maybe"))
 
-        self.assertEqual(parsers.parseLiteralOrNone("K", "none", 1), None)
-        self.assertEqual(parsers.parseLiteralOrNone("K", "value", 1), "value")
-        self.assertEqual(parsers.parseLevel("Level", "none", 1), "")
-        self.assertEqual(parsers.parseLevel("Level", " 2 ", 1), "2")
-        self.assertEqual(parsers.parseSoftBoolean("K", "if needed", 1), "maybe")
-        self.assertEqual(parsers.parseDate("Date", "2026-05-10", 1), datetime.date(2026, 5, 10))
-        self.assertEqual(parsers.parseDateOrDuration("Expires", "P7D", 1), datetime.timedelta(days=7))
-        self.assertIsNone(parsers.parseDateOrDuration("Expires", "never", 1))
-        self.assertEqual(parsers.parseFixedList("K", "FOO", ["foo", "bar"], 1), "foo")
-        self.assertEqual(parsers.parseStringEnum("K", "  RED ", StringEnum("red", "blue"), 1), "red")
+        rep = m.MessagesState(fh=io.StringIO(), printMode="plain", dieOn="nothing")
+        self.assertEqual(parsers.parseLiteralOrNone("K", "none", 1, reporter=rep), None)
+        self.assertEqual(parsers.parseLiteralOrNone("K", "value", 1, reporter=rep), "value")
+        self.assertEqual(parsers.parseLevel("Level", "none", 1, reporter=rep), "")
+        self.assertEqual(parsers.parseLevel("Level", " 2 ", 1, reporter=rep), "2")
+        self.assertEqual(parsers.parseSoftBoolean("K", "if needed", 1, reporter=rep), "maybe")
+        self.assertEqual(parsers.parseDate("Date", "2026-05-10", 1, reporter=rep), datetime.date(2026, 5, 10))
+        self.assertEqual(parsers.parseDateOrDuration("Expires", "P7D", 1, reporter=rep), datetime.timedelta(days=7))
+        self.assertIsNone(parsers.parseDateOrDuration("Expires", "never", 1, reporter=rep))
+        self.assertEqual(parsers.parseFixedList("K", "FOO", ["foo", "bar"], 1, reporter=rep), "foo")
+        self.assertEqual(
+            parsers.parseStringEnum("K", "  RED ", StringEnum("red", "blue"), 1, reporter=rep),
+            "red",
+        )
 
         # parseWarning variants
-        self.assertEqual(parsers.parseWarning("W", "obsolete", 1), ("warning-obsolete",))
-        self.assertEqual(parsers.parseWarning("W", "Replaced By https://x", 1), ("warning-replaced-by", "https://x"))
+        self.assertEqual(parsers.parseWarning("W", "obsolete", 1, reporter=rep), ("warning-obsolete",))
         self.assertEqual(
-            parsers.parseWarning("W", "Commit abc123 https://old replaced by https://new", 1),
+            parsers.parseWarning("W", "Replaced By https://x", 1, reporter=rep),
+            ("warning-replaced-by", "https://x"),
+        )
+        self.assertEqual(
+            parsers.parseWarning("W", "Commit abc123 https://old replaced by https://new", 1, reporter=rep),
             ("warning-commit", "https://new", "abc123", "https://old"),
         )
 
         # Invalid values log errors and return UNSET
         buf = io.StringIO()
-        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
-            self.assertIs(parsers.parseBoolean("K", "wat", 1), UNSET)
-            self.assertIs(parsers.parseDate("Date", "not-a-date", 1), UNSET)
-            self.assertIs(parsers.parseFixedList("K", "baz", ["foo", "bar"], 1), UNSET)
+        errRep = m.MessagesState(fh=buf, printMode="plain", dieOn="nothing")
+        self.assertIs(parsers.parseBoolean("K", "wat", 1, reporter=errRep), UNSET)
+        self.assertIs(parsers.parseDate("Date", "not-a-date", 1, reporter=errRep), UNSET)
+        self.assertIs(parsers.parseFixedList("K", "baz", ["foo", "bar"], 1, reporter=errRep), UNSET)
         self.assertIn("true/false", buf.getvalue())
         self.assertIn("YYYY-MM-DD", buf.getvalue())
 
     def test_parseBoolishList(self) -> None:
+        rep = m.MessagesState(fh=io.StringIO(), printMode="plain", dieOn="nothing")
         flags = parsers.parseBoolishList(
             "Boilerplate",
             "header yes, footer omit",
             validLabels={"header", "footer"},
             extraValues={"omit": False},
             lineNum=1,
+            reporter=rep,
         )
         self.assertEqual(flags, {"header": True, "footer": False})
 
@@ -1074,7 +1083,7 @@ class TestReferenceManagerLocalDfns(unittest.TestCase):
             )
             # Re-registering an existing alias for the same element is a no-op; a new alias is added.
             mgr.addLocalDfnTexts(dfnIdlMethod, ["run(x)", "run(x, y)"])
-            self.assertEqual(m.state.categoryCounts["fatal"], 0)
+            self.assertEqual(m.getState().categoryCounts["fatal"], 0)
         self.assertEqual(buf.getvalue(), "")
 
         # Duplicate lowercase-key dfn on a different element reports a fatal error with refKey.
@@ -1082,7 +1091,7 @@ class TestReferenceManagerLocalDfns(unittest.TestCase):
         buf = io.StringIO()
         with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
             mgr.addLocalDfns([dfnDupCss])
-            self.assertEqual(m.state.categoryCounts["fatal"], 1)
+            self.assertEqual(m.getState().categoryCounts["fatal"], 1)
         self.assertIn("Multiple local 'dfn' <dfn>s have the same linking text 'css'.", buf.getvalue())
 
         # Lowercase types are indexed under refKey (lowercased) while preserving adjustKey displayText.

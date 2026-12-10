@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 
 from ... import config, t
-from ... import messages as m
 from ..tree import Element
 from .autolinks import parseLinkText
 from .macros import replaceMacrosInText
@@ -14,6 +13,7 @@ from .result import Err, Ok, isOk
 from .stream import Stream
 
 if t.TYPE_CHECKING:
+    from ...messages import MessagesState
     from .result import ResultT
     from .stream import ExperimentalNodesFn, ResultGeneratorFn
 
@@ -86,7 +86,12 @@ class RangeBound(t.NamedTuple):
     value: float | int
 
 
-def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNode]]:
+def parseCSSProduction(
+    s: Stream,
+    start: int,
+    *,
+    reporter: MessagesState,
+) -> ResultT[ParserNode | list[ParserNode]]:
     """Parse a CSS grammar production autolink (`<<type>>`, `<<'prop'>>`, `<<func()>>`, `<<@rule>>`, or ranged/parameterized types)."""
     if s.slice(start, start + 2) != "<<":
         return Err(start)
@@ -94,11 +99,14 @@ def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[Parse
 
     text, textEnd, _ = s.skipTo(textStart, ">>")
     if text is None:
-        m.die("Saw the start of a CSS production (like <<foo>>), but couldn't find the end.", lineNum=s.loc(start))
+        reporter.die(
+            "Saw the start of a CSS production (like <<foo>>), but couldn't find the end.",
+            lineNum=s.loc(start),
+        )
         failNode = SafeText.fromStream(s, start, start + 2)
         return Ok(failNode, start + 2)
     elif "\n" in text:
-        m.die(
+        reporter.die(
             "Saw the start of a CSS production (like <<foo>>), but couldn't find the end on the same line.",
             lineNum=s.loc(start),
         )
@@ -110,7 +118,7 @@ def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[Parse
             argVal, endOfArg, _ = s.skipTo(textEnd, "]")
             endVal, newTextEnd, _ = s.skipTo(endOfArg, ">>") if argVal is not None else (None, endOfArg, True)
             if argVal is None or endVal is None:
-                m.die(
+                reporter.die(
                     "It seems like you wrote a CSS production with an argument (like <<foo [<<bar>>]>>), but either included more [] in the argument, or otherwise messed up the syntax.",
                     lineNum=s.loc(start),
                 )
@@ -118,7 +126,7 @@ def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[Parse
             textEnd = newTextEnd
             text = s.slice(textStart, textEnd)
         else:
-            m.die(
+            reporter.die(
                 "It seems like you wrote a CSS production (like <<foo>>), but there's more markup inside of it, or you didn't close it properly.",
                 lineNum=s.loc(start),
             )
@@ -136,7 +144,7 @@ def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[Parse
         if linkType is None:
             linkType = "property" if linkFor is None else "propdesc"
         elif linkType not in ("property", "descriptor"):
-            m.die(
+            reporter.die(
                 f"Shorthand <<{match[0]}>> gives type as '{linkType}', but only 'property' and 'descriptor' are allowed.",
                 lineNum=s.loc(start),
             )
@@ -167,13 +175,13 @@ def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[Parse
         if linkFor is not None:
             el.bsLinkFor = linkFor
         if rangeStart is not None:
-            startBound = parseRangeComponent(s, textStart + match.start(3), rangeStart)
-            endBound = parseRangeComponent(s, textStart + match.start(4), rangeEnd)
+            startBound = parseRangeComponent(s, textStart + match.start(3), rangeStart, reporter=reporter)
+            endBound = parseRangeComponent(s, textStart + match.start(4), rangeEnd, reporter=reporter)
             if startBound is None or endBound is None:
-                m.die(f"Shorthand <<{text}>> has an invalid range.", lineNum=s.loc(start))
+                reporter.die(f"Shorthand <<{text}>> has an invalid range.", lineNum=s.loc(start))
                 return Ok(SafeText.fromStream(s, start, nodeEnd), nodeEnd)
             elif startBound.value >= endBound.value:
-                m.die(
+                reporter.die(
                     f"Shorthand <<{text}>> has a range whose start is equal or greater than its end.",
                     lineNum=s.loc(start),
                 )
@@ -192,7 +200,7 @@ def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[Parse
             arg = arg.replace("<<", "<").replace(">>", ">")
         text = f"<{term}[{arg}]>"
     else:
-        m.die(f"Shorthand <<{text}>> does not match any recognized shorthand grammar.", lineNum=s.loc(start))
+        reporter.die(f"Shorthand <<{text}>> does not match any recognized shorthand grammar.", lineNum=s.loc(start))
         return Ok(SafeText.fromStream(s, start, nodeEnd), nodeEnd)
 
     startTag = StartTag.fromElement(el, s, start, textStart)
@@ -201,7 +209,7 @@ def parseCSSProduction(s: Stream, start: int) -> ResultT[ParserNode | list[Parse
     return Ok([startTag, contents, endTag], nodeEnd)
 
 
-def parseRangeComponent(s: Stream, i: int, val: str) -> RangeBound | None:
+def parseRangeComponent(s: Stream, i: int, val: str, *, reporter: MessagesState) -> RangeBound | None:
     """Parse one bound of a CSS range notation (`[min, max]`)"""
     sign = ""
     signVal = 1
@@ -216,7 +224,7 @@ def parseRangeComponent(s: Stream, i: int, val: str) -> RangeBound | None:
     if lowerVal == "infinity":
         val = "∞"
     elif lowerVal in ("&infin;", "&#8734;"):
-        m.warn(
+        reporter.warn(
             f"Infinite ranges should be written as 'infinity' or '∞', not an HTML entity. (Got {val})",
             lineNum=s.loc(i),
         )
@@ -239,6 +247,8 @@ def parseCSSMaybe(
     start: int,
     generateResults: ResultGeneratorFn,
     generateExperimentalNodes: ExperimentalNodesFn,
+    *,
+    reporter: MessagesState,
 ) -> ResultT[list[ParserNode]]:
     """Parse a `''...''` CSS maybe shorthand, trying a `prop: value` declaration first and then a value."""
     if s.slice(start, start + 2) != "''":
@@ -249,7 +259,7 @@ def parseCSSMaybe(
     if isOk(res):
         return res
 
-    res = parseMaybeValue(s, textStart, generateExperimentalNodes)
+    res = parseMaybeValue(s, textStart, generateExperimentalNodes, reporter=reporter)
     if isOk(res):
         return res
 
@@ -311,6 +321,8 @@ def parseMaybeValue(
     s: Stream,
     textStart: int,
     generateExperimentalNodes: ExperimentalNodesFn,
+    *,
+    reporter: MessagesState,
 ) -> ResultT[list[ParserNode]]:
     """Parse a `''value''` CSS maybe autolink (or inline CSS snippet), distinguishing explicit autolinks from rich content."""
     start = textStart - 2
@@ -329,7 +341,7 @@ def parseMaybeValue(
             textEnd = i
             break
     if textEnd == -1:
-        m.die(
+        reporter.die(
             "CSS-maybe autolink (''foo'') was opened, but no closing '' was found within a few lines. Either close your autolink, switch to the <css></css> element if you need the contents to stretch across that many lines, or escape the initial '' as &bs';&bs'; if it wasn't intended at all.",
             lineNum=s.loc(textStart),
         )
@@ -365,7 +377,7 @@ def parseMaybeValue(
     else:
         # Looks like a maybe shorthand, just with an illegal type,
         # so format it nicely and leave it alone.
-        m.die(
+        reporter.die(
             f"Shorthand ''{rawText}'' gives type as '{linkType}', but only “maybe” sub-types are allowed: {config.englishFromList(config.maybeTypes)}.",
             lineNum=s.loc(start),
         )
@@ -393,17 +405,17 @@ def parseMaybeValue(
     el.bsLt = valueName
     if probablyAutolink:
         if "&lt" in text or "&gt" in text:
-            m.die(
+            reporter.die(
                 f"The autolink {s.slice(start, nodeEnd)} is using an escaped < or > in its value; you probably just want to use a literal < and >.",
                 lineNum=s.loc(start),
             )
-            m.say("(See https://speced.github.io/bikeshed/#autolink-limits )")
+            reporter.say("(See https://speced.github.io/bikeshed/#autolink-limits )")
         elif "<<" in text:
-            m.die(
+            reporter.die(
                 f"The autolink {s.slice(start, nodeEnd)} is using << in its value; you probably just want to use a single < and >.",
                 lineNum=s.loc(start),
             )
-            m.say("(See https://speced.github.io/bikeshed/#autolink-limits )")
+            reporter.say("(See https://speced.github.io/bikeshed/#autolink-limits )")
         if linkFor:
             el.bsLinkFor = linkFor
     startTag = StartTag.fromElement(el, s, start, textStart)
@@ -425,7 +437,7 @@ def safeFromDoubleAngles(text: str) -> str:
     return text.replace("<<", "<").replace(">>", ">")
 
 
-def parseCSSPropdesc(s: Stream, start: int) -> ResultT[SafeText | list[ParserNode]]:
+def parseCSSPropdesc(s: Stream, start: int, *, reporter: MessagesState) -> ResultT[SafeText | list[ParserNode]]:
     """Parse a single-quoted CSS property/descriptor autolink (`'prop'`, `'@rule/desc'`, `'--custom'`)."""
     if s[start] != "'":
         return Err(start)
@@ -450,7 +462,7 @@ def parseCSSPropdesc(s: Stream, start: int) -> ResultT[SafeText | list[ParserNod
         if match:
             innerText = match[0]
         else:
-            m.die(
+            reporter.die(
                 f"After macro replacement, couldn't parse a CSS property/descriptor autolink.\n  Original: '{s.slice(innerStart, innerEnd)}'\n  After macros: '{innerText}'",
                 lineNum=s.loc(start),
             )
@@ -463,7 +475,7 @@ def parseCSSPropdesc(s: Stream, start: int) -> ResultT[SafeText | list[ParserNod
         # If you provided a for or type, you almost certainly *meant*
         # this to be a propdesc, and just left off the closing '.
         if linkFor is not None or linkType is not None:
-            m.die(
+            reporter.die(
                 f"It appears that you meant to write a property/descriptor autolink ({s.slice(start, innerEnd)}), but didn't finish it. Close it with a final ', or escape the initial ' character.",
                 lineNum=s.loc(start),
             )
@@ -484,7 +496,7 @@ def parseCSSPropdesc(s: Stream, start: int) -> ResultT[SafeText | list[ParserNod
     elif linkType in ("property", "descriptor"):
         pass
     else:
-        m.die(
+        reporter.die(
             f"Propdesc link '{innerText}' gave its type as '{linkType}', but only 'property' or 'descriptor' is allowed.",
             lineNum=s.loc(start),
         )

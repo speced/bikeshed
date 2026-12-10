@@ -616,7 +616,7 @@ def _parseMarkdownLinkEscapeOrCharRef(s: Stream, start: int) -> ResultT[str]:
     if s.config.markdownEscapes and s[start] == "\\":
         return parseMarkdownEscape(s, start)
     if s[start] == "&":
-        ch, nextI, _ = parseCharRef(s, start, context=CharRefContext.Attr)
+        ch, nextI, _ = parseCharRef(s, start, context=CharRefContext.Attr, reporter=m.getState())
         if ch is not None:
             return Ok(ch.text if isinstance(ch, SafeText) else ch, nextI)
     return Err(start)

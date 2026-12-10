@@ -289,7 +289,8 @@ def handleProfileCli(options: argparse.Namespace, extras: list[str], cliMain: t.
         return
 
     # Print terminal report
-    if not m.state.silent and m.state.printOn != "nothing":
+    msgState = m.getState()
+    if not msgState.silent and msgState.printOn != "nothing":
         printTerminalReport(
             analysis=analysis,
             sortBy=getattr(options, "sortBy", "cumtime"),

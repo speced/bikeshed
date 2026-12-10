@@ -188,7 +188,7 @@ def parseAnything(s: Stream, start: int, experimental: bool = False) -> ResultT[
 
 def _parseCharRefNode(s: Stream, start: int) -> OkT[RawText | SafeText]:
     """Parse a character reference at `start`, returning a normalized `RawText` or fallback `SafeText`."""
-    ch, i, _ = html.parseCharRef(s, start, context=html.CharRefContext.NonAttr)
+    ch, i, _ = html.parseCharRef(s, start, context=html.CharRefContext.NonAttr, reporter=m.getState())
     if ch is not None:
         if isinstance(ch, str):
             return Ok(RawText.fromStream(s, start, i, f"&#{ord(ch)};"), i)
@@ -270,7 +270,7 @@ def parseNode(
                         lineNum=s.loc(start),
                     )
                     return Ok(SafeText.fromStream(s, start, start + 2), start + 2)
-                prodRes = css.parseCSSProduction(s, start)
+                prodRes = css.parseCSSProduction(s, start, reporter=m.getState())
                 if isOk(prodRes):
                     return prodRes
         elif nextCh == "{" and cfg.markup and not inOpaque:
@@ -305,12 +305,18 @@ def parseNode(
                 return Ok(RawText.fromStream(s, start, i), i)
             if start + 1 < length and chars[start + 1] == "'" and (start == 0 or chars[start - 1] != "="):
                 # Avoid treating empty single-quoted HTML attributes like `attr=''` as a CSS maybe autolink.
-                maybeRes = css.parseCSSMaybe(s, start, generateResults, generateExperimentalNodes)
+                maybeRes = css.parseCSSMaybe(
+                    s,
+                    start,
+                    generateResults,
+                    generateExperimentalNodes,
+                    reporter=m.getState(),
+                )
                 if isOk(maybeRes):
                     return maybeRes
                 return Err(start)
             inA = s.openEls.inTagContext("a")
-            propdescRes = css.parseCSSPropdesc(s, start)
+            propdescRes = css.parseCSSPropdesc(s, start, reporter=m.getState())
             if isOk(propdescRes):
                 if inA:
                     _dieAutolinkInA("a CSS property autolink ('foo')", s, start)
@@ -491,10 +497,10 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
     i = start + 1
     nextCh = s.chars[i] if i < s.length else ""
     if nextCh == "!":
-        dtRes = html.parseDoctype(s, start)
+        dtRes = html.parseDoctype(s, start, reporter=m.getState())
         if isOk(dtRes):
             return dtRes
-        commentRes = html.parseComment(s, start)
+        commentRes = html.parseComment(s, start, reporter=m.getState())
         if isOk(commentRes):
             return commentRes
         return Err(start)
@@ -505,7 +511,7 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
         return Err(start)
 
     if nextCh == "/":
-        endTag, i, _ = html.parseEndTag(s, start)
+        endTag, i, _ = html.parseEndTag(s, start, reporter=m.getState())
         if endTag is not None:
             if not s.config.rawHtml and endTag.tag == "l":
                 # Should have been caught by parseLToEnd().
@@ -514,14 +520,19 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
             return Ok(endTag, i)
         return Err(start)
 
-    startTag, i, _ = html.parseStartTag(s, start, parseRepoLink=autolinks.parseRepositoryLink)
+    startTag, i, _ = html.parseStartTag(
+        s,
+        start,
+        parseRepoLink=autolinks.parseRepositoryLink,
+        reporter=m.getState(),
+    )
     if startTag is not None:
         if isinstance(startTag, (SelfClosedTag, list)):
             return Ok(startTag, i)
         tag = startTag.tag
         if s.config.rawHtml:
             if tag in elements.RAW_ELEMENTS:
-                text, i, _ = html.parseRawElementToEnd(s, i, tag)
+                text, i, _ = html.parseRawElementToEnd(s, i, tag, reporter=m.getState())
                 return Ok(RawElement.fromStream(s, start, i, startTag, text), i)
             return Ok(startTag, i)
         if tag not in SPECIAL_START_TAGS:
@@ -540,7 +551,7 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
         el: ParserNode | None
         if tag == "title" and not s.openEls.inTagContext("svg"):
             # Stash the HTML `<title>` text in an attribute so later pipeline stages can inspect it cleanly.
-            text, endI, _ = html.parseTitleToEnd(s, i)
+            text, endI, _ = html.parseTitleToEnd(s, i, reporter=m.getState())
             if text is not None:
                 startTag.setAttr("bs-title-contents", text)
                 el = RawElement.fromStream(s, start, endI, startTag, "")
@@ -569,7 +580,7 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
                 return Ok(rawText, endI)
         elif tag == "pre":
             if blockType := shortcuts.isDatablock(startTag, s.loc(i)):
-                text, i, _ = html.parseDatablockPreToEnd(s, i)
+                text, i, _ = html.parseDatablockPreToEnd(s, i, reporter=m.getState())
                 if text is None:
                     return Err(start)
                 if startTag.hasAttr("bs-macros"):
@@ -580,7 +591,7 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
             else:
                 return Ok(startTag, i)
         elif tag in ("script", "style"):
-            text, i, _ = html.parseRawElementToEnd(s, i, tag)
+            text, i, _ = html.parseRawElementToEnd(s, i, tag, reporter=m.getState())
             if startTag.hasAttr("bs-macros"):
                 text = macros.replaceMacrosInText(
                     text,
@@ -597,7 +608,7 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
             startTag.setTag("pre")
             startTag.setAttr("bs-was-xmp", "")
             bodyStart = i
-            text, i, _ = html.parseRawElementToEnd(s, i, "xmp")
+            text, i, _ = html.parseRawElementToEnd(s, i, "xmp", reporter=m.getState())
             hasMacros = startTag.hasAttr("bs-macros")
             if hasMacros:
                 text = macros.replaceMacrosInText(text, s, start, context="<xmp> contents")
@@ -640,11 +651,11 @@ def parseLToEnd(s: Stream, start: int, lTag: StartTag) -> ResultT[ParserNode | l
     # First, parse an autolink
     nodes: ParserNode | list[ParserNode] | None
     if first2 == "''":
-        nodes, i, _ = css.parseCSSMaybe(s, start, generateResults, generateExperimentalNodes)
+        nodes, i, _ = css.parseCSSMaybe(s, start, generateResults, generateExperimentalNodes, reporter=m.getState())
     elif first1 == "'":
-        nodes, i, _ = css.parseCSSPropdesc(s, start)
+        nodes, i, _ = css.parseCSSPropdesc(s, start, reporter=m.getState())
     elif first2 == "<<":
-        nodes, i, _ = css.parseCSSProduction(s, start)
+        nodes, i, _ = css.parseCSSProduction(s, start, reporter=m.getState())
     elif first2 == "[=":
         nodes, i, _ = autolinks.parseAutolinkDfn(s, start, generateResults)
     elif first2 == "[$":
@@ -668,7 +679,7 @@ def parseLToEnd(s: Stream, start: int, lTag: StartTag) -> ResultT[ParserNode | l
     assert isinstance(nodes, list)
 
     # Then, parse a </l>
-    endTag, i, _ = html.parseEndTag(s, i)
+    endTag, i, _ = html.parseEndTag(s, i, reporter=m.getState())
     if endTag is None:
         m.die("<l> element had unrecognized syntax after the autolink", lineNum=s.loc(i))
         return Err(start)

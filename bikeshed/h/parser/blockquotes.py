@@ -101,7 +101,7 @@ def bqLineAllowsLazyContinuation(
         pos = skipHws(chars, pos + 1, lineEnd)
     if pos >= lineEnd:
         return False
-    afterComment = html.trySkipCommentOrDoctypeAt(s, pos, peekOnly=True)
+    afterComment = html.trySkipCommentOrDoctypeAt(s, pos)
     # Only single-line comments/doctypes are transparent (multi-line ones advance past `nextLinePos(lineEnd)`).
     if afterComment is not None and afterComment == nextLinePos(lineEnd, s.length):
         return None
@@ -233,13 +233,11 @@ def parseBlockquote(
 
         # Handle comment-only lines without `>` inside a blockquote: preserve their line count
         # if the blockquote continues afterward, otherwise stop before them.
-        if chars[curCStart] != ">" and (
-            afterComment := html.trySkipCommentOrDoctypeLine(s, curLineStart, peekOnly=True)
-        ):
+        if chars[curCStart] != ">" and (afterComment := html.trySkipCommentOrDoctypeLine(s, curLineStart)):
             # Peek past consecutive comment-only lines to see if the blockquote continues.
             peekI = afterComment
             while peekI < length:
-                if (nextC := html.trySkipCommentOrDoctypeLine(s, peekI, peekOnly=True)) is not None:
+                if (nextC := html.trySkipCommentOrDoctypeLine(s, peekI)) is not None:
                     peekI = nextC
                     continue
                 break
@@ -266,7 +264,7 @@ def parseBlockquote(
             while curCommentI < peekI:
                 if indentChecker is not None:
                     indentChecker.checkLine(s, curCommentI)
-                nextCommentI = html.trySkipCommentOrDoctypeLine(s, curCommentI, peekOnly=True)
+                nextCommentI = html.trySkipCommentOrDoctypeLine(s, curCommentI)
                 assert nextCommentI is not None
                 # Preserve exact physical lines of the comment so child stream line numbers stay 1:1.
                 commentSlice = chars[curCommentI:nextCommentI]

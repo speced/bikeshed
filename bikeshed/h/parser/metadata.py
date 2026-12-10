@@ -104,7 +104,7 @@ def extractMetadata(text: str, config: ParseConfig | None = None) -> ExtractedMe
 
             if tag is None:
                 if chars.startswith("<!--", pos):
-                    comment, nextI, _ = html.parseComment(s, pos)
+                    comment, nextI, _ = html.parseComment(s, pos, reporter=m.getState())
                     i = nextI if comment is not None else match.end()
                 else:
                     fenceStart = pos
@@ -129,7 +129,7 @@ def extractMetadata(text: str, config: ParseConfig | None = None) -> ExtractedMe
                 i = match.end("tag")
                 continue
 
-            startTag, tagEnd, _ = html.parseStartTag(s, pos)
+            startTag, tagEnd, _ = html.parseStartTag(s, pos, reporter=m.getState())
             if not isinstance(startTag, StartTag):
                 i = tagEnd if startTag is not None else match.end("tag")
                 continue
@@ -146,9 +146,9 @@ def extractMetadata(text: str, config: ParseConfig | None = None) -> ExtractedMe
                     continue
 
             if tagLower in elements.RAW_ELEMENTS:
-                _, i, _ = html.parseRawElementToEnd(s, tagEnd, tagLower)
+                _, i, _ = html.parseRawElementToEnd(s, tagEnd, tagLower, reporter=m.getState())
             elif tagLower == "pre" and shortcuts.isDatablock(startTag, s.loc(tagEnd)):
-                _, nextI, _ = html.parseDatablockPreToEnd(s, tagEnd)
+                _, nextI, _ = html.parseDatablockPreToEnd(s, tagEnd, reporter=m.getState())
                 i = nextI if nextI > tagEnd else tagEnd
             else:
                 i = tagEnd

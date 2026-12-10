@@ -76,7 +76,7 @@ def printTerminalReport(
     calleesFunc: str | None = None,
 ) -> None:
     """Print a formatted terminal summary of pipeline phases, bottleneck functions, and caller/callee details."""
-    asciiOnly = m.state.asciiOnly
+    asciiOnly = m.getState().asciiOnly
     dividerChar = "=" if asciiOnly else "━"
     subDivider = "-" if asciiOnly else "─"
 
