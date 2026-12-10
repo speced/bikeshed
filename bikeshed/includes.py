@@ -88,7 +88,7 @@ def handleBikeshedInclude(el: t.ElementT, doc: t.SpecT) -> None:
     # can't use just path, because they're relative; including "foo/bar.txt" might use "foo/bar.txt" further nested
     # can't use just content, because then you can't do the same thing twice.
     # combined does a good job unless you purposely pervert it
-    hash = hashlib.md5((path + content).encode("ascii", "xmlcharrefreplace")).hexdigest()
+    hash = hashlib.md5((path + content).encode("utf-8")).hexdigest()
     if hashAttr := el.get("bs-hash"):
         # This came from another included file, check if it's a loop-include
         if hash in hashAttr:

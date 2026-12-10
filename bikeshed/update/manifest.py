@@ -244,7 +244,7 @@ def keyManifest(entry: tuple[str, t.Any]) -> tuple[int, int | str, str]:
 def hashFile(fh: t.TextIO) -> str:
     import hashlib  # noqa: PLC0415
 
-    return hashlib.md5(fh.read().encode("ascii", "xmlcharrefreplace")).hexdigest()
+    return hashlib.md5(fh.read().encode("utf-8")).hexdigest()
 
 
 def getDatafilePaths(basePath: str) -> t.Generator[tuple[str, str], None, None]:
