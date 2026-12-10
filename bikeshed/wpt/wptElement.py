@@ -159,15 +159,7 @@ def processWptElements(doc: t.SpecT) -> None:
         elif not pathPrefix:
             testSuiteUrl = guessTestSuiteUrl(seenTestNames)
         if testSuiteUrl:
-            doc.md.otherMetadata.setdefault("Test Suite", []).append(
-                h.E.dd(
-                    {"class": "wpt-overview"},
-                    h.E.a(
-                        {"href": testSuiteUrl},
-                        testSuiteUrl,
-                    ),
-                ),
-            )
+            doc.md.wptTestSuiteUrl = testSuiteUrl
 
     if doc.md.wptDisplay != "none":
         if atLeastOneElement:

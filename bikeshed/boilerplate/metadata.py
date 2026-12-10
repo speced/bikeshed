@@ -211,18 +211,20 @@ def addSpecMetadataSection(doc: t.SpecT) -> None:
     # and upgrade html-text values into real elements
     otherMd: dict[str, list[MetadataValueT]] = {}
     for k, vs in doc.md.otherMetadata.items():
-        parsed: list[t.NodeT | None] = []
-        for v in vs:
-            if isinstance(v, str):
-                if v == "":
-                    continue
-                parsed.append(h.E.inline({}, *h.parseBikeshedHTML(doc, v, context=f"!{k} metadata")))
-            else:
-                parsed.append(v)
+        parsed: list[MetadataValueT] = [
+            h.E.inline({}, *h.parseBikeshedHTML(doc, v, context=f"!{k} metadata")) for v in vs if v != ""
+        ]
         if k in md:
             md[k].extend(parsed)
         else:
             otherMd[k] = parsed
+    if doc.md.wptTestSuiteUrl is not None:
+        wptDd = h.E.dd(
+            {"class": "wpt-overview"},
+            h.E.a({"href": doc.md.wptTestSuiteUrl}, doc.md.wptTestSuiteUrl),
+        )
+        target = md if "Test Suite" in md else otherMd
+        target.setdefault("Test Suite", []).append(wptDd)
 
     fillWith("spec-metadata", [htmlFromMd(md, otherMd, doc)], doc=doc)
 

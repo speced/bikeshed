@@ -214,9 +214,10 @@ class MetadataManager:
         self.wptDisplay: str = "none"
         self.wptErrors: str = "minimal"
         self.wptPathPrefix: str | None = None
+        self.wptTestSuiteUrl: str | None = None
         self.imgAutoSize: bool = True
 
-        self.otherMetadata: dict[str, list[t.NodeT]] = {}
+        self.otherMetadata: dict[str, list[str]] = {}
 
         self.explicitAttrs: set[str] = set()
 
