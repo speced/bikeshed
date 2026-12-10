@@ -2,14 +2,50 @@
 
 Notable user-facing changes to Bikeshed are documented here, newest first. To get email notifications for new releases, use GitHub's **Watch → Custom → Releases** setting on this repository (or subscribe to the [releases Atom feed](https://github.com/speced/bikeshed/releases.atom)).
 
-Historical entries through 8.0.3 were imported from [issue #1773](https://github.com/speced/bikeshed/issues/1773) using release commit dates from `semver.txt` / `bikeshed/semver.txt` (and comment dates where no separate bump commit existed).
-
 ## Unreleased
+
+### Breaking Changes
+
+* **Mutable data and caches moved out of the install directory.** Downloaded spec data now lives in your platform's user data directory, namespaced by schema version (`v2`, override with `BIKESHED_DATA_DIR`), and caches like `github-issues.json` live in the platform cache directory (`BIKESHED_CACHE_DIR`). Read-only installs (such as Nix) now work out of the box.
+* **Versioned GitHub Releases data channel (`data-v2`).** `bikeshed update` now fetches `manifest.kdl` and a single `data-v2.tar.gz` tarball from `speced/bikeshed-data` releases instead of downloading individual raw files from `main`. Updates are much faster, and retired or incompatible channels exit cleanly with an upgrade notice instead of falling back to a full upstream rebuild. (Older `<= 8.0.3` installs continue using the legacy `data/` directory.) The upshot of this *should* be that nothing visibly changes (except hopefully the speed of `bikeshed update`), which is an improvement over the current behavior of "any schema changes will probably break a lot of people in confusing ways".
+* **Legacy Pygments highlighter removed.** Dropped the `Pygments` dependency and server-side fallback; syntax highlighting now uses only bundled or local TextMate grammars. I support a *lot* of languages now (definitely every one used in my real-specs regression tests), but if you're now hitting errors from an unrecognized grammar, let me know and we can add it.
+* **`bs-extensions.include` hooks and arbitrary code execution removed.** Dropped `BSPrepTR()`, `BSPublishAdditionalFiles()`, `--allow-execute`, and the `exec`-based `bikeshed debug --print` / `--print-json` flags. Extra files and path rewrites for `bikeshed echidna` are now declared with repeatable `Publish File` metadata (e.g. `Publish File: ../default.css default.css`).
+* **One-time change to auto-generated hash IDs.** Generated hash IDs (like `example-*`) are now hashed from the normalized UTF-8 raw inner source slice rather than serialized output. Most existing hash IDs will shift once on upgrade, in exchange for staying stable across future serializer changes. (I've accidentally changed these several times in the past due to Bikeshed altering how it deals with parsing/etc, which kinda invalidates the purpose of having a stable hash; this final change should be the last time it happens since we're now using the exact source text, just with a minor bit of normalization to make it robust to linewrapping/indent changes.)
+* **Other removals and stricter behavior:**
+  * Migrated Bikeshed's KDL files and parsers (`doctypes.kdl`, `*.bsfont`, `manifest.kdl`) to KDL 2.
+  * Removed the unused `Inline Tag Command` metadata key.
+  * Macros are now strictly recognized as uppercase. (Unlikely to actually affect you; at most, it might skip some things that previously got erroneously recognized as macros.)
+  * Duplicate diagnostics are no longer silently deduplicated by exact message text, so genuinely repeated errors may now appear. (But I've fixed all the spots I could find that actually caused this; that means I'm really interested in any remaining instances!)
+  * Tightened several Markdown and WebIDL edge cases (ASCII-only ordered list markers, fenced code blocks only closing when the rest of the line is empty, nameless WebIDL stringifiers requiring a manual definition, trailing tokens in WebIDL argument lists rejected).
+  * Unnamed `stringifier;` in WebIDL interfaces now *demands* a `<dfn for=YourInterface dfn>stringification behavior</dfn>` in the spec. (This was always intended to happen, I just screwed up the check to actually trigger it.)
+
+### New Features
+
+* **Per-user config directory.** Store shared bibliographies, boilerplates, and other overrides in your platform's Bikeshed config directory (override with `BIKESHED_CONFIG_DIR`, or bypass with `--no-config`) instead of keeping copies beside each spec. (The existing "just put it next to your spec" still works, but using the config folder lets you stay more organized and reuse them across several specs without having to duplicate them).
+* **Translation support (`gettext`).** Finished GNU `gettext` localization for Bikeshed-generated document strings, plus the `bikeshed translate` CLI command. I don't actually *have* any translations yet, but help requested! See CONTRIBUTING.md for details.
+* **`<bs-macro>` element** for block-level macros, so you get proper parsing behavior when a macro represents a block-level element (or sequence of them). You can also provide fallback content inside the element, for if the macro isn't defined.
+* **`Reset Metadata` key** to clear previously layered metadata values, rather than merging with the lower layers.
+* **HTML comments** are now supported inside metadata blocks.
+* **New built-in highlighting grammars** for Bikeshed, GLSL, DTD, and Gettext PO/POT.
+* **Railroad diagrams** now delegate to `railroad-diagrams` 4.0.0 (an independent package of mine, which previous I just hand-copied between the projects), adding a KDL input syntax alongside Bikeshed's existing diagram syntax.
+
+### Notable Improvements
+
+* **Major speedups.** Several complex refactors that let me squeeze another huge perf jump out:
+	* Finally merged all my parsing passes into Bikeshed's native parser - HTML, Markdown, adn Bikeshed-isms are all now handled in a single pass, without having to stringify and re-parse multiple times. This also let me handle many things more correctly - I think Markdown blockquotes *finally* work reasonably well.
+	* Switched from an lxml dom to a bespoke Python element tree, letting me hard-optimize caching and querying to avoid virtually all tree walks in the codebase.
+	* Switched WebIDL parsing to a bespoke parser that emits the element tree straight from the webidl AST.
+	* Autolink lookup was optimized to do lookups against a single `anchors.data` datafile, pre-indexed with some complicated wizardry so I can just pull out the exact slices I need to actually parse. (Similarly with the related `fors` and `methods` files.)
+	* `doctypes.kdl` is cached into a JSON form, allowing me to skip loading KDL at all during startup. A bunch of other heavy dependencies were also shifted to lazy-loading, so you don't pay for them unless you actually use them.
+	* The couple of features that look at the git/hg repo you're working from have been improved to just walk the filetree directly, rather than shelling out to the tools. (Technically slightly more fragile, but *way* faster, and dependable in practice.)
+* **More accurate line numbers** (due to the integrated parsers): WebIDL diagnostics, CDDL errors, and computed-metadata macro expansion.
+* **Proper CommonMark blockquotes** (including lazy continuation lines) and cleaner list auto-closing behavior.
+* **Unescaped Unicode in JSON output** (`ensure_ascii=False`). More of a readability issue, but it means a lot less hard-to-read escapes in the JSON blobs embedded in your specs.
 
 ## 8.0.3 - 2026-11-20
 
 * One kajillion more highlighting languages.
-* A bunch of attributes that Bikeshed previously handled as `data-*` (and sometimes accidentally leaked into the output document) are now properly categorized as `bs-*` (which are auto-removed by the serializer). This shoudn't have broken anything; any attribute *intended* to be used in the output document, was retained, but please let me know if I made a mistake.
+* A bunch of attributes that Bikeshed previously handled as `data-*` (and sometimes accidentally leaked into the output document) are now properly categorized as `bs-*` (which are auto-removed by the serializer). This shoudn't have broken anything; any attribute *intended* to be used in the output document was retained, but please let me know if I made a mistake.
 
 ## 8.0.2 - 2026-11-18
 
