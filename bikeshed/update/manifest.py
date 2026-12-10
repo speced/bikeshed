@@ -16,6 +16,7 @@ if t.TYPE_CHECKING:
 # Every manifest format is guaranteed to carry `version`, so parsers always extract
 # and check it first and bail immediately if a file's version exceeds `maxVersion`.
 CURRENT_VERSION: t.Final[int] = config.DATA_FORMAT_VERSION
+MANIFEST_FILENAME: t.Final[str] = "manifest.kdl"
 
 
 class UnsupportedManifestVersionError(ValueError):
@@ -225,7 +226,7 @@ class Manifest:
 
     def save(self, path: str) -> None:
         os.makedirs(path, exist_ok=True)
-        with open(os.path.join(path, "manifest.txt"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(path, MANIFEST_FILENAME), "w", encoding="utf-8") as fh:
             fh.write(str(self))
 
     def hasError(self) -> bool:

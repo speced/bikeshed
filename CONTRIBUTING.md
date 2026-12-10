@@ -112,16 +112,16 @@ Each `channel` pins an exact `bikeshed` release and expected manifest version so
 
 ```kdl
 channel "data" manifest="data/manifest.txt" package="bikeshed==8.0.3" version=1 overlaySource=#true
-channel "data-v2" manifest="data-v2/manifest.txt" package="bikeshed==9.0.0" version=2
+channel "data-v2" manifest="data-v2/manifest.kdl" package="bikeshed==9.0.0" version=2
 ```
 
 * **Canonical static lists:** Hand-edited `languages.json` and `link-defaults.infotree` live under `source/` in `speced/bikeshed-data` (PR changes there, not under `bikeshed/spec-data/readonly/`).
 * **Ordinary Bikeshed releases (no schema or updater changes):** No changes needed in either companion repo.
 * **Non-breaking updater bugfix:** Publish the Bikeshed release, then bump `package="bikeshed==<version>"` on the matching channel line in `bikeshed-data/channels.kdl`.
 * **Breaking `spec-data` schema change (`vN`):**
-    1. Bump `DATA_FORMAT_VERSION` in `bikeshed/config/main.py` (which updates `Manifest.CURRENT_VERSION`, the remote `data-v<N>/` URL, and the local writable `spec-data/v<N>` directory) and `version=<N>` in `bikeshed/spec-data/readonly/manifest.txt`.
+    1. Bump `DATA_FORMAT_VERSION` in `bikeshed/config/main.py` (which updates `Manifest.CURRENT_VERSION`, the remote `data-v<N>/` URL, and the local writable `spec-data/v<N>` directory) and `version=<N>` in `bikeshed/spec-data/readonly/manifest.kdl`.
     2. Publish the Bikeshed release to PyPI.
-    3. Append a `channel "data-v<N>" manifest="data-v<N>/manifest.txt" package="bikeshed==<version>" version=<N>` line to `bikeshed-data/channels.kdl` and let the scheduled `update` workflow run (or trigger it via `workflow_dispatch`) to create and seed `data-v<N>/`.
+    3. Append a `channel "data-v<N>" manifest="data-v<N>/manifest.kdl" package="bikeshed==<version>" version=<N>` line to `bikeshed-data/channels.kdl` and let the scheduled `update` workflow run (or trigger it via `workflow_dispatch`) to create and seed `data-v<N>/`.
         *(To avoid a brief 404 window right after publishing, you can seed `data-v<N>/` beforehand from an editable install with `python update.py --dir data-v<N> --expected-version <N>` in `bikeshed-data`.)*
 * **Breaking boilerplate change (`boilerplate-vN/`):**
     1. Make a new `boilerplate-vN/` directory in `speced/bikeshed-boilerplate` and with the changed file structure.

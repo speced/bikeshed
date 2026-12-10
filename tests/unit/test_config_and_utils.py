@@ -523,7 +523,7 @@ org "W3C" {
             "bikeshed/fonts/smallblocks.bsfont",
             "bikeshed/fonts/bigblocks.bsfont",
             "bikeshed/spec-data/readonly/boilerplate/doctypes.kdl",
-            "bikeshed/spec-data/readonly/manifest.txt",
+            "bikeshed/spec-data/readonly/manifest.kdl",
             "tests/metadata.kdl",
         ):
             fullPath = os.path.join(repoRoot, relPath)
@@ -828,8 +828,8 @@ class TestPlatformPathsAndReadonly(unittest.TestCase):
         ):
             with mock.patch.dict(os.environ, {}, clear=True):
                 self.assertEqual(
-                    config.dataPath("manifest.txt"),
-                    f"/home/alice/.local/share/bikeshed/spec-data/{ver}/manifest.txt",
+                    config.dataPath("manifest.kdl"),
+                    f"/home/alice/.local/share/bikeshed/spec-data/{ver}/manifest.kdl",
                 )
                 self.assertEqual(
                     config.cachePath("github-issues.json"),
@@ -909,12 +909,12 @@ class TestPlatformPathsAndReadonly(unittest.TestCase):
                     os.path.join(customCache, "github-issues.json"),
                 )
                 self.assertEqual(
-                    retrieve.DataFileRequester(fileType="latest").path("manifest.txt"),
-                    os.path.join(customData, "manifest.txt"),
+                    retrieve.DataFileRequester(fileType="latest").path("manifest.kdl"),
+                    os.path.join(customData, "manifest.kdl"),
                 )
                 self.assertEqual(
-                    retrieve.DataFileRequester(fileType="readonly").path("manifest.txt"),
-                    config.readonlyDataPath("manifest.txt"),
+                    retrieve.DataFileRequester(fileType="readonly").path("manifest.kdl"),
+                    config.readonlyDataPath("manifest.kdl"),
                 )
 
     def test_boilerplate_retrieval_falls_back_to_readonly_when_data_dir_empty(self) -> None:

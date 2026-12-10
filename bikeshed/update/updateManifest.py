@@ -17,7 +17,13 @@ from .. import messages as m
 from .. import t
 from ..bsresult import Err, Ok, Result, isErr, isOk
 from ..refs import index as refIndex
-from .manifest import CURRENT_VERSION, ChannelIncompatibleError, Manifest, UnsupportedManifestVersionError
+from .manifest import (
+    CURRENT_VERSION,
+    MANIFEST_FILENAME,
+    ChannelIncompatibleError,
+    Manifest,
+    UnsupportedManifestVersionError,
+)
 from .mode import UpdateMode
 
 # Manifest creation relies on these data structures.
@@ -76,7 +82,7 @@ def updateByManifest(path: str, dryRun: bool = False, updateMode: UpdateMode = U
     m.say("Gathering local manifest data...")
     # Get the last-update time from the local manifest
     try:
-        with open(os.path.join(path, "manifest.txt"), encoding="utf-8") as fh:
+        with open(os.path.join(path, MANIFEST_FILENAME), encoding="utf-8") as fh:
             oldManifest = Manifest.fromString(fh.read())
     except (OSError, ValueError) as e:
         oldManifest = None
@@ -97,7 +103,7 @@ def updateByManifest(path: str, dryRun: bool = False, updateMode: UpdateMode = U
 
     m.say("Fetching remote manifest data...")
     try:
-        response = requests.get(ghPrefix + "manifest.txt", timeout=5)
+        response = requests.get(ghPrefix + MANIFEST_FILENAME, timeout=5)
         if response.status_code in (404, 410):
             msg = (
                 f"Data channel v{CURRENT_VERSION} is unavailable (HTTP {response.status_code}). Please update Bikeshed."
@@ -185,7 +191,7 @@ def updateByManifest(path: str, dryRun: bool = False, updateMode: UpdateMode = U
         for badPath in badPaths:
             newManifest.entries[badPath] = None
         try:
-            with open(os.path.join(path, "manifest.txt"), "w", encoding="utf-8") as fh:
+            with open(os.path.join(path, MANIFEST_FILENAME), "w", encoding="utf-8") as fh:
                 fh.write(str(newManifest))
         except OSError as e:
             m.warn(f"Couldn't save new manifest file.\n{e}")
