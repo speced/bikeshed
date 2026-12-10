@@ -11,6 +11,7 @@ import re
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -1040,6 +1041,10 @@ Inline GitHub Issues: title
         from bikeshed.update.mode import UpdateMode  # noqa: PLC0415
 
         ver = manifestMod.CURRENT_VERSION
+        self.assertEqual(
+            updateManifest.ghPrefix,
+            f"https://github.com/speced/bikeshed-data/releases/download/data-v{ver}/",
+        )
         with self.assertRaises(manifestMod.UnsupportedManifestVersionError):
             manifestMod.Manifest.fromString(f"manifest version={ver + 1} {{\n}}\n")
 
@@ -1109,6 +1114,133 @@ Inline GitHub Issues: title
             ):
                 updateManifest.updateByManifest(tmpdir, dryRun=True, updateMode=UpdateMode.MANIFEST)
             self.assertNotIn("already up-to-date", buf.getvalue())
+
+    def test_manifest_release_archive_update_and_validation(self) -> None:
+        from bikeshed.update import manifest as manifestMod  # noqa: PLC0415
+        from bikeshed.update import updateManifest  # noqa: PLC0415
+        from bikeshed.update.mode import UpdateMode  # noqa: PLC0415
+
+        def makeTarBytes(
+            files: dict[str, bytes],
+            *,
+            extraMembers: t.Sequence[tarfile.TarInfo] = (),
+        ) -> bytes:
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+                for name, data in files.items():
+                    info = tarfile.TarInfo(name=name)
+                    info.size = len(data)
+                    tar.addfile(info, io.BytesIO(data))
+                for extra in extraMembers:
+                    tar.addfile(extra)
+            return buf.getvalue()
+
+        def makeFakeGet(manifestText: str, archiveBytes: bytes, calls: list[str]) -> t.Callable[..., mock.Mock]:
+            def fakeGet(url: str, **_kwargs: t.Any) -> mock.Mock:
+                calls.append(url)
+                resp = mock.Mock(status_code=200)
+                if url == updateManifest.ghPrefix + manifestMod.MANIFEST_FILENAME:
+                    resp.text = manifestText
+                    return resp
+                self.assertEqual(url, updateManifest.ghPrefix + updateManifest.ARCHIVE_FILENAME)
+                resp.iter_content.return_value = [archiveBytes]
+                resp.__enter__ = mock.Mock(return_value=resp)
+                resp.__exit__ = mock.Mock(return_value=False)
+                return resp
+
+            return fakeGet
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            remoteDir = os.path.join(tmpdir, "remote")
+            localDir = os.path.join(tmpdir, "local")
+            os.makedirs(os.path.join(remoteDir, "biblio"))
+            os.makedirs(localDir)
+
+            remoteFiles = {
+                "specs.json": b'{"new": true}\n',
+                "languages.json": b'{"en": {}}\n',
+                "biblio/biblio-a.data": b"entry\n",
+            }
+            for rel, data in remoteFiles.items():
+                with open(os.path.join(remoteDir, *rel.split("/")), "wb") as fh:
+                    fh.write(data)
+            remoteManifest = manifestMod.Manifest.fromPath(
+                remoteDir,
+                allowedFiles=updateManifest.KNOWN_FILES,
+                allowedFolders=updateManifest.KNOWN_FOLDERS,
+            )
+            remoteManifest.dt = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+            manifestText = str(remoteManifest)
+
+            # Seed one obsolete file and one already-matching file locally.
+            obsoletePath = os.path.join(localDir, "wpt-tests.txt")
+            with open(obsoletePath, "wb") as fh:
+                fh.write(b"old\n")
+            with open(os.path.join(localDir, "languages.json"), "wb") as fh:
+                fh.write(remoteFiles["languages.json"])
+
+            symlinkInfo = tarfile.TarInfo(name="biblio/link.data")
+            symlinkInfo.type = tarfile.SYMTYPE
+            symlinkInfo.linkname = "/etc/passwd"
+            badArchives = [
+                makeTarBytes({**remoteFiles, "../evil.txt": b"nope"}),
+                makeTarBytes({**remoteFiles, "unexpected.txt": b"nope"}),
+                makeTarBytes(remoteFiles, extraMembers=[symlinkInfo]),
+                makeTarBytes({"specs.json": remoteFiles["specs.json"]}),
+            ]
+            for badBytes in badArchives:
+                calls: list[str] = []
+                buf = io.StringIO()
+                with (
+                    m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+                    mock.patch.object(
+                        updateManifest.requests,
+                        "get",
+                        side_effect=makeFakeGet(manifestText, badBytes, calls),
+                    ),
+                ):
+                    result = updateManifest.updateByManifest(localDir, updateMode=UpdateMode.MANIFEST)
+                self.assertIsNone(result)
+                self.assertTrue(os.path.isfile(obsoletePath))
+                self.assertFalse(os.path.exists(os.path.join(tmpdir, "evil.txt")))
+
+            # Valid archive (including embedded manifest.kdl) updates files, removes obsolete file, and saves manifest.
+            goodBytes = makeTarBytes({**remoteFiles, manifestMod.MANIFEST_FILENAME: manifestText.encode("utf-8")})
+            calls = []
+            buf = io.StringIO()
+            with (
+                m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+                mock.patch.object(
+                    updateManifest.requests,
+                    "get",
+                    side_effect=makeFakeGet(manifestText, goodBytes, calls),
+                ),
+            ):
+                result = updateManifest.updateByManifest(localDir, updateMode=UpdateMode.MANIFEST)
+            self.assertIsNotNone(result)
+            self.assertEqual(len(calls), 2)
+            self.assertFalse(os.path.exists(obsoletePath))
+            with open(os.path.join(localDir, "specs.json"), "rb") as fh:
+                self.assertEqual(fh.read(), remoteFiles["specs.json"])
+            with open(os.path.join(localDir, "biblio", "biblio-a.data"), "rb") as fh:
+                self.assertEqual(fh.read(), remoteFiles["biblio/biblio-a.data"])
+            self.assertTrue(os.path.isfile(os.path.join(localDir, manifestMod.MANIFEST_FILENAME)))
+
+            # Newer manifest timestamp with identical file hashes skips downloading the tarball.
+            remoteManifest.dt = datetime(2026, 12, 10, 12, 15, tzinfo=timezone.utc)
+            calls = []
+            buf = io.StringIO()
+            with (
+                m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+                mock.patch.object(
+                    updateManifest.requests,
+                    "get",
+                    side_effect=makeFakeGet(str(remoteManifest), goodBytes, calls),
+                ),
+            ):
+                result = updateManifest.updateByManifest(localDir, updateMode=UpdateMode.MANIFEST)
+            self.assertIsNotNone(result)
+            self.assertEqual(calls, [updateManifest.ghPrefix + manifestMod.MANIFEST_FILENAME])
 
     def test_user_config_directory_loading_precedence_and_opt_out(self) -> None:
         from bikeshed import Spec  # noqa: PLC0415

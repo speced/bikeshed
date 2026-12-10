@@ -12,7 +12,7 @@ All other entries directly under `bikeshed/spec-data/` are gitignored (legacy ed
 
 ## Contents & Provenance of `readonly/`
 
-Normal `bikeshed update` runs sync preprocessed files from the versioned channel `https://raw.githubusercontent.com/speced/bikeshed-data/main/data-v<N>/` (currently `data-v2/`) via [`updateManifest.py`](../update/updateManifest.py). Passing `--skip-manifest` regenerates them directly from upstream:
+Normal `bikeshed update` runs sync preprocessed files from the rolling GitHub Release `https://github.com/speced/bikeshed-data/releases/download/data-v<N>/` (currently `data-v2`) via [`updateManifest.py`](../update/updateManifest.py). Passing `--skip-manifest` regenerates them directly from upstream:
 
 | Path | Role | Source / Maintainer |
 | --- | --- | --- |

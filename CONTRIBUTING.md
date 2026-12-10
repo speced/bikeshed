@@ -107,27 +107,29 @@ or similar environment isolation tools.)
 Data and Boilerplate Channels
 -----------------------------
 
-Both [`speced/bikeshed-data`](https://github.com/speced/bikeshed-data) and [`speced/bikeshed-boilerplate`](https://github.com/speced/bikeshed-boilerplate) serve versioned directories driven by a `channels.kdl` file in their respective repositories.
+Both [`speced/bikeshed-data`](https://github.com/speced/bikeshed-data) and [`speced/bikeshed-boilerplate`](https://github.com/speced/bikeshed-boilerplate) serve versioned channels driven by a `channels.kdl` file in their respective repositories.
+In `speced/bikeshed-data`, legacy v1 (`data/`) remains git-committed (`mode="git"`, the default), while v2+ channels publish `manifest.kdl` and `data-v<N>.tar.gz` as rolling GitHub Releases (`mode="release"`) alongside prerelease timestamped snapshots retained for `retainDays` days (default `30`, plus we permanently retain the first snapshot of each month as a historical archive).
 Each `channel` pins an exact `bikeshed` release and expected manifest version so new releases cannot accidentally break older installs:
 
 ```kdl
 channel "data" manifest="data/manifest.txt" package="bikeshed==8.0.3" version=1 overlaySource=#true
-channel "data-v2" manifest="data-v2/manifest.kdl" package="bikeshed==9.0.0" version=2
+channel "data-v2" manifest="manifest.kdl" package="bikeshed==9.0.0" version=2 mode="release" retainDays=30
 ```
 
 * **Canonical static lists:** Hand-edited `languages.json` and `link-defaults.infotree` live under `source/` in `speced/bikeshed-data` (PR changes there, not under `bikeshed/spec-data/readonly/`).
 * **Ordinary Bikeshed releases (no schema or updater changes):** No changes needed in either companion repo.
 * **Non-breaking updater bugfix:** Publish the Bikeshed release, then bump `package="bikeshed==<version>"` on the matching channel line in `bikeshed-data/channels.kdl`.
 * **Breaking `spec-data` schema change (`vN`):**
-    1. Bump `DATA_FORMAT_VERSION` in `bikeshed/config/main.py` (which updates `Manifest.CURRENT_VERSION`, the remote `data-v<N>/` URL, and the local writable `spec-data/v<N>` directory) and `version=<N>` in `bikeshed/spec-data/readonly/manifest.kdl`.
+    1. Bump `DATA_FORMAT_VERSION` in `bikeshed/config/main.py` (which updates `Manifest.CURRENT_VERSION`, the remote `releases/download/data-v<N>/` URL, and the local writable `spec-data/v<N>` directory) and `version=<N>` in `bikeshed/spec-data/readonly/manifest.kdl`.
     2. Publish the Bikeshed release to PyPI.
-    3. Append a `channel "data-v<N>" manifest="data-v<N>/manifest.kdl" package="bikeshed==<version>" version=<N>` line to `bikeshed-data/channels.kdl` and let the scheduled `update` workflow run (or trigger it via `workflow_dispatch`) to create and seed `data-v<N>/`.
-        *(To avoid a brief 404 window right after publishing, you can seed `data-v<N>/` beforehand from an editable install with `python update.py --dir data-v<N> --expected-version <N>` in `bikeshed-data`.)*
+    3. Append a `channel "data-v<N>" manifest="manifest.kdl" package="bikeshed==<version>" version=<N> mode="release" retainDays=30` line to `bikeshed-data/channels.kdl` and let the scheduled `update` workflow run (or trigger it via `workflow_dispatch`) to create and seed the `data-v<N>` release.
+        *(To avoid a brief 404 window right after publishing, you can seed the `data-v<N>` release beforehand from an editable install with `python update.py --dir data-v<N> --expected-version <N> --mode release` in `bikeshed-data`.)*
 * **Breaking boilerplate change (`boilerplate-vN/`):**
     1. Make a new `boilerplate-vN/` directory in `speced/bikeshed-boilerplate` and with the changed file structure.
     2. Add a corresponding `channel` entry pinned to the supporting Bikeshed release in `bikeshed-boilerplate/channels.kdl` and merge the generated manifest PR.
         *(Note: `Manifest.fromPath()` stamps Bikeshed's `DATA_FORMAT_VERSION`; if it differs from `BOILERPLATE_VERSION`, pass the manifest version explicitly.)*
     3. Bump `BOILERPLATE_VERSION` in `bikeshed/update/updateBoilerplates.py`, release Bikeshed, and update the pinned `package` on the matching `bikeshed-data/channels.kdl` channel so it pulls the new boilerplate version.
-* **Sunsetting an old channel:** Remove its line from `channels.kdl` and either replace its manifest with a stub (`manifest version=<N> sunset="Please upgrade Bikeshed." {}`) or delete the directory.
+* **Reverting a bad data release:** Download `data-v<N>.tar.gz` and `manifest.kdl` from an earlier timestamped prerelease snapshot and re-upload them (tarball first) with `gh release upload data-v<N> ... --clobber` (disable the workflow or fix the root cause so the next scheduled run doesn't overwrite it).
+* **Sunsetting an old channel:** Remove its line from `channels.kdl` and either replace its manifest (file on `main` for git channels, or the rolling release's `manifest.kdl` asset for release channels) with a stub (`manifest version=<N> sunset="Please upgrade Bikeshed." {}`) or delete the directory/release.
     Clients on Bikeshed v9+ exit cleanly with the upgrade notice without falling back to manual upstream updates.
 

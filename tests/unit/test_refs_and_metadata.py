@@ -4,6 +4,7 @@ import datetime
 import io
 import json
 import os
+import tarfile
 import tempfile
 import unittest
 from collections import defaultdict
@@ -783,21 +784,27 @@ class TestRefSourceAndAnchorGroup(unittest.TestCase):
                 allowedFolders=updateManifest.KNOWN_FOLDERS,
             )
 
-            async def fakeUpdateFiles(localPrefix: str, newPaths: list[str]) -> tuple[list[str], list[str]]:
-                good: list[str] = []
-                for rel in newPaths:
-                    dst = updateManifest.localizePath(localPrefix, rel)
-                    with open(dst, "w", encoding="utf-8") as fh:
-                        fh.write(remotePayloads[rel])
-                    good.append(dst)
-                return good, []
+            archiveBuf = io.BytesIO()
+            with tarfile.open(fileobj=archiveBuf, mode="w:gz") as tar:
+                for rel, content in remotePayloads.items():
+                    data = content.encode("utf-8")
+                    info = tarfile.TarInfo(name=rel)
+                    info.size = len(data)
+                    tar.addfile(info, io.BytesIO(data))
+            archiveBytes = archiveBuf.getvalue()
 
-            fakeResp = mock.Mock()
-            fakeResp.text = str(remoteManifest)
-            with (
-                mock.patch.object(updateManifest.requests, "get", return_value=fakeResp),
-                mock.patch.object(updateManifest, "updateFiles", side_effect=fakeUpdateFiles),
-            ):
+            def fakeGet(url: str, **_kwargs: t.Any) -> mock.Mock:
+                resp = mock.Mock(status_code=200)
+                if url.endswith(manifestMod.MANIFEST_FILENAME):
+                    resp.text = str(remoteManifest)
+                    return resp
+                assert url.endswith(updateManifest.ARCHIVE_FILENAME)
+                resp.iter_content.return_value = [archiveBytes]
+                resp.__enter__ = mock.Mock(return_value=resp)
+                resp.__exit__ = mock.Mock(return_value=False)
+                return resp
+
+            with mock.patch.object(updateManifest.requests, "get", side_effect=fakeGet):
                 resManifest = updateManifest.updateByManifest(migDir, updateMode=UpdateMode.MANIFEST | UpdateMode.FORCE)
             self.assertIsNotNone(resManifest)
             self.assertFalse(os.path.exists(oldAnchorFile))
