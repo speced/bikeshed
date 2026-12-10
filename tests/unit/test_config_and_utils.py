@@ -721,7 +721,7 @@ class TestFatalBuildError(unittest.TestCase):
             mock.patch.object(
                 sys,
                 "argv",
-                ["bikeshed", "--die-on=fatal", "--die-when=early", "--print=plain", "spec", "--skip-update"],
+                ["bikeshed", "--no-update", "--die-on=fatal", "--die-when=early", "--print=plain", "spec"],
             ),
             mock.patch.object(cli, "handleSpec", side_effect=lambda *_a: m.die("cli boom")),
             self.assertRaises(SystemExit) as ctx,
