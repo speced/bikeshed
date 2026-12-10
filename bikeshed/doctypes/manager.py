@@ -133,6 +133,21 @@ class DoctypeManager:
             _writeDoctypesCache(cachePath, mgr.toJsonDict(sourceHash=sourceHash))
         return mgr
 
+    def merge(self, other: DoctypeManager) -> None:
+        """Overlay generic statuses, orgs, groups, and org statuses from `other` onto this manager."""
+        self.genericStatuses.update(other.genericStatuses)
+        for orgName, otherOrg in other.orgs.items():
+            existing = self.orgs.get(orgName)
+            if existing is None:
+                self.orgs[orgName] = Org(
+                    orgName,
+                    groups=dict(otherOrg.groups),
+                    statuses=dict(otherOrg.statuses),
+                )
+            else:
+                existing.groups.update(otherOrg.groups)
+                existing.statuses.update(otherOrg.statuses)
+
     def getStatuses(self, name: str) -> list[Status]:
         statuses = []
         if name in self.genericStatuses:

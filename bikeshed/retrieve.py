@@ -160,13 +160,13 @@ def retrieveBoilerplateFile(
                 source = doc.inputSource.relative(fn)
                 if source:
                     sources.append(source)
-    requester: DataFileRequester | None = dataFile
-    while requester is not None:
+
+    def appendTierSources(pathFn: t.Callable[..., str]) -> None:
         # 2: Look in the group's folder
         if groupName and orgName:
             sources.extend(
                 InputSource.FileInputSource(
-                    requester.path("boilerplate", "org-" + orgName, groupName, fn),
+                    pathFn("boilerplate", "org-" + orgName, groupName, fn),
                     chroot=False,
                 )
                 for fn in filenames
@@ -174,13 +174,19 @@ def retrieveBoilerplateFile(
         # 3: Look in the org's folder
         if orgName:
             sources.extend(
-                InputSource.FileInputSource(requester.path("boilerplate", "org-" + orgName, fn), chroot=False)
+                InputSource.FileInputSource(pathFn("boilerplate", "org-" + orgName, fn), chroot=False)
                 for fn in filenames
             )
         # 4: Look in the generic defaults
         sources.extend(
-            InputSource.FileInputSource(requester.path("boilerplate", "default", fn), chroot=False) for fn in filenames
+            InputSource.FileInputSource(pathFn("boilerplate", "default", fn), chroot=False) for fn in filenames
         )
+
+    if doc.useConfig and fileRequester is None:
+        appendTierSources(config.configPath)
+    requester: DataFileRequester | None = dataFile
+    while requester is not None:
+        appendTierSources(requester.path)
         requester = requester.fallback
 
     # Watch all the possible sources, not just the one that got used, because if

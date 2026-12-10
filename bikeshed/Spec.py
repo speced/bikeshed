@@ -21,6 +21,7 @@ from . import (
     caniuse,
     cleanup,
     conditional,
+    config,
     datablocks,
     dfns,
     doctypes,
@@ -61,12 +62,14 @@ class BuildOptions:
 
     dryRun: bool = False
     chroot: bool = True
+    useConfig: bool = True
 
     @classmethod
     def fromCliOptions(cls, options: argparse.Namespace) -> BuildOptions:
         return cls(
             dryRun=getattr(options, "dryRun", False),
             chroot=not getattr(options, "allowNonlocalFiles", False),
+            useConfig=not getattr(options, "noConfig", False),
         )
 
 
@@ -161,6 +164,7 @@ class Spec:
         self.debugPrint: str | None = debugPrint
         self.token: str | None = token
         self.testing: bool = testing
+        self.useConfig: bool = self.buildOptions.useConfig and not self.testing
         self.dataFile: retrieve.DataFileRequester
         if fileRequester is None:
             self.dataFile = retrieve.defaultRequester
@@ -198,9 +202,11 @@ class Spec:
         self.idlCddl: IdlCddlState = IdlCddlState()
 
         self.languages: dict[str, language.Language] = fetchLanguages(self.dataFile)
-        self.doctypes: doctypes.DoctypeManager = fetchDoctypes(self.dataFile)
+        self.doctypes: doctypes.DoctypeManager = fetchDoctypes(self.dataFile, useConfig=self.useConfig)
 
-        self.highlightGrammars: highlight.HighlightGrammarManager = highlight.HighlightGrammarManager()
+        self.highlightGrammars: highlight.HighlightGrammarManager = highlight.HighlightGrammarManager(
+            useConfig=self.useConfig,
+        )
 
         self.extraJC = stylescript.JCManager()
         self.extraJC.addColors()
@@ -763,16 +769,30 @@ def fetchLanguages(dataFile: retrieve.DataFileRequester) -> dict[str, language.L
     }
 
 
-def fetchDoctypes(dataFile: retrieve.DataFileRequester) -> doctypes.DoctypeManager:
+def fetchDoctypes(dataFile: retrieve.DataFileRequester, *, useConfig: bool = False) -> doctypes.DoctypeManager:
     # Walk the requester fallback chain to pair each `doctypes.kdl` with its sibling `doctypes.json`
     # cache at the same requester tier, avoiding mixing a live KDL file with a readonly JSON cache.
+    mgr: doctypes.DoctypeManager | None = None
     requester: retrieve.DataFileRequester | None = dataFile
     while requester is not None:
         kdlPath = requester.path("boilerplate", "doctypes.kdl")
         if os.path.isfile(kdlPath):
-            return doctypes.DoctypeManager.fromKdlFile(kdlPath, cachePath=requester.path("doctypes.json"))
+            mgr = doctypes.DoctypeManager.fromKdlFile(kdlPath, cachePath=requester.path("doctypes.json"))
+            break
         requester = requester.fallback
-    return doctypes.DoctypeManager.fromKdlStr(dataFile.fetch("boilerplate", "doctypes.kdl", str=True))
+    if mgr is None:
+        mgr = doctypes.DoctypeManager.fromKdlStr(dataFile.fetch("boilerplate", "doctypes.kdl", str=True))
+    if useConfig:
+        userDoctypesPath = config.configPath("boilerplate", "doctypes.kdl")
+        if os.path.isfile(userDoctypesPath):
+            import kdl as kdlMod
+
+            try:
+                with open(userDoctypesPath, encoding="utf-8") as fh:
+                    mgr.merge(doctypes.DoctypeManager.fromKdlStr(fh.read()))
+            except (OSError, kdlMod.errors.ParseError) as err:
+                m.die(f"Error loading config doctypes from '{userDoctypesPath}': {err}")
+    return mgr
 
 
 def addDomintroStyles(doc: Spec) -> None:

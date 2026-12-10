@@ -191,6 +191,20 @@ class ReferenceManager:
 
         initLinkDefaults()
 
+        if doc and doc.useConfig:
+            configAnchorsPath = config.configPath("anchors.bsdata")
+            try:
+                with open(configAnchorsPath, encoding="utf-8") as fh:
+                    datablocks.transformAnchors(fh.read(), None, doc=doc)
+            except OSError:
+                pass
+            configLinkDefaultsPath = config.configPath("link-defaults.infotree")
+            try:
+                with open(configLinkDefaultsPath, encoding="utf-8") as fh:
+                    datablocks.transformInfo(fh.read(), None, doc=doc)
+            except OSError:
+                pass
+
         if doc and doc.inputSource and doc.inputSource.hasDirectory():
             # Get local anchor data
             shouldGetLocalAnchorData = doc.md.externalInfotrees["anchors.bsdata"]
@@ -261,16 +275,21 @@ class ReferenceManager:
         self.biblioKeys.update(json.loads(self.dataFile.fetch("biblio-keys.json", str=True)))
         self.biblioNumericSuffixes.update(json.loads(self.dataFile.fetch("biblio-numeric-suffixes.json", str=True)))
 
-        # Get local bibliography data
-        try:
-            storage: t.BiblioStorageT = defaultdict(list)
-            localBiblioPath = config.docPath(doc, "biblio.json")
-            if localBiblioPath:
-                with open(localBiblioPath, encoding="utf-8") as fh:
+        # Get local bibliography data, then user config bibliography data (keeping spec-local ahead of config at order=2).
+        storage: t.BiblioStorageT = defaultdict(list)
+        biblioPaths: list[str] = []
+        localBiblioPath = config.docPath(doc, "biblio.json")
+        if localBiblioPath:
+            biblioPaths.append(localBiblioPath)
+        if doc.useConfig:
+            biblioPaths.append(config.configPath("biblio.json"))
+        for biblioPath in biblioPaths:
+            try:
+                with open(biblioPath, encoding="utf-8") as fh:
                     biblio.processSpecrefBiblioFile(fh.read(), storage, order=2)
-        except OSError:
-            # Missing file is fine
-            pass
+            except OSError:
+                # Missing file is fine
+                pass
         for k, vs in storage.items():
             self.biblioKeys.add(k)
             self.biblios[k].extend(vs)

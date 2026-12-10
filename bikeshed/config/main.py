@@ -237,6 +237,20 @@ def cachePath(*pathSegs: str) -> str:
     return os.path.join(base, *pathSegs)
 
 
+def configPath(*pathSegs: str) -> str:
+    """Return a path inside Bikeshed's per-user configuration directory."""
+    override = os.environ.get("BIKESHED_CONFIG_DIR")
+    if override:
+        base = os.path.abspath(os.path.expanduser(override))
+    elif sys.platform == "win32":
+        base = os.path.join(_envAbsDir("APPDATA", "AppData", "Roaming"), "bikeshed")
+    elif sys.platform == "darwin":
+        base = os.path.join(os.path.expanduser("~"), "Library", "Application Support", "bikeshed")
+    else:
+        base = os.path.join(_envAbsDir("XDG_CONFIG_HOME", ".config"), "bikeshed")
+    return os.path.join(base, *pathSegs)
+
+
 def docPath(doc: t.SpecT, *pathSegs: str) -> str | None:
     ret = doc.inputSource.relative(*pathSegs)
     if ret:

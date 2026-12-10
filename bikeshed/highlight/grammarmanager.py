@@ -126,10 +126,12 @@ SUPPORTED_THEMES: frozenset[str] = frozenset(
 
 
 class HighlightGrammarManager:
-    def __init__(self) -> None:
+    def __init__(self, *, useConfig: bool = False) -> None:
+        self.useConfig: bool = useConfig
         self.grammars: dict[str, dict[str, t.Any]] = {}
         self.grammarPaths: dict[str, str] = {}
         self.scopes: dict[str, dict[str, t.Any]] = {}
+        self._configGrammars: set[str] | None = None
         self._builtins: set[str] | None = None
 
     @staticmethod
@@ -142,6 +144,16 @@ class HighlightGrammarManager:
         if lang == "idl":
             return "webidl"
         return LANGUAGE_ALIASES.get(lang, lang)
+
+    @property
+    def configGrammars(self) -> set[str]:
+        if self._configGrammars is None:
+            if not self.useConfig:
+                self._configGrammars = set()
+            else:
+                grammars_dir = Path(config.configPath("grammars"))
+                self._configGrammars = {p.stem for p in grammars_dir.glob("*.json")} if grammars_dir.is_dir() else set()
+        return self._configGrammars
 
     @property
     def builtins(self) -> set[str]:
@@ -160,6 +172,8 @@ class HighlightGrammarManager:
         if normalized in self.grammars:
             return True
         if normalized in self.grammarPaths:
+            return True
+        if normalized in self.configGrammars:
             return True
         if normalized in self.builtins:
             return True
@@ -219,6 +233,18 @@ class HighlightGrammarManager:
                 return self.grammars[normalized]
         if langOrScope in self.scopes:
             return self.scopes[langOrScope]
+        if normalized and normalized in self.configGrammars:
+            grammar_path = Path(config.configPath("grammars", f"{normalized}.json"))
+            try:
+                grammar = parseGrammarText(grammar_path.read_text(encoding="utf-8"))
+                self.grammars[normalized] = grammar
+                scopeName = grammar.get("scopeName")
+                if isinstance(scopeName, str):
+                    self.scopes[scopeName] = grammar
+                return grammar
+            except (OSError, ValueError) as e:
+                m.die(f"Error loading config highlight grammar '{normalized}': {e}")
+                return None
         if normalized and normalized in self.builtins:
             grammar_path = Path(config.scriptPath("spec-data", "grammars", f"{normalized}.json"))
             try:

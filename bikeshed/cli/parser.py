@@ -95,6 +95,12 @@ def createParser() -> argparse.ArgumentParser:
         help="Skips checking if your data files are up-to-date.",
     )
     argparser.add_argument(
+        "--no-config",
+        dest="noConfig",
+        action="store_true",
+        help="Ignores Bikeshed's per-user configuration directory (override location with the BIKESHED_CONFIG_DIR environment variable).",
+    )
+    argparser.add_argument(
         "--allow-nonlocal-files",
         dest="allowNonlocalFiles",
         action="store_true",
@@ -268,7 +274,7 @@ def createParser() -> argparse.ArgumentParser:
 
     updateParser = subparsers.add_parser(
         "update",
-        help="Update supporting spec-data files in Bikeshed's data directory (override with BIKESHED_DATA_DIR).",
+        help="Update supporting spec-data files in Bikeshed's data directory (override with the BIKESHED_DATA_DIR environment variable).",
         epilog="If no options are specified, everything is downloaded.",
     )
     updateModeGroup = updateParser.add_mutually_exclusive_group()

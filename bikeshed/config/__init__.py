@@ -28,6 +28,7 @@ from .main import (
     DATA_FORMAT_VERSION,
     cachePath,
     chrootPath,
+    configPath,
     dataPath,
     docPath,
     doEvery,

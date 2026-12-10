@@ -748,45 +748,64 @@ class TestPlatformPathsAndReadonly(unittest.TestCase):
                     config.cachePath("github-issues.json"),
                     "/home/alice/.cache/bikeshed/github-issues.json",
                 )
+                self.assertEqual(config.configPath("biblio.json"), "/home/alice/.config/bikeshed/biblio.json")
             with mock.patch.dict(
                 os.environ,
-                {"XDG_DATA_HOME": "/srv/data", "XDG_CACHE_HOME": "/srv/cache"},
+                {"XDG_DATA_HOME": "/srv/data", "XDG_CACHE_HOME": "/srv/cache", "XDG_CONFIG_HOME": "/srv/config"},
                 clear=True,
             ):
                 self.assertEqual(config.dataPath(), f"/srv/data/bikeshed/spec-data/{ver}")
                 self.assertEqual(config.cachePath(), "/srv/cache/bikeshed")
+                self.assertEqual(config.configPath(), "/srv/config/bikeshed")
             # Relative XDG paths must be ignored per the XDG Base Directory Specification.
             with mock.patch.dict(
                 os.environ,
-                {"XDG_DATA_HOME": "rel/data", "XDG_CACHE_HOME": "rel/cache"},
+                {"XDG_DATA_HOME": "rel/data", "XDG_CACHE_HOME": "rel/cache", "XDG_CONFIG_HOME": "rel/config"},
                 clear=True,
             ):
                 self.assertEqual(config.dataPath(), f"/home/alice/.local/share/bikeshed/spec-data/{ver}")
                 self.assertEqual(config.cachePath(), "/home/alice/.cache/bikeshed")
+                self.assertEqual(config.configPath(), "/home/alice/.config/bikeshed")
 
         with (
             mock.patch.object(sys, "platform", "darwin"),
             mock.patch.object(os, "path", posixpath),
             mock.patch.object(posixpath, "expanduser", return_value="/Users/alice"),
-            mock.patch.dict(os.environ, {"XDG_DATA_HOME": "/ignored", "XDG_CACHE_HOME": "/ignored"}, clear=True),
+            mock.patch.dict(
+                os.environ,
+                {"XDG_DATA_HOME": "/ignored", "XDG_CACHE_HOME": "/ignored", "XDG_CONFIG_HOME": "/ignored"},
+                clear=True,
+            ),
         ):
             self.assertEqual(config.dataPath(), f"/Users/alice/Library/Application Support/bikeshed/spec-data/{ver}")
             self.assertEqual(config.cachePath(), "/Users/alice/Library/Caches/bikeshed")
+            self.assertEqual(config.configPath(), "/Users/alice/Library/Application Support/bikeshed")
 
         with (
             mock.patch.object(sys, "platform", "win32"),
             mock.patch.object(os, "path", ntpath),
             mock.patch.object(ntpath, "expanduser", return_value=r"C:\Users\alice"),
         ):
-            with mock.patch.dict(os.environ, {"LOCALAPPDATA": r"D:\LocalAppData"}, clear=True):
+            with mock.patch.dict(
+                os.environ,
+                {"LOCALAPPDATA": r"D:\LocalAppData", "APPDATA": r"D:\RoamingAppData"},
+                clear=True,
+            ):
                 self.assertEqual(config.dataPath(), rf"D:\LocalAppData\bikeshed\spec-data\{ver}")
                 self.assertEqual(config.cachePath(), r"D:\LocalAppData\bikeshed\Cache")
-            with mock.patch.dict(os.environ, {"LOCALAPPDATA": r"\drive-relative"}, clear=True):
+                self.assertEqual(config.configPath(), r"D:\RoamingAppData\bikeshed")
+            with mock.patch.dict(
+                os.environ,
+                {"LOCALAPPDATA": r"\drive-relative", "APPDATA": r"\drive-relative"},
+                clear=True,
+            ):
                 self.assertEqual(config.dataPath(), rf"C:\Users\alice\AppData\Local\bikeshed\spec-data\{ver}")
                 self.assertEqual(config.cachePath(), r"C:\Users\alice\AppData\Local\bikeshed\Cache")
+                self.assertEqual(config.configPath(), r"C:\Users\alice\AppData\Roaming\bikeshed")
             with mock.patch.dict(os.environ, {}, clear=True):
                 self.assertEqual(config.dataPath(), rf"C:\Users\alice\AppData\Local\bikeshed\spec-data\{ver}")
                 self.assertEqual(config.cachePath(), r"C:\Users\alice\AppData\Local\bikeshed\Cache")
+                self.assertEqual(config.configPath(), r"C:\Users\alice\AppData\Roaming\bikeshed")
 
     def test_env_overrides_and_requester_paths(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1003,6 +1022,126 @@ Inline GitHub Issues: title
             ):
                 updateManifest.updateByManifest(tmpdir, dryRun=True, updateMode=UpdateMode.MANIFEST)
             self.assertNotIn("already up-to-date", buf.getvalue())
+
+    def test_user_config_directory_loading_precedence_and_opt_out(self) -> None:
+        from bikeshed import Spec  # noqa: PLC0415
+        from bikeshed.cli.parser import createParser  # noqa: PLC0415
+        from bikeshed.Spec import BuildOptions  # noqa: PLC0415
+
+        cliOpts = createParser().parse_args(["--no-config", "spec"])
+        self.assertFalse(BuildOptions.fromCliOptions(cliOpts).useConfig)
+        defaultCliOpts = createParser().parse_args(["spec"])
+        self.assertTrue(BuildOptions.fromCliOptions(defaultCliOpts).useConfig)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfgDir = os.path.join(tmpdir, "config")
+            specDir = os.path.join(tmpdir, "spec")
+            bpDir = os.path.join(cfgDir, "boilerplate", "org-mycorp", "docs")
+            gramDir = os.path.join(cfgDir, "grammars")
+            os.makedirs(bpDir)
+            os.makedirs(gramDir)
+            os.makedirs(specDir)
+
+            with open(os.path.join(cfgDir, "boilerplate", "doctypes.kdl"), "w", encoding="utf-8") as fh:
+                fh.write('org "MYCORP" {\n    group "DOCS"\n    status "DRAFT" "MyCorp Draft"\n}\n')
+            with open(os.path.join(bpDir, "copyright.include"), "w", encoding="utf-8") as fh:
+                fh.write("<p class=copyright>Custom MyCorp Copyright</p>\n")
+            with open(os.path.join(cfgDir, "biblio.json"), "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "CFG-ONLY": {"title": "Config Only Ref", "href": "https://example.test/cfg"},
+                        "SHARED-REF": {"title": "From Config", "href": "https://example.test/shared-cfg"},
+                    },
+                    fh,
+                )
+            with open(os.path.join(specDir, "biblio.json"), "w", encoding="utf-8") as fh:
+                json.dump(
+                    {"SHARED-REF": {"title": "From Spec Dir", "href": "https://example.test/shared-spec"}},
+                    fh,
+                )
+            with open(os.path.join(cfgDir, "anchors.bsdata"), "w", encoding="utf-8") as fh:
+                fh.write(
+                    """spec: cfg-spec-1; urlPrefix: https://example.test/cfg-spec/; type: dfn
+\ttext: cfg widget; url: #cfg-widget
+\ttext: shared widget; url: #shared-widget-1
+spec: cfg-spec-2; urlPrefix: https://example.test/cfg-spec-2/; type: dfn
+\ttext: shared widget; url: #shared-widget-2
+""",
+                )
+            with open(os.path.join(cfgDir, "link-defaults.infotree"), "w", encoding="utf-8") as fh:
+                fh.write("info: link-defaults\n\ttype: dfn; spec: cfg-spec-2; text: shared widget\n")
+            with open(os.path.join(gramDir, "mycustomlang.json"), "w", encoding="utf-8") as fh:
+                json.dump({"scopeName": "source.mycustomlang", "name": "mycustomlang", "patterns": []}, fh)
+            with open(os.path.join(gramDir, "python.json"), "w", encoding="utf-8") as fh:
+                json.dump({"scopeName": "source.python.custom", "name": "python", "patterns": []}, fh)
+
+            specFile = os.path.join(specDir, "index.bs")
+            with open(specFile, "w", encoding="utf-8") as fh:
+                fh.write(
+                    """<pre class=metadata>
+Title: Config Dir Spec
+Org: mycorp
+Group: docs
+Shortname: cfg-dir-spec
+Level: 1
+Status: DRAFT
+ED: https://example.test/cfg-dir-spec
+Abstract: Verifies user configuration loading.
+Editor: Example Editor
+Date: 1970-01-01
+</pre>
+
+See [[CFG-ONLY]], [[SHARED-REF]], [=cfg widget=], and [=shared widget=].
+
+<pre highlight=mycustomlang>hello</pre>
+""",
+                )
+
+            env = {
+                "BIKESHED_CONFIG_DIR": cfgDir,
+                "BIKESHED_DATA_DIR": os.path.join(tmpdir, "empty-data"),
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                buf = io.StringIO()
+                with (
+                    m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+                    Spec(inputFilename=specFile) as doc,
+                ):
+                    self.assertIsNotNone(doc.doctypes.getOrg("W3C"))
+                    self.assertIsNotNone(doc.doctypes.getOrg("MYCORP"))
+                    self.assertTrue(doc.highlightGrammars.hasGrammar("mycustomlang"))
+                    pyGrammar = doc.highlightGrammars.getGrammar("python")
+                    assert pyGrammar is not None
+                    self.assertEqual(pyGrammar["scopeName"], "source.python.custom")
+                    doc.highlightGrammars.addGrammar("python", {"scopeName": "source.python.spec", "patterns": []})
+                    specPyGrammar = doc.highlightGrammars.getGrammar("python")
+                    assert specPyGrammar is not None
+                    self.assertEqual(specPyGrammar["scopeName"], "source.python.spec")
+                    doc.preprocess()
+                    html = doc.serialize() or ""
+                self.assertIn("Custom MyCorp Copyright", html)
+                self.assertIn("Config Only Ref", html)
+                self.assertIn("From Spec Dir", html)
+                self.assertNotIn("From Config", html)
+                self.assertIn("https://example.test/cfg-spec/#cfg-widget", html)
+                self.assertIn("https://example.test/cfg-spec-2/#shared-widget-2", html)
+                self.assertNotIn("isn't a known syntax-highlighting language", buf.getvalue())
+
+                # Both --no-config (useConfig=False) and testing=True ignore BIKESHED_CONFIG_DIR.
+                for useConfig, testing in ((False, False), (True, True)):
+                    with (
+                        m.newMessageState(fh=io.StringIO(), printMode="plain", dieOn="nothing"),
+                        Spec(
+                            inputFilename=specFile,
+                            buildOptions=BuildOptions(useConfig=useConfig),
+                            testing=testing,
+                        ) as disabledDoc,
+                    ):
+                        self.assertIsNone(disabledDoc.doctypes.getOrg("MYCORP"))
+                        self.assertFalse(disabledDoc.highlightGrammars.hasGrammar("mycustomlang"))
+                        defaultPy = disabledDoc.highlightGrammars.getGrammar("python")
+                        assert defaultPy is not None
+                        self.assertEqual(defaultPy["scopeName"], "source.python")
 
 
 if __name__ == "__main__":
