@@ -2567,6 +2567,7 @@ known as <dfn lt=datablock>datablocks</dfn>.
 These are done by including a `<pre>` (or `<xmp>` or `<script>`) with a particular class.
 These are used for several types of [[#def-blocks|definition tables]],
 [[#railroad|railroad diagrams]],
+[[#dom-tree|DOM trees]],
 [[#including|file includes]],
 [[#bikeshed-data|bikeshed data sources]],
 and [[#syntax-highlighting|syntax-highlighting grammars]].
@@ -5696,6 +5697,185 @@ The containers hold other elements, and modify their semantics:
 	* <dfn>Skip</dfn> (<dfn>S</dfn>) - represents nothing, an empty option.  This is rarely necessary to use explicitly, as containers like [=railroad/Optional=] use it automatically, but it's occasionally useful when writing out a <a>Choice</a> element where one option is to do nothing.
 </ul>
 
+<!-- Big Text: dom tree
+
+████▌   ███▌  █     █     █████▌ ████▌  █████▌ █████▌
+█▌  █▌ █▌  █▌ ██   ██       █▌   █▌  █▌ █▌     █▌
+█▌  █▌ █▌  █▌ █▌█ █▐█       █▌   █▌  █▌ █▌     █▌
+█▌  █▌ █▌  █▌ █▌ █ ▐█       █▌   ████▌  ████   ████
+█▌  █▌ █▌  █▌ █▌   ▐█       █▌   █▌▐█   █▌     █▌
+█▌  █▌ █▌  █▌ █▌   ▐█       █▌   █▌ ▐█  █▌     █▌
+████▌   ███▌  █▌   ▐█       █▌   █▌  █▌ █████▌ █████▌
+-->
+
+DOM Trees {#dom-tree}
+=========
+
+Bikeshed can render diagrams of DOM node trees from a `dom-tree` [=datablock=]
+(written as `<pre class=dom-tree>`, `<xmp class=dom-tree>`, or a fenced ```` ```dom-tree ```` block).
+Each block is replaced by a `<div class="dom-tree">` containing a `<p class="domTreeRoot">` root label
+and a nested `<ul class="domTree">`,
+matching the markup and styling convention used by the HTML Standard
+and the [DOM viewer](https://zcorpan.github.io/domviewer/).
+
+Bikeshed automatically injects the `style-dom-tree` boilerplate stylesheet when a `dom-tree` block is present;
+specs that provide their own `ul.domTree` styles can opt out with `Boilerplate: style-dom-tree off`.
+HTML (unprefixed), `svg`, and `math` element names--
+along with their unprefixed attributes--
+are emitted as standard element and element-attribute autolinks with `bs-okay-to-fail`,
+so recognized names link up and unresolved ones remain plain <{code}>.
+
+For example, this `dom-tree` block written in KDL:
+
+<pre highlight=kdl>
+!document "quirks mode" {
+	!doctype html
+	html lang=en {
+		head {
+			title "Sample page"
+		}
+		body {
+			p class=note {
+				- "This is a "
+				a href="demo.html" download=#null "simple"
+				- " sample."
+			}
+			! " this is a comment "
+			template {
+				!document-fragment "template contents" {
+					b "bold"
+				}
+			}
+			svg:svg viewBox="0 0 1 1" {
+				svg:a xlink:href="#"
+			}
+		}
+	}
+}
+</pre>
+
+renders as:
+
+<pre class=dom-tree>
+!document "quirks mode" {
+	!doctype html
+	html lang=en {
+		head {
+			title "Sample page"
+		}
+		body {
+			p class=note {
+				- "This is a "
+				a href="demo.html" download=#null "simple"
+				- " sample."
+			}
+			! " this is a comment "
+			template {
+				!document-fragment "template contents" {
+					b "bold"
+				}
+			}
+			svg:svg viewBox="0 0 1 1" {
+				svg:a xlink:href="#"
+			}
+		}
+	}
+}
+</pre>
+
+KDL Syntax (XiK) {#dom-tree-kdl}
+----------------
+
+The recommended way to author `dom-tree` blocks by hand is KDL v2 using the [XML-in-KDL (XiK)](https://github.com/kdl-org/kdl/blob/main/XML-IN-KDL.md) microsyntax,
+which Bikeshed auto-detects automatically (when a block starts with `!`, `?`, or a KDL comment, or uses `{ ... }` child blocks without tree-drawing lines).
+
+* **Elements** are written directly as KDL nodes, with child nodes inside `{ ... }`.
+* **Attributes** are KDL properties with string values (e.g. `lang=en`, `viewBox="0 0 1 1"`).
+	Use `#null` to render an attribute in boolean form without `="..."` (e.g. `download=#null` renders as `download`, while `download=""` renders with empty quotes).
+* **Namespaces** use XML `prefix:local` naming on both element and attribute names
+	(e.g. `svg:a xlink:href="#"`, `svg:a xlink:flag=#null`, or `null:root` for an element in no namespace).
+* **Text nodes** can be written either as a single unnamed string argument on an element with no child block
+	(`title "Sample page"`, `a href="demo.html" "simple"`),
+	or as `- "..."` child nodes when mixing text with sibling nodes.
+	An element cannot combine an inline text argument with a `{ ... }` child block.
+* **Whitespace and controls** in KDL strings use normal KDL escapes (such as `"\n  "` or raw strings)
+	and are displayed using the DOM viewer's visible symbols:
+	`␣` for leading, trailing, or consecutive spaces (single spaces between non-whitespace characters stay literal spaces),
+	`⏎` for newlines,
+	and Unicode Control Pictures (`␀`–`␡`) for tabs and other ASCII controls.
+* **Comments** use XiK's `! "..."` node (e.g. `! " a comment "`).
+	Standard KDL `//` and `/* ... */` comments are stripped while parsing KDL and do not appear in the rendered tree.
+* **Processing instructions** use `?pi-name`,
+	either structured with string properties (`?xml-stylesheet href="a.css" type="text/css"`)
+	or unstructured with a single string argument (`?php "echo 1 "`),
+	but not both on the same node.
+* **Doctypes** use `!doctype "..."` (e.g. `!doctype html`).
+
+In addition to standard XiK, Bikeshed recognizes three DOM container nodes:
+
+* `!document [notes...] { ... }` — renders a `#document` root, joining any optional string notes in parentheses (e.g. `!document "quirks mode"`, `!document "application/xml"`).
+* `!document-fragment [note] { ... }` — renders a `#document-fragment` node, with an optional parenthetical note such as `!document-fragment "template contents"`.
+* `!shadow-root &lt;mode> { ... }` — renders a `#shadow-root (&lt;mode>)` node (such as `open` or `closed`).
+
+A document that begins with `!doctype`, `?&lt;target>`, or `!` alongside at most one root element
+does not need an explicit `!document { ... }` wrapper—it is wrapped in `#document` automatically.
+A single element node may also serve as the root of a block.
+
+<div class=example>
+	A shadow tree rooted at a document fragment:
+
+	<pre highlight=kdl>
+	!document-fragment {
+		x-foo {
+			!shadow-root open {
+				div id=five
+				div id=six
+				slot name=foo
+			}
+			div id=one slot=foo class=foo
+			div id=two slot=foo
+		}
+	}
+	</pre>
+</div>
+
+Plain-Text Tree Syntax {#dom-tree-text}
+----------------------
+
+Bikeshed also accepts the plain-text [`dom-tree` format](https://github.com/zcorpan/domviewer#the-dom-tree-format)
+produced by the DOM viewer's copy action,
+so trees pasted from that tool work without conversion:
+
+```
+#document-fragment
+└── x-foo
+    ├── #shadow-root (open)
+    │   ├── div id="five"
+    │   └── slot name="foo"
+    └── div id="one" slot="foo"
+```
+
+Lines after the root line (`#document`, optional `(...)` notes, or `#document-fragment`)
+use 4-character indentation columns composed of `│   ` or `    ` guides
+ending in a `├── ` or `└── ` branch connector.
+Supported node labels match the DOM viewer format:
+`DOCTYPE: name`,
+elements with optional `(ns)` namespace labels and `name="value"` attributes,
+`#text: data`, `#comment: data`, `#cdata-section: data`,
+`#processing-instruction target: data`,
+`#document-fragment` (with optional note),
+and `#shadow-root (open)` / `(closed)`.
+Backslashes escape literal delimiters, symbols, backslashes, and `\[…]`.
+
+To make editing plain-text trees easier without typing Unicode box-drawing characters,
+Bikeshed also accepts ASCII equivalents (and arbitrary mixes of ASCII and Unicode within the same tree or branch connector):
+
+* `|   ` in place of `│   `, and `|-- `, `\-- `, or `+-- ` in place of `├── ` / `└── ` (even using `\-- ` for non-last siblings).
+* `\s`, `\n`, `\t`, `\f`, `\r`, and `\0` for `␣`, `⏎`, `␉`, `␌`, `␍`, and `␀`.
+* `[...]` for the `[…]` truncation marker in character-data nodes (`#text`, `#comment`, `#cdata-section`, and `#processing-instruction` data).
+
+Run [[#source-dom-tree|`bikeshed source --dom-tree`]] to rewrite ASCII or mixed plain-text trees into canonical Unicode.
+
 <!-- Big Text: source
 
  ███▌   ███▌  █▌  █▌ ████▌   ███▌  █████▌
@@ -5765,6 +5945,15 @@ Which is clearly visible from Sublime's minimap!
 You can also edit the first line to change the text,
 re-run `bikeshed source --big-text`,
 and it'll swap out the text art with your new text.
+
+DOM Trees {#source-dom-tree}
+---------
+
+If you write or edit [[#dom-tree-text|plain-text `dom-tree` blocks]] using ASCII or mixed box-drawing characters and whitespace shorthands,
+running `bikeshed source --dom-tree` normalizes them in place into canonical Unicode `├── `, `└── `, and `│   ` connectors (recomputed from indentation depth)
+along with `␣`, `⏎`, `␉`, `␌`, `␍`, `␀`, and `[…]`.
+Blocks authored in the [[#dom-tree-kdl|KDL syntax]] are left untouched,
+as are any blocks containing parse errors.
 
 <!-- Big Text: infotree
 

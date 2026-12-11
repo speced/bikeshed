@@ -13,6 +13,11 @@ if t.TYPE_CHECKING:
 
 def replaceComments(font: Font, inputFilename: str | None = None, outputFilename: str | None = None) -> None:
     lines, inputFilename = getInputLines(inputFilename)
+    lines = replaceCommentsInLines(font, lines)
+    writeOutputLines(outputFilename, inputFilename, lines)
+
+
+def replaceCommentsInLines(font: Font, lines: list[str]) -> list[str]:
     replacements: list[tuple[int, int, list[str]]] = []
     i = 0
     while i < len(lines):
@@ -38,7 +43,7 @@ def replaceComments(font: Font, inputFilename: str | None = None, outputFilename
         i = endLineI + 1
     for i, endI, newLines in reversed(replacements):
         lines[i : endI + 1] = newLines
-    writeOutputLines(outputFilename, inputFilename, lines)
+    return lines
 
 
 def getInputLines(inputFilename: str | None) -> tuple[list[str], str]:

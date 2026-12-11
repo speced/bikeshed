@@ -267,18 +267,38 @@ def handleIssuesList(options: argparse.Namespace) -> None:
 
 
 def handleSource(options: argparse.Namespace) -> None:
-    """Execute `bikeshed source` to format source comments (e.g. Big Text banners)."""
-    import kdl
+    """Execute `bikeshed source` to format Big Text comments and/or `dom-tree` datablocks."""
+    from ..fonts import rewrite
 
-    from .. import fonts
+    runBigText = options.bigText
+    runDomTree = options.domTree
+    if not runBigText and not runDomTree:
+        runBigText = True
+        runDomTree = True
 
-    try:
-        fontPath = config.scriptPath("fonts", "smallblocks.bsfont")
-        font = fonts.Font.fromPath(fontPath)
-        fonts.replaceComments(font=font, inputFilename=options.infile, outputFilename=options.outfile)
-    except (OSError, ValueError, kdl.ParseError) as e:
-        m.die(f"Error trying to embiggen text:\n{e}")
+    lines, inputFilename = rewrite.getInputLines(options.infile)
+    if not inputFilename:
         return
+
+    if runBigText:
+        import kdl
+
+        from .. import fonts
+
+        try:
+            fontPath = config.scriptPath("fonts", "smallblocks.bsfont")
+            font = fonts.Font.fromPath(fontPath)
+            lines = rewrite.replaceCommentsInLines(font, lines)
+        except (OSError, ValueError, kdl.ParseError) as e:
+            m.die(f"Error trying to embiggen text:\n{e}")
+            return
+
+    if runDomTree:
+        from ..datablocks.domtree import replaceDomTreesInText
+
+        lines = replaceDomTreesInText("".join(lines)).splitlines(keepends=True)
+
+    rewrite.writeOutputLines(options.outfile, inputFilename, lines)
 
 
 def handleOutline(options: argparse.Namespace) -> None:

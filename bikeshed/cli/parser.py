@@ -387,6 +387,12 @@ def createParser() -> argparse.ArgumentParser:
         action="store_true",
         help="Finds HTML comments containing 'Big Text: foo' and turns them into comments containing 'foo' in big text.",
     )
+    sourceParser.add_argument(
+        "--dom-tree",
+        dest="domTree",
+        action="store_true",
+        help="Converts `dom-tree` datablocks into canonical Unicode box-drawing characters and whitespace symbols.",
+    )
     sourceParser.add_argument("infile", nargs="?", default=None, help="Path to the source file.")
     sourceParser.add_argument("outfile", nargs="?", default=None, help="Path to the output file.")
 

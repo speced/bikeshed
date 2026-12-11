@@ -19,6 +19,7 @@ from .defs import (
     transformSimpleDef,
     wrapCommaList,
 )
+from .domtree import replaceDomTreesInText, transformDomTree
 from .info import (
     parseInfoTree,
     processAnchors,
@@ -66,11 +67,13 @@ __all__ = [
     "processLinkDefaults",
     "removeCommentLines",
     "removeIndent",
+    "replaceDomTreesInText",
     "transformAnchors",
     "transformArgumentdef",
     "transformBiblio",
     "transformDataBlocks",
     "transformDescdef",
+    "transformDomTree",
     "transformElementdef",
     "transformHighlightGrammar",
     "transformIgnoredSpecs",
@@ -94,6 +97,7 @@ _BLOCK_TYPES: dict[str, TransformFuncT] = {
     "elementdef": transformElementdef,
     "argumentdef": transformArgumentdef,
     "railroad": transformRailroad,
+    "dom-tree": transformDomTree,
     "biblio": transformBiblio,
     "anchors": transformAnchors,
     "link-defaults": transformLinkDefaults,

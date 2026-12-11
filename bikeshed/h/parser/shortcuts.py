@@ -15,6 +15,7 @@ _DATABLOCK_CLASSES = frozenset(
         "elementdef",
         "argumentdef",
         "railroad",
+        "dom-tree",
         "biblio",
         "anchors",
         "link-defaults",

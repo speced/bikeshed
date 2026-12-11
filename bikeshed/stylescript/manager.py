@@ -164,6 +164,9 @@ class JCManager:
     def addDomintro(self) -> None:
         self._addCSS("domintro")
 
+    def addDomTree(self) -> None:
+        self._addCSS("dom-tree")
+
     def addSyntaxHighlighting(
         self,
         theme: str = "monokai",
