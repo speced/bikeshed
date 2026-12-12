@@ -57,20 +57,20 @@ class _InlineScanMode(t.NamedTuple):
 # start of unconsumed text.
 # (Adding more just means parseAnything will break text into
 #  smaller chunks; it doesn't affect correctness.)
-POSSIBLE_NODE_START_CHARS = "&<>`'~[]{}()\\—-|" + autolinks.BRACKET_AUTOLINK_CHARS
+POSSIBLE_NODE_START_CHARS = "&<>`'~[]{}()\\-|" + autolinks.BRACKET_AUTOLINK_CHARS
 POSSIBLE_NODE_START_RE = re.compile(f"[{re.escape(POSSIBLE_NODE_START_CHARS)}]")
-ACTUAL_NODE_START_CHARS = "&<`'~[{|\\—-"
+ACTUAL_NODE_START_CHARS = "&<`'~[{|\\-"
 ACTUAL_NODE_START_SET = frozenset(ACTUAL_NODE_START_CHARS)
-_ACTUAL_NODE_START_RE = re.compile(r"[&<`'\[|\\]|--\n|—\n|~~~|\{\{|\{\^")
+_ACTUAL_NODE_START_RE = re.compile(r"[&<`'\[|\\]|--\n|~~~|\{\{|\{\^")
 # Line-stop patterns use a single character class (no top-level `|`) so CPython's regex engine uses
 # its C-level charset fast-scan; `--\n` is caught right before breaking on `\n`.
-_ACTUAL_LINE_STOP_RE = re.compile(r"[\n&<`'\[|\\{~—]")
-_OPAQUE_NODE_START_SET = frozenset("&<`~[\\—-")
-_OPAQUE_NODE_START_RE = re.compile(r"[&<`\[\\]|--\n|—\n|~~~")
+_ACTUAL_LINE_STOP_RE = re.compile(r"[\n&<`'\[|\\{~]")
+_OPAQUE_NODE_START_SET = frozenset("&<`~[\\-")
+_OPAQUE_NODE_START_RE = re.compile(r"[&<`\[\\]|--\n|~~~")
 _PROD_NODE_START_CHARS = "".join(dict.fromkeys(ACTUAL_NODE_START_CHARS + css.PROD_GRAMMAR_START_CHARS))
 PROD_NODE_START_SET = frozenset(_PROD_NODE_START_CHARS)
 _PROD_NODE_START_RE = re.compile(
-    f"[{re.escape(''.join(c for c in _PROD_NODE_START_CHARS if c not in ('-', '—', '~')))}]|--\\n|—\\n|~~~",
+    f"[{re.escape(''.join(c for c in _PROD_NODE_START_CHARS if c not in ('-', '~')))}]|--\\n|~~~",
 )
 _PROD_LINE_STOP_RE = re.compile(
     f"[\\n{re.escape(''.join(c for c in _PROD_NODE_START_CHARS if c != '-'))}]",
@@ -79,8 +79,8 @@ _PROD_POSSIBLE_NODE_START_CHARS = "".join(dict.fromkeys(POSSIBLE_NODE_START_CHAR
 PROD_POSSIBLE_NODE_START_RE = re.compile(f"[{re.escape(_PROD_POSSIBLE_NODE_START_CHARS)}]")
 _EMPH_NODE_START_CHARS = ACTUAL_NODE_START_CHARS + "*"
 EMPH_NODE_START_SET = frozenset(_EMPH_NODE_START_CHARS)
-_EMPH_NODE_START_RE = re.compile(r"[&<`'\[|\\*]|--\n|—\n|~~~|\{\{|\{\^")
-_EMPH_LINE_STOP_RE = re.compile(r"[\n&<`'\[|\\*{~—]")
+_EMPH_NODE_START_RE = re.compile(r"[&<`'\[|\\*]|--\n|~~~|\{\{|\{\^")
+_EMPH_LINE_STOP_RE = re.compile(r"[\n&<`'\[|\\*{~]")
 EMPH_POSSIBLE_NODE_START_RE = re.compile(f"[{re.escape(POSSIBLE_NODE_START_CHARS + '*')}]")
 RAW_HTML_START_RE = re.compile(r"[&<]")
 _SIMPLE_START_TAG_RE = re.compile(r"<([a-zA-Z][a-zA-Z0-9._-]*)>")

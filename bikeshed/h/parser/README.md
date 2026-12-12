@@ -86,7 +86,7 @@ When `config.markdownBlock` is enabled, `initialDocumentParse()` runs **`parseBl
 
 Both `parseBlocks()` (with `stopAtNewline=True`) and `nodesFromStream()` (whole stream) call **`parseInlineNodes()`** (which delegates immediately to **`_parseRawHtmlNodes()`** when `config.rawHtml` is true).
 
-`parseInlineNodes()` jumps between `ACTUAL_NODE_START_CHARS` (`& < \` ' ~ [ { | \ — -`) using mode-specific scan regexes (`_INLINE_MODE_SEARCH_TABLE`, with single-charset line-stop regexes) and inline fast paths for bare `<tag>`/`</tag>`, `|var|`, and 3/5-node balanced autolinks:
+`parseInlineNodes()` jumps between `ACTUAL_NODE_START_CHARS` (`& < \` ' ~ [ { | \ -`) using mode-specific scan regexes (`_INLINE_MODE_SEARCH_TABLE`, with single-charset line-stop regexes) and inline fast paths for bare `<tag>`/`</tag>`, `|var|`, and 3/5-node balanced autolinks:
 
 - Contiguous plain text is accumulated via `textStart`, dedented after newlines when `minIndent > 0` (`_stripIndentAfterNewlines()`), curlified (`RawText.curlifyApostrophes()`), and merged into adjacent `RawText` nodes whenever their emitted newlines match their source line span.
 - At each candidate start character, it invokes **`parseNode()`**:
@@ -97,7 +97,7 @@ Both `parseBlocks()` (with `stopAtNewline=True`) and `nodesFromStream()` (whole 
 
 `parseNode()` dispatches based on the leading 1–3 characters, `ParseConfig` flags, and `inOpaque` / `inA` / `inDfn` state:
 
-- **`--` / `—` at EOL**: Em-dash + zero-width space (`emdashRe`).
+- **`--` at EOL**: Em-dash (`—`), prefixed with a space unless at start-of-stream or preceded by whitespace (leaving the newline intact).
 - **`&`**: **`html.parseCharRef()`** — HTML named/numeric character references and `&bs...;` Bikeshed escapes.
 - **`<`**: **`parseAngleStart()`**:
   - `<!` → `html.parseDoctype()` / `html.parseComment()`.

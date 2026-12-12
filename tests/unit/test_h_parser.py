@@ -386,16 +386,24 @@ class TestInlineAndBlockParsing(unittest.TestCase):
         # triple dashes `---\n`, failed `[` before `--\n`, and start-of-line `--\n`).
         cfg = ParseConfig(markdownInline=True)
         for src, expected in [
-            ("foo--\nbar\n", "foo—\u200bbar"),
+            ("foo--\nbar\n", "foo —"),
+            ("foo --\nbar\n", "foo —"),
+            ("foo\t--\nbar\n", "foo\t—"),
+            ("foo—\nbar\n", "foo—"),
             ("foo---\nbar\n", "foo---"),
             ("foo--\n   \n", "foo--"),
-            ("foo--\n\nbar\n", "foo—\u200bbar"),
-            ("[foo--\nbar\n", "[foo—\u200bbar"),
-            ("--\nbar\n", "—\u200bbar"),
+            ("foo--\n\nbar\n", "foo —"),
+            ("[foo--\nbar\n", "[foo —"),
+            ("--\nbar\n", "—"),
         ]:
             s = Stream(src, config=cfg)
             nodes, _ = parseInlineNodes(s, 0, stopAtNewline=True)
             self.assertEqual("".join(str(n) for n in nodes), expected, src)
+
+        # Without stopAtNewline, the newline and following indentation stay untouched.
+        sMulti = Stream("foo--\n\tbar\nfoo --\nbar\nfoo\n--\nbar\n", config=cfg)
+        nodesMulti, _ = parseInlineNodes(sMulti, 0, stopAtNewline=False)
+        self.assertEqual("".join(str(n) for n in nodesMulti), "foo —\n\tbar\nfoo —\nbar\nfoo\n—\nbar\n")
 
         # Verify scanLineIndent across pure-space, pure-tab, and mixed lines.
         samples = [
