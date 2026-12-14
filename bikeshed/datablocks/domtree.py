@@ -15,7 +15,7 @@ from .dedent import removeIndent
 if t.TYPE_CHECKING:
     import kdl
 
-_TREE_LINE_RE = re.compile(r"^((?:[│|]   |    )*)(?:[├└|\\+][─-]{2} )(.*)$")
+_TREE_LINE_RE = re.compile(r"^((?:[│|]   |    )*)(?:[├└│|\\+'-][─-]{2} )(.*)$")
 _ROOT_RE = re.compile(r"^(#document(?:-fragment)?)(?: (\(.*\)))?$")
 _DATA_NODE_RE = re.compile(r"^(#text|#cdata-section|#comment):(?: (.*))?$")
 _PI_NODE_RE = re.compile(r"^#processing-instruction (\S+):(?: (.*))?$")
