@@ -213,6 +213,62 @@ url: https://www.example.com/; spec: EXAMPLE; type: dfn;
         self.assertIn("No 'dfn' refs found for 'css grid'.", console)
         self.assertEqual(console.count("Parsed a dfn autolink ([=...=]) inside of an <a>."), 2)
 
+    def test_link_defaults_permission(self) -> None:
+        # Regression test for #2250 / PR #2393.
+        competing = """
+<pre class="anchors">
+urlPrefix: https://example.com/alpha/
+    spec: alpha-spec; type: permission
+        text: "demo-perm"
+urlPrefix: https://example.com/beta/
+    spec: beta-spec; type: permission
+        text: "demo-perm"
+</pre>
+<p id=perms><a permission>"demo-perm"</a> <a permission>demo-perm</a> <a data-link-type=permission>"demo-perm"</a> {{"demo-perm"!!permission}}</p>
+"""
+        _, ambiguousConsole = _preprocessSpec(competing)
+        self.assertIn("Multiple possible '\"demo-perm\"' permission refs.", ambiguousConsole)
+
+        datablock = """
+<pre class="link-defaults">
+spec: beta-spec
+    type: permission
+        text: "demo-perm"
+</pre>
+"""
+        for label, extraBody, extraMeta in (
+            ("datablock", datablock, ""),
+            ("metadata", "", "Link Defaults: beta-spec (permission) demo-perm"),
+        ):
+            with self.subTest(source=label):
+                doc, console = _preprocessSpec(competing + extraBody, extraMeta=extraMeta)
+                self.assertEqual(console, "")
+                with doc:
+                    p = find("#perms", doc)
+                    assert p is not None
+                    links = h.findByTag(p, "a")
+                    self.assertEqual([a.get("href") for a in links], ["https://example.com/beta/#demo-perm"] * 4)
+                    self.assertEqual([a.get("data-link-type") for a in links], ["permission"] * 4)
+
+        foreignBody = """
+<pre class="anchors">
+url: https://example.com/other/#perm-bluetooth; spec: other-spec; type: permission; text: "bluetooth"
+</pre>
+<pre class="link-defaults">
+spec:web-bluetooth
+    type: permission
+        text: "bluetooth"
+</pre>
+<p id=bt><a permission>"bluetooth"</a></p>
+"""
+        doc, console = _preprocessSpec(foreignBody)
+        self.assertEqual(console, "")
+        with doc:
+            a = find("#bt a", doc)
+            assert a is not None
+            self.assertEqual(a.get("data-link-type"), "permission")
+            self.assertEqual(a.get("href"), "https://webbluetoothcg.github.io/web-bluetooth/#permissiondef-bluetooth")
+
     def test_remove_multiple_links_preserves_all_opaque_elements(self) -> None:
         body = """
 <dfn>widget</dfn>
