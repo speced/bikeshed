@@ -11,6 +11,23 @@ from ..update.mode import UpdateMode
 type _VersionInfo = tuple[str, str]
 
 
+def _readLivePyprojectVersion(repoRoot: str) -> str | None:
+    """Read static `[project].version` from `pyproject.toml` in an editable checkout, if available."""
+    import os  # noqa: PLC0415
+    import tomllib  # noqa: PLC0415
+
+    pyprojectPath = os.path.join(repoRoot, "pyproject.toml")
+    try:
+        with open(pyprojectPath, "rb") as fh:
+            data = tomllib.load(fh)
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    project = data.get("project")
+    if isinstance(project, dict) and isinstance(version := project.get("version"), str) and version.strip():
+        return version.strip()
+    return None
+
+
 def _readVersion() -> _VersionInfo:
     """Read Bikeshed's semver (plus dev/git suffix for non-PyPI installs) for `--version` and help descriptions."""
     import importlib.metadata  # noqa: PLC0415
@@ -31,8 +48,13 @@ def _readVersion() -> _VersionInfo:
             dirInfo = directUrl.get("dir_info")
             vcsInfo = directUrl.get("vcs_info")
             if isinstance(dirInfo, dict) and dirInfo.get("editable"):
+                import os  # noqa: PLC0415
+
                 from .. import config, repository  # noqa: PLC0415
 
+                repoRoot = os.path.dirname(config.scriptPath())
+                if liveVersion := _readLivePyprojectVersion(repoRoot):
+                    semver = liveVersion
                 semver += "-dev"
                 if headRev := repository.getGitHeadRevision(config.scriptPath()):
                     semver += f"+{headRev[:7]}"

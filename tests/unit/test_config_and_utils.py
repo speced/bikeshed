@@ -1379,17 +1379,34 @@ See [[CFG-ONLY]], [[SHARED-REF]], [=cfg widget=], and [=shared widget=].
             self.assertEqual(_readVersion(), ("9.0.0", "Bikeshed v9.0.0: "))
 
         editableJson = json.dumps({"url": "file:///repo", "dir_info": {"editable": True}})
-        with (
-            mock.patch.object(importlib.metadata, "distribution", return_value=FakeDist("9.0.0", editableJson)),
-            mock.patch.object(repository, "getGitHeadRevision", return_value="1234567890abcdef"),
-        ):
-            self.assertEqual(_readVersion(), ("9.0.0-dev+1234567", "Bikeshed v9.0.0-dev+1234567: "))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pkgDir = os.path.join(tmpdir, "bikeshed")
+            os.makedirs(pkgDir)
 
-        with (
-            mock.patch.object(importlib.metadata, "distribution", return_value=FakeDist("9.0.0", editableJson)),
-            mock.patch.object(repository, "getGitHeadRevision", return_value=None),
-        ):
-            self.assertEqual(_readVersion(), ("9.0.0-dev", "Bikeshed v9.0.0-dev: "))
+            # Without pyproject.toml, editable install falls back to dist.version.
+            with (
+                mock.patch.object(importlib.metadata, "distribution", return_value=FakeDist("9.0.0", editableJson)),
+                mock.patch.object(config, "scriptPath", return_value=pkgDir),
+                mock.patch.object(repository, "getGitHeadRevision", return_value="1234567890abcdef"),
+            ):
+                self.assertEqual(_readVersion(), ("9.0.0-dev+1234567", "Bikeshed v9.0.0-dev+1234567: "))
+
+            # With pyproject.toml present, editable install prefers the live version over stale dist metadata.
+            with open(os.path.join(tmpdir, "pyproject.toml"), "w", encoding="utf-8") as fh:
+                fh.write('[project]\nname = "bikeshed"\nversion = "9.1.0"\n')
+            with (
+                mock.patch.object(importlib.metadata, "distribution", return_value=FakeDist("9.0.0", editableJson)),
+                mock.patch.object(config, "scriptPath", return_value=pkgDir),
+                mock.patch.object(repository, "getGitHeadRevision", return_value="1234567890abcdef"),
+            ):
+                self.assertEqual(_readVersion(), ("9.1.0-dev+1234567", "Bikeshed v9.1.0-dev+1234567: "))
+
+            with (
+                mock.patch.object(importlib.metadata, "distribution", return_value=FakeDist("9.0.0", editableJson)),
+                mock.patch.object(config, "scriptPath", return_value=pkgDir),
+                mock.patch.object(repository, "getGitHeadRevision", return_value=None),
+            ):
+                self.assertEqual(_readVersion(), ("9.1.0-dev", "Bikeshed v9.1.0-dev: "))
 
         vcsJson = json.dumps({"url": "https://github.com/speced/bikeshed.git", "vcs_info": {"commit_id": "abcdef1234"}})
         with mock.patch.object(importlib.metadata, "distribution", return_value=FakeDist("9.0.0", vcsJson)):
