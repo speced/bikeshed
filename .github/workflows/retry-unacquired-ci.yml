@@ -1,0 +1,86 @@
+# Automatically re-run failed CI jobs only when every failed job failed to
+# acquire a hosted runner (zero steps ran), so transient GitHub runner
+# provisioning timeouts recover to green without masking real failures.
+name: Retry Unacquired CI Jobs
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    name: Retry unacquired jobs
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Rerun jobs that never acquired a runner
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+
+          repo = os.environ["GH_REPO"]
+          run_id = os.environ["RUN_ID"]
+          run_attempt = os.environ["RUN_ATTEMPT"]
+
+          result = subprocess.run(
+              [
+                  "gh",
+                  "api",
+                  "--paginate",
+                  "--slurp",
+                  f"/repos/{repo}/actions/runs/{run_id}/attempts/{run_attempt}/jobs?per_page=100",
+              ],
+              check=True,
+              capture_output=True,
+              text=True,
+          )
+          pages = json.loads(result.stdout)
+          jobs = [job for page in pages for job in page.get("jobs", [])]
+
+          ok_conclusions = {"success", "skipped", "neutral"}
+          non_passing = [j for j in jobs if j.get("conclusion") not in ok_conclusions]
+
+          if not non_passing:
+              print(f"No failed jobs found for run {run_id} (attempt {run_attempt}); nothing to retry.")
+              sys.exit(0)
+
+          def is_unacquired_failure(job: dict) -> bool:
+              return (
+                  job.get("conclusion") == "failure"
+                  and job.get("runner_id") in (None, 0)
+                  and not job.get("runner_name")
+                  and not job.get("steps")
+              )
+
+          real_failures = [j for j in non_passing if not is_unacquired_failure(j)]
+          if real_failures:
+              names = ", ".join(f"{j.get('name')} ({j.get('conclusion')})" for j in real_failures)
+              print(f"Skipping retry; run {run_id} (attempt {run_attempt}) has real failure(s): {names}")
+              sys.exit(0)
+
+          unacquired_names = ", ".join(j.get("name", "<unnamed>") for j in non_passing)
+          print(
+              f"All failed jobs in run {run_id} (attempt {run_attempt}) never acquired a runner "
+              f"({unacquired_names}); triggering rerun of failed jobs.",
+              flush=True,
+          )
+          subprocess.run(
+              ["gh", "api", "--method", "POST", f"/repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs"],
+              check=True,
+          )
+          PY

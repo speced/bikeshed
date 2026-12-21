@@ -10,12 +10,16 @@ on:
   pull_request:
   workflow_dispatch: {}
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     needs: lint
     runs-on: ${{ matrix.os }}
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         python-version:
           - '3.12'
@@ -24,6 +28,10 @@ jobs:
           - windows-latest
           - ubuntu-latest
           - macos-latest
+        exclude:
+          - os: macos-latest
+            python-version: '3.12'
+            # Only run a single macos job, since they time out so often.
 
     steps:
     - uses: actions/checkout@v7
