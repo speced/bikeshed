@@ -365,6 +365,36 @@ class TestTestRunnerHelpers(unittest.TestCase):
                 self.assertEqual(ctx.exception.code, 1)
                 self.assertIn(expected, buf.getvalue())
 
+    def test_handleTest_missing_testsuite_message(self) -> None:
+        from bikeshed import cli  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            missingTestsDir = os.path.join(tmpdir, "tests")
+            for argv in (["bikeshed", "test"], ["bikeshed", "test", "--unit"], ["bikeshed", "test", "--rebase"]):
+                with self.subTest(argv=argv):
+                    buf = io.StringIO()
+                    with (
+                        m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+                        mock.patch.object(test, "defaultTestDir", return_value=missingTestsDir),
+                        mock.patch.object(sys, "argv", argv),
+                        self.assertRaises(SystemExit) as ctx,
+                    ):
+                        cli.main()
+                    self.assertEqual(ctx.exception.code, 1)
+                    out = buf.getvalue()
+                    self.assertIn("PyPI", out)
+                    self.assertIn("CONTRIBUTING.md", out)
+
+            bufExplicit = io.StringIO()
+            with (
+                m.newMessageState(fh=bufExplicit, printMode="plain", dieOn="nothing"),
+                mock.patch.object(sys, "argv", ["bikeshed", "test", "--test-dir", missingTestsDir]),
+                self.assertRaises(SystemExit) as ctx,
+            ):
+                cli.main()
+            self.assertEqual(ctx.exception.code, 1)
+            self.assertIn(f"Could not find a Bikeshed test suite at '{missingTestsDir}'.", bufExplicit.getvalue())
+
     def test_allowedPath_filter_matching_and_sortTests(self) -> None:
         fManual = test.TestFilter(groups=test.TestGroup.MANUAL)
         self.assertTrue(test.allowedPath("manual/basic001/basic001.bs", fManual))

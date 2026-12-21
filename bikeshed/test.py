@@ -25,9 +25,31 @@ if t.TYPE_CHECKING:
 
 def defaultTestDir() -> str:
     installedTests = os.path.abspath(os.path.join(config.scriptPath(), "..", "tests"))
-    if os.path.isdir(installedTests):
+    if os.path.isfile(os.path.join(installedTests, "metadata.kdl")):
         return installedTests
     return os.path.abspath("tests")
+
+
+def validateTestDir(filters: TestFilter) -> bool:
+    """Verify that the resolved test directory contains a Bikeshed test suite, emitting a friendly error if not."""
+    testDir = filters.resolvedTestDir
+    hasMetadata = os.path.isfile(os.path.join(testDir, "metadata.kdl"))
+    if filters.testDir is not None:
+        if filters.groups == TestGroup.UNIT:
+            if os.path.isdir(os.path.join(testDir, "unit")):
+                return True
+        elif hasMetadata:
+            return True
+        m.die(f"Could not find a Bikeshed test suite at '{testDir}'.")
+        return False
+    if hasMetadata:
+        return True
+    m.die(
+        "Could not find Bikeshed's test suite. The published PyPI version does not include the test suite;\n"
+        + "to run tests, install Bikeshed locally from a git checkout (or pass --test-dir).\n"
+        + "See https://github.com/speced/bikeshed/blob/main/CONTRIBUTING.md for instructions.",
+    )
+    return False
 
 
 TEST_FILE_EXTENSIONS = (".bs", ".tar")
@@ -333,6 +355,8 @@ def run(
     binary: str | None = None,
     extraArgs: t.Sequence[str] = (),
 ) -> bool:
+    if not validateTestDir(filters):
+        return False
     runUnit = TestGroup.UNIT in filters.groups
     runSpecs = bool(filters.groups & TestGroup.SPECS)
     unitPassed = True
@@ -406,6 +430,8 @@ def rebase(
     md: t.MetadataLayer | None = None,
     profile: bool = False,
 ) -> bool:
+    if not validateTestDir(filters):
+        return False
     testDir = filters.resolvedTestDir
     paths = testPaths(filters)
     if len(paths) == 0:

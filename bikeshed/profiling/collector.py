@@ -245,6 +245,8 @@ def handleProfileCli(options: argparse.Namespace, extras: list[str], cliMain: t.
             groups=groups,
             testDir=getattr(options, "testDir", None),
         )
+        if not test.validateTestDir(filters):
+            sys.exit(1)
         analysis = profileTest(filters, options)
     else:
         # Default: profile spec

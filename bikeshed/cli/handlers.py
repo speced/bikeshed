@@ -338,6 +338,8 @@ def handleTest(options: argparse.Namespace, extras: list[str]) -> None:
         if shutil.which(options.binary) is None:
             m.die(f"Could not find executable '{options.binary}'.")
             sys.exit(1)
+    if not test.validateTestDir(filters):
+        sys.exit(1)
     md = metadata.fromCommandLine(extras) if not options.binary else None
     with m.usingMessageState(m.getState().replace(dieOn="nothing")):
         if options.rebase:
