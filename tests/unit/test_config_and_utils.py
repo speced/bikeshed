@@ -1362,6 +1362,49 @@ See [[CFG-ONLY]], [[SHARED-REF]], [=cfg widget=], and [=shared widget=].
                         assert defaultPy is not None
                         self.assertEqual(defaultPy["scopeName"], "source.python")
 
+    def test_readVersion_pep610_detection(self) -> None:
+        import importlib.metadata  # noqa: PLC0415
+
+        from bikeshed.cli.parser import _readVersion  # noqa: PLC0415
+
+        class FakeDist:
+            def __init__(self, version: str, directUrl: str | None) -> None:
+                self.version = version
+                self._directUrl = directUrl
+
+            def read_text(self, filename: str) -> str | None:
+                return self._directUrl if filename == "direct_url.json" else None
+
+        with mock.patch.object(importlib.metadata, "distribution", return_value=FakeDist("9.0.0", None)):
+            self.assertEqual(_readVersion(), ("9.0.0", "Bikeshed v9.0.0: "))
+
+        editableJson = json.dumps({"url": "file:///repo", "dir_info": {"editable": True}})
+        with (
+            mock.patch.object(importlib.metadata, "distribution", return_value=FakeDist("9.0.0", editableJson)),
+            mock.patch.object(repository, "getGitHeadRevision", return_value="1234567890abcdef"),
+        ):
+            self.assertEqual(_readVersion(), ("9.0.0-dev+1234567", "Bikeshed v9.0.0-dev+1234567: "))
+
+        with (
+            mock.patch.object(importlib.metadata, "distribution", return_value=FakeDist("9.0.0", editableJson)),
+            mock.patch.object(repository, "getGitHeadRevision", return_value=None),
+        ):
+            self.assertEqual(_readVersion(), ("9.0.0-dev", "Bikeshed v9.0.0-dev: "))
+
+        vcsJson = json.dumps({"url": "https://github.com/speced/bikeshed.git", "vcs_info": {"commit_id": "abcdef1234"}})
+        with mock.patch.object(importlib.metadata, "distribution", return_value=FakeDist("9.0.0", vcsJson)):
+            self.assertEqual(_readVersion(), ("9.0.0+git.abcdef1", "Bikeshed v9.0.0+git.abcdef1: "))
+
+        with mock.patch.object(importlib.metadata, "distribution", return_value=FakeDist("9.0.0", "not-json")):
+            self.assertEqual(_readVersion(), ("9.0.0", "Bikeshed v9.0.0: "))
+
+        with mock.patch.object(
+            importlib.metadata,
+            "distribution",
+            side_effect=importlib.metadata.PackageNotFoundError("bikeshed"),
+        ):
+            self.assertEqual(_readVersion(), ("???", ""))
+
 
 if __name__ == "__main__":
     unittest.main()

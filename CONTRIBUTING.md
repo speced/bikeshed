@@ -33,7 +33,7 @@ If you don't run these beforehand,
 your contributions might fail just due to violating the linting rules.
 
 From the root directory of the project, run the `./lint` script,
-which will sync the `uv` environment and invoke `ruff`, `black`, `mypy`, `deptry`, unit tests, `pylint`, and `check-manifest` in the correct way for you.
+which will sync the `uv` environment and invoke `ruff`, `black`, `mypy`, `deptry`, unit tests, and `pylint` in the correct way for you.
 Fix anything that any of these are complaining about;
 if they are all happy, you're good.
 

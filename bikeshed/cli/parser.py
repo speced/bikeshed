@@ -4,25 +4,41 @@ from __future__ import annotations
 
 import argparse
 
-from .. import config
 from .. import messages as m
 from ..update.mode import UpdateMode
 
+# (version string for `--version`, formatted prefix for CLI help description)
+type _VersionInfo = tuple[str, str]
 
-def _readVersion() -> tuple[str, str]:
-    """Read Bikeshed's semver (plus optional dev suffix) for `--version` and help descriptions."""
+
+def _readVersion() -> _VersionInfo:
+    """Read Bikeshed's semver (plus dev/git suffix for non-PyPI installs) for `--version` and help descriptions."""
+    import importlib.metadata  # noqa: PLC0415
+    import json  # noqa: PLC0415
+
     try:
-        with open(config.scriptPath("semver.txt"), encoding="utf-8") as fh:
-            semver = fh.read().strip()
-        try:
-            with open(config.scriptPath("semver-dev.txt"), encoding="utf-8") as fh:
-                devSegment = fh.read().strip()
-                semver += "-" + devSegment
-        except FileNotFoundError:
-            pass
-        return semver, f"Bikeshed v{semver}: "
-    except FileNotFoundError:
+        dist = importlib.metadata.distribution("bikeshed")
+    except importlib.metadata.PackageNotFoundError:
         return "???", ""
+
+    semver = dist.version
+    if directUrlText := dist.read_text("direct_url.json"):
+        try:
+            directUrl = json.loads(directUrlText)
+        except ValueError:
+            directUrl = None
+        if isinstance(directUrl, dict):
+            dirInfo = directUrl.get("dir_info")
+            vcsInfo = directUrl.get("vcs_info")
+            if isinstance(dirInfo, dict) and dirInfo.get("editable"):
+                from .. import config, repository  # noqa: PLC0415
+
+                semver += "-dev"
+                if headRev := repository.getGitHeadRevision(config.scriptPath()):
+                    semver += f"+{headRev[:7]}"
+            elif isinstance(vcsInfo, dict) and isinstance(commitId := vcsInfo.get("commit_id"), str) and commitId:
+                semver += f"+git.{commitId[:7]}"
+    return semver, f"Bikeshed v{semver}: "
 
 
 def createParser() -> argparse.ArgumentParser:

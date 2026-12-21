@@ -19,7 +19,6 @@ COPY --from=specdata /app/spec-data /app/spec-data
 
 # Install dependencies first so Docker caches them across code changes.
 COPY pyproject.toml uv.lock README.md LICENSE /app/
-COPY bikeshed/semver.txt /app/bikeshed/
 COPY bikeshed/highlight/LICENSE /app/bikeshed/highlight/
 RUN uv sync --locked --no-dev --no-install-project
 
