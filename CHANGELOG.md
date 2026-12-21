@@ -4,6 +4,9 @@ Notable user-facing changes to Bikeshed are documented here, newest first. To ge
 
 ## Unreleased
 
+* Fixed an [ancient bug](https://github.com/speced/bikeshed/issues/99) afflicting dfns for overloaded methods.
+* 
+
 ## 9.1.0 - 2026-12-21
 
 * Added a new `dom-tree` datablock (per [issue 3345](https://github.com/speced/bikeshed/issues/3345), which lets you write a dom tree in a few forms (either XML-in-KDL, or the ASCII-art syntax used in Live DOM Viewer, or an actually-ascii variant of that) and get a nicely formatted/linked version of the tree.
