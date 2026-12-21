@@ -4,8 +4,11 @@ Notable user-facing changes to Bikeshed are documented here, newest first. To ge
 
 ## Unreleased
 
+## 9.1.0 - 2026-12-21
+
 * Added a new `dom-tree` datablock (per [issue 3345](https://github.com/speced/bikeshed/issues/3345), which lets you write a dom tree in a few forms (either XML-in-KDL, or the ASCII-art syntax used in Live DOM Viewer, or an actually-ascii variant of that) and get a nicely formatted/linked version of the tree.
 * Changed to match Chicago Manual Of Style (now recommended by the W3C), so the "end a line in `--`" feature now puts spaces around the replacement em-dash.
+* Switched to uv-based running/building. (Shouldn't have any effect on normal users, just people running Bikeshed from a local editable install.)
 
 ## 9.0.0 - 2026-12-10
 
