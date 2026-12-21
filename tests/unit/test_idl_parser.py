@@ -304,6 +304,17 @@ class TestIdlQueriesAndNormalization(unittest.TestCase):
         # Unknown method fallback normalizes whitespace
         self.assertEqual(parser.normalizedMethodNames("missing( a , b )", "NoSuch"), ["missing(a, b)"])
 
+        # Empty parens match a 0-arg method rather than falling through to an unrelated optional-arg overload
+        zeroArgParser = IDLParser(
+            """
+            interface Alpha { undefined ping(); };
+            interface Beta { undefined ping(optional long x); };
+            """,
+        )
+        self.assertEqual(zeroArgParser.normalizedMethodNames("ping()", "Alpha"), ["ping()"])
+        self.assertEqual(zeroArgParser.normalizedMethodNames("ping()"), ["ping()"])
+        self.assertEqual(zeroArgParser.normalizedMethodNames("ping()", "Beta"), ["ping(x)", "ping()"])
+
         # findMethods skips `IncludesStatement` named Foo and resolves method on `Interface` Foo
         found = parser.findMethods("Foo/op(long a, DOMString b)")
         self.assertEqual(len(found), 1)

@@ -323,7 +323,7 @@ class IDLParser:
                 prefix = match.group(1).strip()
                 return [f"{prefix}({argName})" for argName in parsedArgs.argumentNames]
             name = match.group(1).strip() + match.group(3)
-            argumentNames = [arg.strip() for arg in match.group(2).split(",")]
+            argumentNames = [arg.strip() for arg in match.group(2).split(",") if arg.strip() != ""]
         else:
             name = methodText
             argumentNames = None

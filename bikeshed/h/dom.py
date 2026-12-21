@@ -239,6 +239,7 @@ def findByLangClass(doc: t.SpecT) -> list[Element]:
 
 _SECTION_HEADING_TAGS = ("h2", "h3", "h4", "h5", "h6")
 _SECTION_HEADING_SET = frozenset(_SECTION_HEADING_TAGS)
+_DFN_TAG_SET = frozenset(("dfn", *_SECTION_HEADING_TAGS))
 
 
 def findHeadings(doc: t.SpecT) -> list[Element]:
@@ -905,6 +906,7 @@ def dedupIDs(doc: t.SpecT) -> None:
         assert seenIds is not None
         usedIds = seenIds
     complaints: list[_DupeComplaint] = []
+    renamedDfns: dict[Element, str] = {}
     for dupeId, els in dupesList:
         warnAboutDupes = not (dupeId.startswith("ref-for-") or _ISSUE_ID_RE.match(dupeId))
         complaintEls: list[Element] = []
@@ -912,12 +914,24 @@ def dedupIDs(doc: t.SpecT) -> None:
             for el in els:
                 if not el.bsSilentlyDedup:
                     complaintEls.append(el)
+        # Prefer keeping `dupeId` on the first element that lacks a distinct unused `bs-alternate-id`
+        # (e.g. a 0-arg `Foo()` colliding with an earlier `Foo(bar)` that has `dom-foo-foo-bar`).
+        keeperIdx = 0
+        for idxEl, el in enumerate(els):
+            altId = el.rareBs.get("bs-alternate-id") if el.rareBs is not None else None
+            if not altId or altId == dupeId or altId in usedIds:
+                keeperIdx = idxEl
+                break
         dedupIndex = 1
-        for el in els[1:]:
+        for idxEl, el in enumerate(els):
+            if idxEl == keeperIdx:
+                continue
             altId = el.rareBs.get("bs-alternate-id") if el.rareBs is not None else None
             if altId and altId not in usedIds:
                 newId = safeID(doc, altId) if hasTranslateIds else altId
                 el.set("id", newId)
+                if el._tag in _DFN_TAG_SET:
+                    renamedDfns[el] = newId
                 if seenIds is not None:
                     seenIds.add(altId)
                     seenIds.add(newId)
@@ -931,6 +945,8 @@ def dedupIDs(doc: t.SpecT) -> None:
             dedupIndex += 1
             newId = safeID(doc, altId) if hasTranslateIds else altId
             el.set("id", newId)
+            if el._tag in _DFN_TAG_SET:
+                renamedDfns[el] = newId
             if seenIds is not None:
                 seenIds.add(altId)
                 seenIds.add(newId)
@@ -945,6 +961,9 @@ def dedupIDs(doc: t.SpecT) -> None:
             )
             details = ", ".join(f"<{loc.el._tag}> on line {loc.approxLine}" for loc in elLocations)
             complaints.append(_DupeComplaint(elLocations[0].sortKey, f"  '{dupeId}': {details}"))
+
+    if renamedDfns and (refs := getattr(doc, "refs", None)) is not None:
+        refs.updateLocalDfnUrls(renamedDfns)
 
     if complaints:
         complaints.sort(key=lambda x: x.sortKey)

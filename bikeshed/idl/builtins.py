@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .. import config, t
+from .. import config, h, t
 from ..refs.ref import Ref
 
 
@@ -141,20 +141,18 @@ def findLocalManualDfn(
     el: t.ElementT | None = None,
 ) -> tuple[Ref | str | None, str]:
     """
-    Fast local-only lookup matching `doc.refs.getRef(..., status='local', error=False)`.
-    Checks `localRefs.refs` directly in O(1) and only falls back to full `getRef` on
-    ambiguous matches, `dfn` conjugations, or IDL text variations (`_foo`, `foo()`, enum quotes).
+    Find a local manual `<dfn>` matching an IDL construct's `idlType`, `linkingTexts`, and `linkFors`.
 
-    Returns `(refOrSentinel, matchedText)`, where a `str` sentinel (e.g. `"ambiguous"` from
-    `ReferenceManager.getRef(..., error=False)`) indicates a non-unique/failed lookup and is
-    treated identically to `None` by callers. Keep variation checks in sync with
-    `ReferenceManager.queryRefs()` (`bikeshed/refs/manager.py`).
+    Checks exact linking texts first, then IDL spelling variations (`_foo` <-> `foo`,
+    `Name` -> `Name()` for non-functionish constructs such as callbacks, and `"val"` <-> `val`
+    for enum values). Does NOT expand empty-paren signatures like `foo()` to argful overloads
+    such as `foo(bar)` via `localRefs.methods`; that shorthand is for prose autolinks only.
     """
     localRefs = doc.refs.localRefs
     refsDict = localRefs.refs
-    localMethods = localRefs.methods
     linkTypes = config.linkTypeToDfnType.get(idlType) or frozenset((idlType,))
     forsToCheck: t.Sequence[str | None] = linkFors if linkFors else (None,)
+    isLowercase = idlType in config.lowercaseTypes
 
     def fallbackGetRef(text: str, linkFor: str | None) -> Ref | str | None:
         return doc.refs.getRef(
@@ -166,6 +164,39 @@ def findLocalManualDfn(
             error=False,
         )
 
+    def filterCandidates(candidates: list[Ref], linkFor: str | None) -> list[Ref]:
+        if linkFor is None:
+            matched = [r for r in candidates if r.type in linkTypes]
+        else:
+            matched = [r for r in candidates if r.type in linkTypes and linkFor in r.for_]
+        if len(matched) > 1:
+            seenUrls: set[str] = set()
+            deduped: list[Ref] = []
+            for r in sorted(matched, key=lambda x: x.text):
+                if r.url not in seenUrls:
+                    deduped.append(r)
+                    seenUrls.add(r.url)
+            matched = deduped
+        return matched
+
+    def hasAmbiguousForlessForeign(queryText: str) -> bool:
+        forlessRefs, _, _ = doc.refs.anchorBlockRefs.queryRefs(
+            linkType=idlType,
+            text=queryText,
+            linkFor="/",
+            export=True,
+        )
+        forlessRefs = doc.refs.filterObsoletes(forlessRefs)
+        if not forlessRefs:
+            forlessRefs, _, _ = doc.refs.foreignRefs.queryRefs(
+                linkType=idlType,
+                text=queryText,
+                linkFor="/",
+                export=True,
+            )
+            forlessRefs = doc.refs.filterObsoletes(forlessRefs)
+        return bool(forlessRefs)
+
     lastText = ""
     for idlText in linkingTexts:
         lastText = idlText
@@ -176,50 +207,43 @@ def findLocalManualDfn(
                     return ref, idlText
             continue
 
-        directCandidates = refsDict.get(idlText)
-        hasVariation = False
-        if not directCandidates:
-            alt1 = idlText[1:] if idlText.startswith("_") else ("_" + idlText)
-            if alt1 in refsDict:
-                hasVariation = True
-            elif "(" not in idlText and (
-                (idlText + "()") in refsDict or (localMethods and (idlText + "()") in localMethods)
-            ):
-                hasVariation = True
-            elif idlText.endswith("()") and localMethods and idlText in localMethods:
-                hasVariation = True
-            elif idlType == "enum-value":
-                altQuote = (
-                    idlText[1:-1] if len(idlText) >= 2 and idlText[0] == '"' and idlText[-1] == '"' else f'"{idlText}"'
-                )
-                if altQuote in refsDict:
-                    hasVariation = True
+        queryText = idlText if idlText.isascii() else h.unfixTypography(idlText)
+        if isLowercase:
+            queryText = queryText.lower()
+
+        directCandidates = refsDict.get(queryText)
+        varCandidates: list[Ref] | None = None
 
         for linkFor in forsToCheck:
             if directCandidates:
-                if linkFor is None:
-                    matched = [r for r in directCandidates if r.type in linkTypes]
-                else:
-                    matched = [r for r in directCandidates if r.type in linkTypes and linkFor in r.for_]
+                matched = filterCandidates(directCandidates, linkFor)
                 if len(matched) == 1:
-                    if linkFor is not None or not matched[0].for_:
-                        return matched[0], idlText
-                    # For-less match on a for-full local ref requires getRef's ambiguity check.
-                    ref = fallbackGetRef(idlText, linkFor)
-                    if ref:
-                        return ref, idlText
-                    continue
+                    if linkFor is None and matched[0].for_ and hasAmbiguousForlessForeign(queryText):
+                        continue
+                    return matched[0], idlText
                 if len(matched) > 1:
-                    ref = fallbackGetRef(idlText, linkFor)
-                    if ref:
-                        return ref, idlText
                     continue
-            if hasVariation or (
-                directCandidates and idlText.endswith("()") and localMethods and idlText in localMethods
-            ):
-                ref = fallbackGetRef(idlText, linkFor)
-                if ref:
-                    return ref, idlText
+
+            if varCandidates is None:
+                varCandidates = []
+                if queryText:
+                    altTexts: list[str] = [queryText[1:] if queryText.startswith("_") else f"_{queryText}"]
+                    if "(" not in queryText:
+                        altTexts.append(f"{queryText}()")
+                    if idlType == "enum-value":
+                        if len(queryText) >= 2 and queryText[0] == '"' and queryText[-1] == '"':
+                            altTexts.append(queryText[1:-1])
+                        elif queryText[0] != '"':
+                            altTexts.append(f'"{queryText}"')
+                    for alt in altTexts:
+                        if cand := refsDict.get(alt):
+                            varCandidates.extend(cand)
+            if varCandidates:
+                matched = filterCandidates(varCandidates, linkFor)
+                if len(matched) == 1:
+                    if linkFor is None and matched[0].for_ and hasAmbiguousForlessForeign(queryText):
+                        continue
+                    return matched[0], idlText
     return None, lastText
 
 

@@ -175,6 +175,168 @@ interface Foo {
         self.assertIn("No 'idl' refs found for 'baz'.", console)
         self.assertIn("Multiple possible 'idl' local refs for 'baz'.", console)
 
+    def test_idl_multiple_constructors_and_overloads_with_manual_dfns(self) -> None:
+        # Regression test for issue #99: no-arg / all-optional constructors and methods must not
+        # link to another overload's manual <dfn>, and dedupIDs must keep local Ref URLs in sync
+        # while preferring distinct bs-alternate-ids over circled-digit suffixes.
+        body = """
+<pre class=idl>
+[Exposed=Window]
+interface Foo {
+  constructor();
+  constructor(DOMString bar);
+  constructor(long baz);
+};
+
+[Exposed=Window]
+interface MultiManual {
+  constructor();
+  constructor(DOMString a);
+  constructor(long b);
+};
+
+[Exposed=Window]
+interface NoArgManual {
+  constructor();
+  constructor(DOMString a);
+  constructor(long b);
+};
+
+[Exposed=Window]
+interface ReversedCtors {
+  constructor(DOMString a);
+  constructor();
+};
+
+[Exposed=Window]
+interface OptOverload {
+  constructor(optional DOMString a);
+  constructor(long x, long y);
+};
+
+[Exposed=Window]
+interface OverloadedMethod {
+  undefined act();
+  undefined act(DOMString bar);
+  undefined act(long baz);
+};
+
+[Exposed=Window,
+ LegacyFactoryFunction=Make(),
+ LegacyFactoryFunction=Make(long w),
+ LegacyFactoryFunction=Make(long w, long h)]
+interface FactoryHost {};
+</pre>
+
+<pre class=idl>
+[Exposed=Window]
+interface IndirectCtor {
+  <span>constructor</span>();
+  constructor(DOMString bar);
+  constructor(long baz);
+};
+</pre>
+
+<dfn constructor for=Foo>Foo(bar)</dfn>
+<dfn constructor for=MultiManual>MultiManual(a)</dfn>
+<dfn constructor for=MultiManual>MultiManual(b)</dfn>
+<dfn constructor for=NoArgManual>NoArgManual()</dfn>
+<dfn constructor for=OptOverload>OptOverload(x, y)</dfn>
+<dfn method for=OverloadedMethod>act(bar)</dfn>
+<dfn constructor for=FactoryHost>Make(w)</dfn>
+<dfn constructor for=IndirectCtor>IndirectCtor(bar)</dfn>
+
+<p id=foo-links>{{Foo()}}, {{Foo(bar)}}, {{Foo(baz)}}, {{Foo/constructor()}}, {{Foo/constructor(bar)}}, {{Foo/constructor(baz)}}</p>
+<p id=multi-links>{{MultiManual()}}, {{MultiManual(a)}}, {{MultiManual(b)}}</p>
+<p id=noarg-links>{{NoArgManual()}}, {{NoArgManual(a)}}, {{NoArgManual(b)}}</p>
+<p id=rev-links>{{ReversedCtors()}}, {{ReversedCtors(a)}}</p>
+<p id=opt-links>{{OptOverload()}}, {{OptOverload(a)}}, {{OptOverload(x, y)}}</p>
+<p id=meth-links>{{OverloadedMethod/act()}}, {{OverloadedMethod/act(bar)}}, {{OverloadedMethod/act(baz)}}</p>
+<p id=factory-links>{{Make()}}, {{Make(w)}}, {{Make(w, h)}}</p>
+<p id=indirect-links>{{IndirectCtor()}}, {{IndirectCtor(bar)}}, {{IndirectCtor(baz)}}</p>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertEqual(console, "")
+        with doc:
+            expectedLinks = {
+                "#foo-links": [
+                    "#dom-foo-foo",
+                    "#dom-foo-foo-bar",
+                    "#dom-foo-foo-baz",
+                    "#dom-foo-foo",
+                    "#dom-foo-foo-bar",
+                    "#dom-foo-foo-baz",
+                ],
+                "#multi-links": [
+                    "#dom-multimanual-multimanual",
+                    "#dom-multimanual-multimanual-a",
+                    "#dom-multimanual-multimanual-b",
+                ],
+                "#noarg-links": [
+                    "#dom-noargmanual-noargmanual",
+                    "#dom-noargmanual-noargmanual-a",
+                    "#dom-noargmanual-noargmanual-b",
+                ],
+                "#rev-links": ["#dom-reversedctors-reversedctors", "#dom-reversedctors-reversedctors-a"],
+                "#opt-links": [
+                    "#dom-optoverload-optoverload",
+                    "#dom-optoverload-optoverload",
+                    "#dom-optoverload-optoverload-x-y",
+                ],
+                "#meth-links": [
+                    "#dom-overloadedmethod-act",
+                    "#dom-overloadedmethod-act-bar",
+                    "#dom-overloadedmethod-act-baz",
+                ],
+                "#factory-links": [
+                    "#dom-factoryhost-make",
+                    "#dom-factoryhost-make-w",
+                    "#dom-factoryhost-make-w-h",
+                ],
+                "#indirect-links": [
+                    "#dom-indirectctor-indirectctor",
+                    "#dom-indirectctor-indirectctor-bar",
+                    "#dom-indirectctor-indirectctor-baz",
+                ],
+            }
+            for selector, expectedHrefs in expectedLinks.items():
+                para = find(selector, doc)
+                assert para is not None
+                hrefs = [a.get("href") for a in h.findByTag(para, "a")]
+                self.assertEqual(hrefs, expectedHrefs, selector)
+
+            # In the IDL blocks, the matched manual overloads link to the post-dedup manual dfn IDs
+            # while unmatched overloads (including no-arg constructors) remain <dfn>s themselves.
+            idlPres = [pre for pre in h.findByTag(doc, "pre") if pre.hasClass("idl") and not pre.hasClass("index")]
+            firstIdlLinks = {a.get("href") for a in h.findByTag(idlPres[0], "a")}
+            for expectedHref in (
+                "#dom-foo-foo-bar",
+                "#dom-multimanual-multimanual-a",
+                "#dom-multimanual-multimanual-b",
+                "#dom-noargmanual-noargmanual",
+                "#dom-optoverload-optoverload-x-y",
+                "#dom-overloadedmethod-act-bar",
+                "#dom-factoryhost-make-w",
+            ):
+                self.assertIn(expectedHref, firstIdlLinks)
+
+            indirectLinks = {a.get("href") for a in h.findByTag(idlPres[1], "a")}
+            self.assertIn("#dom-indirectctor-indirectctor-bar", indirectLinks)
+            self.assertIsNotNone(find("dfn#dom-indirectctor-indirectctor", idlPres[1]))
+            self.assertIsNotNone(find("dfn#dom-foo-foo", idlPres[0]))
+            self.assertIsNotNone(find("dfn#dom-multimanual-multimanual", idlPres[0]))
+            self.assertIsNotNone(find("dfn#dom-optoverload-optoverload", idlPres[0]))
+            self.assertIsNotNone(find("dfn#dom-overloadedmethod-act", idlPres[0]))
+            self.assertIsNotNone(find("dfn#dom-factoryhost-make", idlPres[0]))
+
+            # Manual argful dfns must NOT have absorbed the no-arg linking text from sibling overloads.
+            fooBarDfn = find("#dom-foo-foo-bar", doc)
+            assert fooBarDfn is not None
+            self.assertEqual(fooBarDfn.get("data-lt"), "Foo(bar)|constructor(bar)")
+            optXyDfn = find("#dom-optoverload-optoverload-x-y", doc)
+            assert optXyDfn is not None
+            self.assertEqual(optXyDfn.get("data-lt"), "OptOverload(x, y)|constructor(x, y)")
+
     def test_higher_kinded_dict_members_and_complex_argumentdef(self) -> None:
         # Covers idl006 and idl007
         body = """

@@ -579,6 +579,21 @@ Following paragraph.
                 self.assertNotIn("ref-for-x", output)
                 self.assertNotIn("line 4", output)
 
+            with self.subTest(indexed=indexed, case="keeper_prefers_no_distinct_alt"):
+                spec = makeSpec(
+                    """
+                    <dfn id="dom-foo-foo" bs-line-number="1" bs-alternate-id="dom-foo-foo-bar">bar</dfn>
+                    <dfn id="dom-foo-foo" bs-line-number="2" bs-alternate-id="dom-foo-foo">noarg</dfn>
+                    """,
+                    indexed=indexed,
+                )
+                buf = io.StringIO()
+                with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+                    h.dedupIDs(spec)  # type: ignore[arg-type]
+                dfns = h.findByTag(spec, "dfn")  # type: ignore[arg-type]
+                self.assertEqual([d.get("id") for d in dfns], ["dom-foo-foo-bar", "dom-foo-foo"])
+                self.assertEqual(buf.getvalue(), "")
+
     def test_element_creation_helper_E(self) -> None:
         self.assertEqual(E.inline("hi").tag, "bs-inline")
         self.assertEqual(E.block("hi").tag, "bs-block")

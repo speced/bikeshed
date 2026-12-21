@@ -28,7 +28,7 @@ tokenizer
         ├─> parser (also imports tokenizer)
         │     └─> queries (also imports ast, parser)
         ├─> validation (imports ast)
-        ├─> builtins (standalone: config, refs.ref)
+        ├─> builtins (standalone: config, h, refs.ref)
         │     └─> builders (imports tokenizer, ast, validation, builtins)
         │           └─> main (imports ast, queries, validation, builtins, builders; lazy-imports merge)
         ├─> productions

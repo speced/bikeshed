@@ -503,6 +503,24 @@ class ReferenceManager:
         )
         self.cachedRefs.clear()
 
+    def updateLocalDfnUrls(self, renamedIds: t.Mapping[t.ElementT, str]) -> None:
+        """
+        Keep already-registered local `Ref` URLs in sync when `h.dedupIDs()` renames a `<dfn>`
+        element's `id` (e.g. when an earlier IDL `<dfn>` collides with a later manual `<dfn>`).
+        """
+        if not renamedIds or not self.localRefs.refs:
+            return
+        changed = False
+        for refList in self.localRefs.refs.values():
+            for ref in refList:
+                if ref.el is not None and (newId := renamedIds.get(ref.el)) is not None:
+                    newUrl = "#" + newId
+                    if ref.url != newUrl:
+                        ref.url = newUrl
+                        changed = True
+        if changed:
+            self.cachedRefs.clear()
+
     def filterObsoletes(self, refs: list[Ref]) -> list[Ref]:
         return utils.filterObsoletes(
             refs,
