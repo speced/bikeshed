@@ -19,7 +19,7 @@ jobs:
       matrix:
         python-version:
           - '3.12'
-          - '3.14.9'
+          - '3.14'
         os:
           - windows-latest
           - ubuntu-latest
@@ -27,16 +27,17 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
-    - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v7
+    - name: Set up uv (Python ${{ matrix.python-version }})
+      uses: astral-sh/setup-uv@v10
       with:
+        enable-cache: true
         python-version: ${{ matrix.python-version }}
     - name: Build and install package
       shell: bash
       run: |
-        python -m pip install --upgrade pip build setuptools wheel
-        python -m build --no-isolation
-        python -m pip install dist/*.whl
+        uv build
+        uv tool install dist/*.whl
+        uv tool dir --bin >> "$GITHUB_PATH"
     - name: Test with bikeshed
       shell: bash
       working-directory: ${{ runner.temp }}
@@ -55,9 +56,10 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
-    - name: Set up Python
-      uses: actions/setup-python@v7
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v10
       with:
+        enable-cache: true
         python-version: '3.14.9'
     - name: Build wheel into read-only mount
       shell: bash
@@ -65,10 +67,9 @@ jobs:
         RO_VENV: ${{ runner.temp }}/ro-venv
       run: |
         set -euo pipefail
-        python -m pip install --upgrade pip build setuptools wheel
-        python -m build --no-isolation
-        python -m venv "$RO_VENV"
-        "$RO_VENV/bin/python" -m pip install dist/*.whl
+        uv build --wheel
+        uv venv "$RO_VENV"
+        uv pip install --python "$RO_VENV/bin/python" dist/*.whl
         find "$RO_VENV" -exec touch -h -d '@1' {} +
         chmod -R a-w "$RO_VENV"
         sudo mount --bind "$RO_VENV" "$RO_VENV"
@@ -164,37 +165,39 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
-    - name: Set up Python
-      uses: actions/setup-python@v7
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v10
       with:
+        enable-cache: true
         python-version: '3.14.9'
-    - uses: psf/black@26.12.0
     - name: Install dependencies
       run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements-dev.txt
-        pip install -r .github/workflows/update-tests/requirements.txt
+        uv sync --locked
+        uv pip install -r .github/workflows/update-tests/requirements.txt
+    - name: Check formatting with black
+      run: |
+        uv run --no-sync black --check .
     - name: Lint with ruff
       run: |
-        ruff check bikeshed tests/unit
+        uv run --no-sync ruff check bikeshed tests/unit
 
     - name: Lint with pylint
       run: |
         echo "::add-matcher::.github/workflows/pylint-problem-matcher.json"
-        pylint bikeshed tests/unit *.py .github/workflows/update-tests/*.py
+        uv run --no-sync pylint bikeshed tests/unit *.py .github/workflows/update-tests/*.py
 
     - name: Lint with mypy
       run: |
-        mypy
+        uv run --no-sync mypy
 
     - name: Check dependencies with deptry
       run: |
-        deptry bikeshed
+        uv run --no-sync deptry bikeshed
 
     - name: Run unit tests
       run: |
-        bikeshed test --unit
+        uv run --no-sync bikeshed test --unit
 
     - name: Check MANIFEST.in
       run: |
-        check-manifest --no-build-isolation
+        uv run --no-sync check-manifest --no-build-isolation

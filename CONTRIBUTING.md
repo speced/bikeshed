@@ -3,18 +3,21 @@ Developing Bikeshed
 
 If you want to contribute back to Bikeshed,
 first make a fork on GitHub,
-then do an [editable install](https://tabatkins.github.io/bikeshed/#install-dev) of Bikeshed from your fork.
-(Uninstall any pip-installed version you may have beforehand,
-or use one of the several separate-environment things Python currently has
-(`venv`, `pipenv`, `virtualenv`...)
-to isolate it.)
-This way your local changes will be reflected when you run the `bikeshed` command,
-making it easy to test.
+then set up a local development environment using [`uv`](https://docs.astral.sh/uv/getting-started/installation/):
 
-(I recommend `pyenv`;
-I find it simple to use,
-and it's what I use to develop Bikeshed,
-so it has a high chance of working correctly.)
+```bash
+git clone https://github.com/<your-username>/bikeshed.git
+cd bikeshed
+uv sync
+```
+
+`uv sync` will automatically download a compatible Python if needed,
+create a project-local `.venv`,
+and install Bikeshed in editable mode along with all development and linting dependencies.
+You can then invoke your local Bikeshed via `uv run bikeshed ...`
+(or activate `.venv`, or run `uv tool install --editable .` to expose your local checkout globally as `bikeshed`).
+This way your local changes will be reflected immediately,
+making it easy to test.
 
 See [my blog post on cleanly handling a fork](https://www.xanthir.com/b4hf0)
 for guidance on how to fork responsibly
@@ -29,11 +32,8 @@ Bikeshed uses a number of services to lint its codebase.
 If you don't run these beforehand,
 your contributions might fail just due to violating the linting rules.
 
-To lint everything, first install `ruff`, `pylint`, `mypy`, and `black` from `pypi`.
-(You can automatically get the versions that the project currently uses by running `pip install -r requirements-dev.txt` from the project root.)
-
-Then, from the root directory of the project, run the `lint` script,
-which'll invoke all of these in the correct way for you.
+From the root directory of the project, run the `./lint` script,
+which will sync the `uv` environment and invoke `ruff`, `black`, `mypy`, `deptry`, unit tests, `pylint`, and `check-manifest` in the correct way for you.
 Fix anything that any of these are complaining about;
 if they are all happy, you're good.
 
@@ -93,15 +93,16 @@ then also write a unit or manual test that exercises it faster.
 Managing Requirements
 ---------------------
 
-Now that Bikeshed's recommended install path is via `pipx`,
-which automatically puts it in a clean environment for the user,
-I've simplified dependency management back to just relying on `requirements.txt`.
+Dependencies are declared in `pyproject.toml`
+(runtime dependencies under `[project.dependencies]`,
+development tools under `[dependency-groups]`)
+and locked for development and CI in `uv.lock`.
 
-If you add a new dependency, make sure to add it to this file.
-Use exact versions **only**, not ranges.
-(It makes installs more predictable, and doesn't affect users.
-It can affect devs, but they can be expected to know how to use `pyenv`
-or similar environment isolation tools.)
+If you add a new dependency, use `uv add <package>`
+(or `uv add --dev <package>` for dev-only tools).
+`pyproject.toml` sets `add-bounds = "major"` so `uv` automatically writes major-version bounds
+(allowing patch/minor/wheel updates for downstream installs while blocking breaking major upgrades)
+and updates `uv.lock` with exact locked versions for dev and CI.
 
 
 Data and Boilerplate Channels
