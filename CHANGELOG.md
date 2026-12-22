@@ -4,8 +4,14 @@ Notable user-facing changes to Bikeshed are documented here, newest first. To ge
 
 ## Unreleased
 
+## 9.1.1 - 2026-12-22
+
 * Fixed an [ancient bug](https://github.com/speced/bikeshed/issues/99) afflicting dfns for overloaded methods.
-* 
+* When resolving section links, use a full proper biblio search for the spec being linked to; fixes [issue 671](https://github.com/speced/bikeshed/issues/671).
+* Allow a simple `<dfn constructor>new Foo()</dfn>` syntax; fixes [issue 1667](https://github.com/speced/bikeshed/issues/1667).
+* When performing a manifest update, check all the local files against the manifest, in case any are missing or corrupted. ([Issue 1825](https://github.com/speced/bikeshed/issues/1825).)
+* Keep the cddl-module attribute in the output doc. ([Issue 3349](https://github.com/speced/bikeshed/pull/3349).)
+
 
 ## 9.1.0 - 2026-12-21
 
