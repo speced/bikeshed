@@ -79,6 +79,28 @@ def determineDfnType(dfn: t.ElementT, inferCSS: bool = False) -> str:
 _DFN_TYPE_TO_PREFIX: dict[str, str] = {v: k for k, v in config.dfnClassToType.items()}
 _IDL_FUNCTIONISH_TYPES: frozenset[str] = config.functionishTypes & config.idlTypes
 _IDL_TYPES_USING_FOR: frozenset[str] = config.idlTypes & config.typesUsingFor
+_CONSTRUCTOR_NEW_RE = re.compile(r"^new\s+([\w\[\]-]+\s*\(.*\))$")
+_CONSTRUCTOR_NAME_RE = re.compile(r"^([\w-]+)\s*\(.*\)$")
+
+
+def _inferConstructorFor(doc: t.SpecT, primaryDfnText: str) -> str | None:
+    match = _CONSTRUCTOR_NAME_RE.match(primaryDfnText)
+    if not match:
+        return None
+    ctorName = match.group(1)
+    if ctorName == "constructor":
+        return None
+    if doc.hasWidl and ctorName not in doc.widl.symbolTable:
+        # Handle [LegacyFactoryFunction=Alias(...)] / [NamedConstructor=Alias(...)]
+        # where the constructor name differs from its owning interface name.
+        owners = {
+            construct.name
+            for construct in doc.widl.constructs
+            if construct.name and any(ea.name == ctorName for ea in construct.constructors)
+        }
+        if len(owners) == 1:
+            return next(iter(owners))
+    return ctorName
 
 
 def _normalizeFunctionishDfn(
@@ -191,6 +213,13 @@ def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
         # Push the dfn type down to the <dfn> itself.
         if el.get("data-dfn-type") is None:
             el.set("data-dfn-type", dfnType)
+        # Support WebIDL's `new Foo(args)` constructor syntax:
+        # strip a leading `new ` from implicit linking text, and infer `for` from the constructor name.
+        if dfnType == "constructor":
+            if el.get("data-lt") is None and (newMatch := _CONSTRUCTOR_NEW_RE.match(primaryDfnText)):
+                primaryDfnText = newMatch.group(1)
+            if not dfnFor:
+                dfnFor = _inferConstructorFor(doc, primaryDfnText)
         # Push the for value too.
         if dfnFor:
             el.set("data-dfn-for", dfnFor)

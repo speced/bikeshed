@@ -337,6 +337,148 @@ interface IndirectCtor {
             assert optXyDfn is not None
             self.assertEqual(optXyDfn.get("data-lt"), "OptOverload(x, y)|constructor(x, y)")
 
+    def test_idl_constructor_new_syntax_and_inferred_for(self) -> None:
+        # Regression test for issue #1667: `<dfn constructor>` supports WebIDL's
+        # `new Example(arg)` syntax (with or without explicit `<code>`, `for`, or `lt`).
+        body = """
+<pre class=idl>
+[Exposed=Window]
+interface URLSearchParams {
+  constructor(optional USVString init = "");
+};
+
+[Exposed=Window]
+interface PlainNoCode {
+  constructor(DOMString a, long b);
+};
+
+[Exposed=Window]
+interface MultiNew {
+  constructor();
+  constructor(DOMString x);
+};
+
+[Exposed=Window, LegacyFactoryFunction=MakeWidget(optional DOMString label)]
+interface Widget {
+  constructor();
+};
+
+[Exposed=Window, LegacyFactoryFunction=MakeExplicit(DOMString name)]
+interface ExplicitHost {};
+</pre>
+
+<p id=with-code>The <dfn constructor><code>new URLSearchParams(<var ignore>init</var>)</code></dfn> constructor steps are:</p>
+<p id=without-code>The <dfn constructor>new PlainNoCode(|a|, |b|)</dfn> constructor steps are (using |a| and |b|):</p>
+<p id=no-new>The <dfn constructor>NoIdlCtor(|arg|)</dfn> constructor (using |arg|):</p>
+<p id=multi-zero>The <dfn constructor><code>new MultiNew()</code></dfn> constructor steps are:</p>
+<p id=multi-one>The <dfn constructor>new MultiNew(<var ignore>x</var>)</dfn> constructor steps are:</p>
+<p id=lff-inferred>The <dfn constructor><code>new MakeWidget(<var ignore>label</var>)</code></dfn> steps are:</p>
+<p id=lff-explicit>The <dfn constructor for=ExplicitHost><code>new MakeExplicit(<var ignore>name</var>)</code></dfn> steps are:</p>
+<p id=typed-args>The <dfn constructor>new TypedCtor(optional DOMString |val| = "")</dfn> (using |val|).</p>
+<p id=explicit-lt>The <dfn constructor lt="ExplicitLt(arg)"><code>new ExplicitLt(<var ignore>arg</var>)</code></dfn> steps are:</p>
+<div dfn-for=InheritedHost><p id=inherited-for>The <dfn constructor>new InheritedCtor()</dfn> steps are:</p></div>
+
+<p id=links>{{URLSearchParams(init)}}, {{URLSearchParams()}}, {{URLSearchParams/constructor(init)}},
+{{PlainNoCode(a, b)}}, {{NoIdlCtor(arg)}}, {{MultiNew()}}, {{MultiNew(x)}},
+{{MakeWidget(label)}}, {{MakeWidget()}}, {{MakeExplicit(name)}}, {{TypedCtor(val)}}, {{TypedCtor()}},
+{{ExplicitLt(arg)}}, {{InheritedHost/InheritedCtor()}}</p>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertEqual(console, "")
+        with doc:
+            # With explicit <code>: preserves single <code>, infers for=URLSearchParams, strips `new `, merges IDL lts
+            uspDfn = find("#with-code dfn", doc)
+            assert uspDfn is not None
+            self.assertEqual(uspDfn.get("id"), "dom-urlsearchparams-urlsearchparams")
+            self.assertEqual(uspDfn.get("data-dfn-for"), "URLSearchParams")
+            self.assertEqual(
+                uspDfn.get("data-lt"),
+                "URLSearchParams(init)|constructor(init)|URLSearchParams()|constructor()",
+            )
+            self.assertEqual(h.innerHTML(uspDfn), "<code>new URLSearchParams(<var>init</var>)</code>")
+
+            # Without <code>: auto-wraps contents in <code> while inferring `for` and stripping `new `
+            plainDfn = find("#without-code dfn", doc)
+            assert plainDfn is not None
+            self.assertEqual(plainDfn.get("id"), "dom-plainnocode-plainnocode")
+            self.assertEqual(plainDfn.get("data-dfn-for"), "PlainNoCode")
+            self.assertEqual(plainDfn.get("data-lt"), "PlainNoCode(a, b)|constructor(a, b)")
+            self.assertEqual(
+                h.innerHTML(plainDfn),
+                "<code>new PlainNoCode(<var>a</var>, <var>b</var>)</code>",
+            )
+
+            # Without `new ` and without `for` (and without IDL): still infers `for`
+            noNewDfn = find("#no-new dfn", doc)
+            assert noNewDfn is not None
+            self.assertEqual(noNewDfn.get("id"), "dom-noidlctor-noidlctor")
+            self.assertEqual(noNewDfn.get("data-dfn-for"), "NoIdlCtor")
+            self.assertEqual(h.linkTextsFromElement(noNewDfn), ["NoIdlCtor(arg)"])
+            self.assertEqual(h.innerHTML(noNewDfn), "<code>NoIdlCtor(<var>arg</var>)</code>")
+
+            # Overloaded constructors using `new ` syntax link distinctly in IDL and prose
+            multiZeroDfn = find("#multi-zero dfn", doc)
+            multiOneDfn = find("#multi-one dfn", doc)
+            assert multiZeroDfn is not None and multiOneDfn is not None
+            self.assertEqual(multiZeroDfn.get("id"), "dom-multinew-multinew")
+            self.assertEqual(multiOneDfn.get("id"), "dom-multinew-multinew-x")
+
+            # LegacyFactoryFunction: infers owning interface when `for` is omitted, respects explicit `for`
+            lffInferred = find("#lff-inferred dfn", doc)
+            lffExplicit = find("#lff-explicit dfn", doc)
+            assert lffInferred is not None and lffExplicit is not None
+            self.assertEqual(lffInferred.get("data-dfn-for"), "Widget")
+            self.assertEqual(lffInferred.get("id"), "dom-widget-makewidget")
+            self.assertEqual(lffInferred.get("data-lt"), "MakeWidget(label)|MakeWidget()")
+            self.assertEqual(lffExplicit.get("data-dfn-for"), "ExplicitHost")
+            self.assertEqual(lffExplicit.get("id"), "dom-explicithost-makeexplicit")
+            self.assertEqual(lffExplicit.get("data-lt"), "MakeExplicit(name)")
+
+            # Typed WebIDL arglist after `new ` normalizes optional arguments
+            typedDfn = find("#typed-args dfn", doc)
+            assert typedDfn is not None
+            self.assertEqual(typedDfn.get("data-dfn-for"), "TypedCtor")
+            self.assertEqual(typedDfn.get("data-lt"), "TypedCtor(val)|TypedCtor()")
+
+            # Explicit `lt` with omitted `for` infers `for`; inherited `dfn-for` is preserved
+            explicitLtDfn = find("#explicit-lt dfn", doc)
+            inheritedForDfn = find("#inherited-for dfn", doc)
+            assert explicitLtDfn is not None and inheritedForDfn is not None
+            self.assertEqual(explicitLtDfn.get("data-dfn-for"), "ExplicitLt")
+            self.assertEqual(inheritedForDfn.get("data-dfn-for"), "InheritedHost")
+            self.assertEqual(inheritedForDfn.get("data-lt"), "InheritedCtor()")
+
+            # IDL block linked to every manual constructor dfn
+            idlPre = find("pre.idl", doc)
+            assert idlPre is not None
+            idlLinks = {a.get("href") for a in h.findByTag(idlPre, "a")}
+            for expectedHref in (
+                "#dom-urlsearchparams-urlsearchparams",
+                "#dom-plainnocode-plainnocode",
+                "#dom-multinew-multinew",
+                "#dom-multinew-multinew-x",
+                "#dom-widget-makewidget",
+                "#dom-explicithost-makeexplicit",
+            ):
+                self.assertIn(expectedHref, idlLinks)
+
+            # Prose autolinks all resolved cleanly
+            linksP = find("#links", doc)
+            assert linksP is not None
+            self.assertEqual(len(h.findByTag(linksP, "a")), 14)
+
+        # Invalid forms still diagnose properly (do not infer `for="constructor"` or accept missing parens)
+        badBody = """
+<p><dfn constructor>constructor()</dfn></p>
+<p><dfn constructor>new constructor()</dfn></p>
+<p><dfn constructor for=BadCtor>new BadCtor</dfn></p>
+"""
+        _, badConsole = _preprocessSpec(badBody)
+        self.assertEqual(badConsole.count("'constructor' definitions need to specify what they're for."), 2)
+        self.assertIn(
+            "Function/methods must end with a () arglist in their linking text. Got 'new BadCtor'.", badConsole,
+        )
+
     def test_higher_kinded_dict_members_and_complex_argumentdef(self) -> None:
         # Covers idl006 and idl007
         body = """
