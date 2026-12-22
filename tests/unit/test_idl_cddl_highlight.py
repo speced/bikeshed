@@ -797,6 +797,9 @@ warn = [ (dupl: "val"), "dupl" ]
             assert cddlIndex is not None
             self.assertNotIn("all =", cddlIndex.textContent())
 
+            # External tools (e.g. Reffy) read module membership from the published spec
+            self.assertIn('data-cddl-module="local end"', doc.serialize() or "")
+
         self.assertRegex(
             console,
             r'LINE \d+:\d+: CDDL value dupl defined in type "warn" creates a duplicate with a CDDL key\.',

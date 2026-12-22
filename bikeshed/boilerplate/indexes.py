@@ -544,7 +544,7 @@ def addCDDLSection(doc: t.SpecT) -> None:
     # Specs such as WebDriver BiDi define two sets of CDDL definitions for
     # the local and remote ends of the protocol. These modules need to be
     # defined with a dfn of type "cddl-module". CDDL blocks can then reference
-    # one or more modules through a "bs-cddl-module" (from "data-cddl-module") attribute.
+    # one or more modules through a "data-cddl-module" attribute.
     # When modules are defined, CDDL blocks that do not reference a module
     # are considered to apply to all modules. In particular, they do not create
     # a "default" module
@@ -565,7 +565,7 @@ def addCDDLSection(doc: t.SpecT) -> None:
     for module in cddlModules:
         cddlBlocks = []
         for block in allCddlBlocks:
-            forModules = [x.strip() for x in block.get("bs-cddl-module", "").split(",")]
+            forModules = [x.strip() for x in block.get("data-cddl-module", "").split(",")]
             if (len(forModules) == 1 and forModules[0] == "") or any(name in forModules for name in module.names):
                 cddlBlocks.append(block)
         if len(cddlBlocks) == 0:
