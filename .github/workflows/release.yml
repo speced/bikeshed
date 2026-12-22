@@ -6,6 +6,12 @@ on:
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release (e.g. v9.1.1)"
+        required: true
+        type: string
 
 permissions: {}
 
@@ -15,6 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v7
       - name: Extract release notes from CHANGELOG.md
@@ -25,7 +33,11 @@ jobs:
           import sys
           from pathlib import Path
 
-          tag = os.environ["GITHUB_REF_NAME"]
+          tag = os.environ["RELEASE_TAG"].strip()
+          if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+              sys.exit(f"ERROR: Tag {tag!r} must match vX.Y.Z (e.g. v9.1.1).")
+          with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as fh:
+              fh.write(f"RELEASE_TAG={tag}\n")
           version = tag.removeprefix("v")
           heading_re = re.compile(rf"^## {re.escape(version)}(?:\s+-\s+\S.*)?$")
           fence_re = re.compile(r"^\s*(`{3,}|~{3,})")
@@ -70,4 +82,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --notes-file "$RUNNER_TEMP/release-notes.md"
+        run: gh release create "$RELEASE_TAG" --verify-tag --notes-file "$RUNNER_TEMP/release-notes.md"
