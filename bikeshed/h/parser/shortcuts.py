@@ -85,7 +85,6 @@ ATTR_SHORTCUTS = {
     "boilerplate": "bs-boilerplate",
     "data-no-idl": "bs-no-idl",
     "data-no-cddl": "bs-no-cddl",
-    "data-cddl-module": "bs-cddl-module",
     "data-deco": "bs-deco",
 }
 
