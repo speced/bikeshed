@@ -135,9 +135,31 @@ def fixInterDocumentReferences(doc: t.SpecT) -> None:
                         el=el,
                     )
                 continue
-        if doc.refs.getBiblioRef(spec):
+        if (bib := doc.refs.getBiblioRef(spec, status=doc.md.defaultRefStatus, el=el)) is not None:
+            # If this biblio key is an alias/obsoletion for a spec Bikeshed knows about
+            # (e.g. SELECTORS4 -> selectors-4, WEBXR-1 -> webxr), use Shepherd headings so we
+            # validate the anchor, fill in the section title/number, and fall back to ED when
+            # the anchor is missing from TR.
+            canonicalSpec = (bib.originalLinkText or bib.linkText).lower()
+            if canonicalSpec in doc.refs.specs:
+                fillInterDocumentReferenceFromShepherd(doc, el, canonicalSpec, section, biblioRef=bib)
+                continue
+            if not re.search(r"\d$", canonicalSpec):
+                vNames = doc.refs.vNamesFromSpecNames(canonicalSpec)
+                if len(vNames) > 0:
+                    fillInterDocumentReferenceFromShepherd(doc, el, vNames[0], section, biblioRef=bib)
+                    if len(vNames) > 1:
+                        m.die(
+                            f"Section autolink attempts to link to unversioned spec name '{spec}', "
+                            + "but that spec is versioned as {}. ".format(
+                                config.englishFromList(f"'{x}'" for x in vNames),
+                            )
+                            + "Please choose a versioned spec name.",
+                            el=el,
+                        )
+                    continue
             # Bikeshed doesn't know the spec, but it's in biblio
-            fillInterDocumentReferenceFromSpecref(doc, el, spec, section)
+            fillInterDocumentReferenceFromSpecref(doc, el, spec, section, biblioRef=bib)
             continue
         # Unknown spec
         m.die(
@@ -146,7 +168,14 @@ def fixInterDocumentReferences(doc: t.SpecT) -> None:
         )
 
 
-def fillInterDocumentReferenceFromShepherd(doc: t.SpecT, el: t.ElementT, specName: str, section: str) -> None:
+def fillInterDocumentReferenceFromShepherd(
+    doc: t.SpecT,
+    el: t.ElementT,
+    specName: str,
+    section: str,
+    *,
+    biblioRef: biblio.BiblioEntry | None = None,
+) -> None:
     heading = doc.refs.fetchHeading(specName, section, el=el)
     if heading is None:
         # Error message already handled in fetchHeading
@@ -157,37 +186,46 @@ def fillInterDocumentReferenceFromShepherd(doc: t.SpecT, el: t.ElementT, specNam
         el.appendChild(h.E.cite("{spec}".format(**heading)))
         el.appendChild(" §\u202f{number} {text}".format(**heading))
     # Mark this as a used biblio ref
-    biblioRef = doc.refs.getBiblioRef(
-        specName,
-        status=doc.md.defaultRefStatus,
-        generateFakeRef=True,
-        quiet=False,
-    )
+    if biblioRef is None:
+        biblioRef = doc.refs.getBiblioRef(
+            specName,
+            status=doc.md.defaultRefStatus,
+            generateFakeRef=True,
+            quiet=False,
+        )
     if biblioRef:
         biblio.registerBiblioUsage(doc, biblioRef, el=el)
 
 
-def fillInterDocumentReferenceFromSpecref(doc: t.SpecT, el: t.ElementT, spec: str, section: str) -> None:
-    bib = doc.refs.getBiblioRef(spec)
-    if bib is None:
+def fillInterDocumentReferenceFromSpecref(
+    doc: t.SpecT,
+    el: t.ElementT,
+    spec: str,
+    section: str,
+    *,
+    biblioRef: biblio.BiblioEntry | None = None,
+) -> None:
+    if biblioRef is None:
+        biblioRef = doc.refs.getBiblioRef(spec, status=doc.md.defaultRefStatus, el=el)
+    if biblioRef is None:
         m.die(f"Can't find spec '{spec}' when filling in cross-spec section refs.", el=el)
         return
-    if bib.url is None:
+    if not biblioRef.url:
         m.die(f"Can't generate a cross-spec section ref for '{spec}', because the biblio entry has no url.", el=el)
         return
-    if bib.title is None:
+    if biblioRef.title is None:
         m.die(
             f"Can't generate a cross-spec section ref for '{spec}', because the biblio entry has no spec title.",
             el=el,
         )
         return
     el.tag = "a"
-    el.set("href", bib.url + section)
+    el.set("href", biblioRef.url + section)
     if el.isEmpty():
         el.clearContents()
-        el.appendText(bib.title + " §\u202f" + section[1:])
+        el.appendText(biblioRef.title + " §\u202f" + section[1:])
     # Mark this as a used biblio ref
-    biblio.registerBiblioUsage(doc, bib, el=el)
+    biblio.registerBiblioUsage(doc, biblioRef, el=el)
 
 
 class _LinkAttrTupleT(t.NamedTuple):

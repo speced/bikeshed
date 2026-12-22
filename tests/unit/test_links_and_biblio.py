@@ -521,6 +521,100 @@ class TestSectionLinks(unittest.TestCase):
             self.assertIn("Table of Contents", crossLinks[1].textContent())
         self.assertIn("Couldn't find section '#section-5.4' in spec 'rfc6265'", console)
 
+    def test_cross_spec_section_links_resolve_specref_aliases_via_shepherd(self) -> None:
+        # Regression test for issue #671: SpecRef aliases (e.g. SELECTORS4 -> selectors-4)
+        # must resolve through Shepherd heading data so section links get validated, titled,
+        # and fall back to ED when an anchor is absent from the TR snapshot.
+        bodyCurrent = """
+<p id=alias>[[SELECTORS4#data-model]]</p>
+<p id=missing>[[SELECTORS4#nonexistent-section]]</p>
+<p id=dated>[[SELECTORS4-20130502#data-model]]</p>
+<p id=nourl>[[JIS4051#sec]]</p>
+"""
+        doc, console = _preprocessSpec(bodyCurrent)
+        with doc:
+            aAlias = find("#alias a", doc)
+            assert aAlias is not None
+            self.assertEqual(aAlias.get("href"), "https://drafts.csswg.org/selectors-4/#data-model")
+            self.assertEqual(aAlias.textContent(), "Selectors 4 §\u202f3.2 Data Model")
+            self.assertIsNotNone(h.findFirstByTag(aAlias, "cite"))
+            self.assertIsNone(find("#missing a", doc))
+            # Dated snapshots stay on SpecRef rather than jumping to the undated Shepherd spec.
+            aDated = find("#dated a", doc)
+            assert aDated is not None
+            self.assertEqual(aDated.get("href"), "https://www.w3.org/TR/2013/WD-selectors4-20130502/#data-model")
+            self.assertIsNone(find("#nourl a", doc))
+        self.assertIn("Couldn't find section '#nonexistent-section' in spec 'selectors-4'.", console)
+        self.assertIn(
+            "Can't generate a cross-spec section ref for 'jis4051', because the biblio entry has no url.",
+            console,
+        )
+
+        # In snapshot (TR) mode, an alias referencing an ED-only heading must fall back to the ED
+        # URL (via Shepherd) rather than producing a broken TR link — even when the alias was
+        # already cited as a biblio link (mutating `bib.linkText` and setting `bib.originalLinkText`).
+        bodySnapshot = """
+<p id=bib>[[SELECTORS4]]</p>
+<p id=both>[[SELECTORS4#data-model]]</p>
+<p id=edonly>[[SELECTORS4#synthetic-ed-only]]</p>
+"""
+        snapBuf = io.StringIO()
+        with (
+            m.newMessageState(fh=snapBuf, printMode="plain", dieOn="nothing", printOn="everything"),
+            Spec(
+                inputSource=InputSource.StringInputSource(
+                    BASE_METADATA.format(extra="Default Ref Status: snapshot") + "\n" + bodySnapshot,
+                    sourceName="<unit-test>",
+                ),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            ) as docSnap,
+        ):
+            docSnap.assembleDocument()
+            docSnap.refs.fetchHeadings("selectors-4").data["#synthetic-ed-only"] = {
+                "current": {
+                    "number": "99",
+                    "spec": "Selectors 4",
+                    "text": "ED Only",
+                    "url": "https://drafts.csswg.org/selectors-4/#synthetic-ed-only",
+                },
+            }
+            docSnap.processDocument()
+            self.assertEqual(snapBuf.getvalue(), "")
+            aBoth = find("#both a", docSnap)
+            aEdOnly = find("#edonly a", docSnap)
+            assert aBoth is not None and aEdOnly is not None
+            self.assertEqual(aBoth.get("href"), "https://www.w3.org/TR/selectors-4/#data-model")
+            self.assertEqual(aEdOnly.get("href"), "https://drafts.csswg.org/selectors-4/#synthetic-ed-only")
+            self.assertEqual(aEdOnly.textContent(), "Selectors 4 §\u202f99 ED Only")
+            self.assertIsNotNone(h.findFirstByTag(aEdOnly, "cite"))
+            # Single bibliography entry using the author's chosen alias key.
+            self.assertEqual(len(findAll("dt[id^=biblio-selectors]", docSnap)), 1)
+            self.assertIsNotNone(find("#biblio-selectors4", docSnap))
+
+        # Obsolete biblio refs used in section links emit the obsoletion warning once (not twice)
+        # and resolve through Shepherd when the replacement spec is in Shepherd.
+        bodyObs = """
+<pre class=biblio>
+{
+    "OLD-DOM": { "title": "Old DOM", "href": "https://example.com/old-dom/", "obsoletedBy": ["dom"] },
+    "OLD-RFC": { "title": "Old RFC", "href": "https://example.com/old-rfc/", "obsoletedBy": ["rfc2119"] }
+}
+</pre>
+<p id=obs-dom>[[OLD-DOM#nodes]]</p>
+<p id=obs-rfc>[[OLD-RFC#section-1]]</p>
+"""
+        docObs, consoleObs = _preprocessSpec(bodyObs)
+        with docObs:
+            aObsDom = find("#obs-dom a", docObs)
+            aObsRfc = find("#obs-rfc a", docObs)
+            assert aObsDom is not None and aObsRfc is not None
+            self.assertEqual(aObsDom.get("href"), "https://dom.spec.whatwg.org/#nodes")
+            self.assertEqual(aObsDom.textContent(), "DOM §\u202f4 Nodes")
+            self.assertEqual(aObsRfc.get("href"), "https://datatracker.ietf.org/doc/html/rfc2119#section-1")
+        self.assertEqual(consoleObs.count("Obsolete biblio ref: [OLD-DOM] is replaced by [DOM]."), 1)
+        self.assertEqual(consoleObs.count("Obsolete biblio ref: [OLD-RFC] is replaced by [rfc2119]."), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
