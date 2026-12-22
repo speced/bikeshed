@@ -496,54 +496,54 @@ def findCloseBiblios(biblioKeys: t.Sequence[str], target: str, n: int = 5) -> li
 def dedupBiblioReferences(doc: t.SpecT) -> None:
     """
     SpecRef has checks in its database preventing multiple references from having the same URL.
-    Shepherd, while it doesn't have an explicit check for this,
+    WebRef, while it doesn't have an explicit check for this,
     should also generally have unique URLs.
     But these aren't uniqued against each other.
     So, if you explicitly biblio-link to a SpecRef spec,
-    and autolink to a Shepherd spec,
+    and autolink to a WebRef spec,
     you might get two distinct biblio entries with the exact same URL.
 
     This code checks for this,
-    and deletes Shepherd biblio if there's a SpecRef biblio with the same URL.
+    and deletes WebRef biblio if there's a SpecRef biblio with the same URL.
     It then adjusts doc.externalRefsUsed to point to the SpecRef biblio.
     """
 
-    def isShepherdRef(ref: BiblioEntry) -> bool:
+    def isWebRefRef(ref: BiblioEntry) -> bool:
         return isinstance(ref, SpecBiblioEntry)
 
     normSpecRefRefs = {}
-    normShepherdRefs = {}
+    normWebRefRefs = {}
     informSpecRefRefs = {}
-    informShepherdRefs = {}
+    informWebRefRefs = {}
     for ref in doc.normativeRefs.values():
-        if isShepherdRef(ref):
-            normShepherdRefs[ref.url] = ref
+        if isWebRefRef(ref):
+            normWebRefRefs[ref.url] = ref
         else:
             normSpecRefRefs[ref.url] = ref
     for ref in doc.informativeRefs.values():
-        if isShepherdRef(ref):
-            informShepherdRefs[ref.url] = ref
+        if isWebRefRef(ref):
+            informWebRefRefs[ref.url] = ref
         else:
             informSpecRefRefs[ref.url] = ref
     normSpecRefUrls = set(normSpecRefRefs.keys())
-    normShepherdUrls = set(normShepherdRefs.keys())
+    normWebRefUrls = set(normWebRefRefs.keys())
     informSpecRefUrls = set(informSpecRefRefs.keys())
-    informShepherdUrls = set(informShepherdRefs.keys())
+    informWebRefUrls = set(informWebRefRefs.keys())
     specRefUrls = normSpecRefUrls | informSpecRefUrls
-    shepherdUrls = normShepherdUrls | informShepherdUrls
-    dupedUrls = shepherdUrls & specRefUrls
+    webRefUrls = normWebRefUrls | informWebRefUrls
+    dupedUrls = webRefUrls & specRefUrls
 
     if not dupedUrls:
         return
 
     # If an informative duped URL is SpecRef,
-    # and a normative Shepherd version also exists,
+    # and a normative WebRef version also exists,
     # mark it for "upgrading", so the SpecRef becomes normative.
-    upgradeUrls = dupedUrls & informSpecRefUrls & normShepherdUrls
+    upgradeUrls = dupedUrls & informSpecRefUrls & normWebRefUrls
     upgradeRefs = {}
     popInformatives = []
     for key, ref in doc.informativeRefs.items():
-        if ref.url in upgradeUrls and not isShepherdRef(ref):
+        if ref.url in upgradeUrls and not isWebRefRef(ref):
             upgradeRefs[ref.url] = ref
             popInformatives.append(key)
     for key in popInformatives:
@@ -553,36 +553,36 @@ def dedupBiblioReferences(doc: t.SpecT) -> None:
             doc.normativeRefs[key] = upgradeRefs[ref.url]
 
     for url in upgradeUrls:
-        normShepherdUrls.discard(url)
+        normWebRefUrls.discard(url)
         informSpecRefUrls.discard(url)
         normSpecRefUrls.add(url)
-    shepherdUrls = normShepherdUrls | informShepherdUrls
+    webRefUrls = normWebRefUrls | informWebRefUrls
     specRefUrls = normSpecRefUrls | informSpecRefUrls
-    dupedUrls = shepherdUrls & specRefUrls
+    dupedUrls = webRefUrls & specRefUrls
 
-    # Remove all the Shepherd refs that are left in duped
+    # Remove all the WebRef refs that are left in duped
     poppedKeys: t.DefaultDict[str, dict[str, str]] = defaultdict(dict)
     for key, ref in list(doc.informativeRefs.items()):
         if ref.url in dupedUrls:
-            if isShepherdRef(ref):
+            if isWebRefRef(ref):
                 doc.informativeRefs.pop(key)
-                poppedKeys[ref.url]["shepherd"] = key
+                poppedKeys[ref.url]["webref"] = key
             else:
                 poppedKeys[ref.url]["specref"] = key
     for key, ref in list(doc.normativeRefs.items()):
         if ref.url in dupedUrls:
-            if isShepherdRef(ref):
+            if isWebRefRef(ref):
                 doc.normativeRefs.pop(key)
-                poppedKeys[ref.url]["shepherd"] = key
+                poppedKeys[ref.url]["webref"] = key
             else:
                 poppedKeys[ref.url]["specref"] = key
 
     # For every key that was popped,
     # swap out the "externalRefsUsed" for that key
     for keys in poppedKeys.values():
-        if "shepherd" not in keys or "specref" not in keys:
+        if "webref" not in keys or "specref" not in keys:
             continue
-        oldName = keys["shepherd"]
+        oldName = keys["webref"]
         newName = keys["specref"]
         if oldName in doc.externalRefsUsed.specs:
             oldSpecData = doc.externalRefsUsed.specs[oldName]

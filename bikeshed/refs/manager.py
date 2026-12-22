@@ -907,7 +907,7 @@ class ReferenceManager:
                         candidates = unversionedCandidates
                         break
 
-            # Did it fail because I only know about the spec from Shepherd?
+            # Did it fail because I only know about the spec from WebRef?
             if key in self.specs and generateFakeRef:
                 spec = self.specs[key]
                 return biblio.SpecBiblioEntry(spec, preferredStatus=status)
@@ -1023,7 +1023,7 @@ class ReferenceManager:
 
     def vNamesFromSpecNames(self, specName: str) -> list[str]:
         # Takes an unversioned specName,
-        # returns the versioned names that Shepherd knows about.
+        # returns the versioned names that WebRef knows about.
 
         chosenVNames = []
         for vSpecName in self.specs:

@@ -28,7 +28,7 @@ def canPreResolveLinks(el: t.ElementT) -> bool:
     )
 
 
-# Pre-populated WebIDL built-in Ref objects matching Shepherd's webidl anchor records.
+# Pre-populated WebIDL built-in Ref objects matching WebRef's webidl anchor records.
 # Used as a fast path for IDL-block links when not building WebIDL itself and not overridden
 # locally, via <pre class=anchors>, or via link-defaults.
 _WEBIDL_BUILTIN_SPECS: tuple[_BuiltinSpec, ...] = (

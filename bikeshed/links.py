@@ -120,13 +120,13 @@ def fixInterDocumentReferences(doc: t.SpecT) -> None:
             continue
         if spec in doc.refs.specs:
             # Bikeshed recognizes the spec
-            fillInterDocumentReferenceFromShepherd(doc, el, spec, section)
+            fillInterDocumentReferenceFromWebRef(doc, el, spec, section)
             continue
         if not re.search(r"\d$", spec):
-            # Unnumbered, check if there's a numbered variant in Shepherd
+            # Unnumbered, check if there's a numbered variant in WebRef
             vNames = doc.refs.vNamesFromSpecNames(spec)
             if len(vNames) > 0:
-                fillInterDocumentReferenceFromShepherd(doc, el, vNames[0], section)
+                fillInterDocumentReferenceFromWebRef(doc, el, vNames[0], section)
                 if len(vNames) > 1:
                     m.die(
                         f"Section autolink attempts to link to unversioned spec name '{spec}', "
@@ -137,17 +137,17 @@ def fixInterDocumentReferences(doc: t.SpecT) -> None:
                 continue
         if (bib := doc.refs.getBiblioRef(spec, status=doc.md.defaultRefStatus, el=el)) is not None:
             # If this biblio key is an alias/obsoletion for a spec Bikeshed knows about
-            # (e.g. SELECTORS4 -> selectors-4, WEBXR-1 -> webxr), use Shepherd headings so we
+            # (e.g. SELECTORS4 -> selectors-4, WEBXR-1 -> webxr), use WebRef headings so we
             # validate the anchor, fill in the section title/number, and fall back to ED when
             # the anchor is missing from TR.
             canonicalSpec = (bib.originalLinkText or bib.linkText).lower()
             if canonicalSpec in doc.refs.specs:
-                fillInterDocumentReferenceFromShepherd(doc, el, canonicalSpec, section, biblioRef=bib)
+                fillInterDocumentReferenceFromWebRef(doc, el, canonicalSpec, section, biblioRef=bib)
                 continue
             if not re.search(r"\d$", canonicalSpec):
                 vNames = doc.refs.vNamesFromSpecNames(canonicalSpec)
                 if len(vNames) > 0:
-                    fillInterDocumentReferenceFromShepherd(doc, el, vNames[0], section, biblioRef=bib)
+                    fillInterDocumentReferenceFromWebRef(doc, el, vNames[0], section, biblioRef=bib)
                     if len(vNames) > 1:
                         m.die(
                             f"Section autolink attempts to link to unversioned spec name '{spec}', "
@@ -168,7 +168,7 @@ def fixInterDocumentReferences(doc: t.SpecT) -> None:
         )
 
 
-def fillInterDocumentReferenceFromShepherd(
+def fillInterDocumentReferenceFromWebRef(
     doc: t.SpecT,
     el: t.ElementT,
     specName: str,

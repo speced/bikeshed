@@ -215,7 +215,7 @@ def linkTypeIn(startTypes: str | t.AbstractSet[str], targetTypes: str | t.Abstra
     return not startTypes.isdisjoint(targetTypes)
 
 
-# Elements that are allowed to provide definitions to Shepherd
+# Elements that are allowed to provide definitions to WebRef
 dfnElements = frozenset(["dfn", "h2", "h3", "h4", "h5", "h6"])
 dfnElementsSelector = "dfn:not([bs-ignore]), h2[data-dfn-type], h3[data-dfn-type], h4[data-dfn-type], h5[data-dfn-type], h6[data-dfn-type]"
 

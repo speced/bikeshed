@@ -521,9 +521,9 @@ class TestSectionLinks(unittest.TestCase):
             self.assertIn("Table of Contents", crossLinks[1].textContent())
         self.assertIn("Couldn't find section '#section-5.4' in spec 'rfc6265'", console)
 
-    def test_cross_spec_section_links_resolve_specref_aliases_via_shepherd(self) -> None:
+    def test_cross_spec_section_links_resolve_specref_aliases_via_webref(self) -> None:
         # Regression test for issue #671: SpecRef aliases (e.g. SELECTORS4 -> selectors-4)
-        # must resolve through Shepherd heading data so section links get validated, titled,
+        # must resolve through WebRef heading data so section links get validated, titled,
         # and fall back to ED when an anchor is absent from the TR snapshot.
         bodyCurrent = """
 <p id=alias>[[SELECTORS4#data-model]]</p>
@@ -539,7 +539,7 @@ class TestSectionLinks(unittest.TestCase):
             self.assertEqual(aAlias.textContent(), "Selectors 4 §\u202f3.2 Data Model")
             self.assertIsNotNone(h.findFirstByTag(aAlias, "cite"))
             self.assertIsNone(find("#missing a", doc))
-            # Dated snapshots stay on SpecRef rather than jumping to the undated Shepherd spec.
+            # Dated snapshots stay on SpecRef rather than jumping to the undated WebRef spec.
             aDated = find("#dated a", doc)
             assert aDated is not None
             self.assertEqual(aDated.get("href"), "https://www.w3.org/TR/2013/WD-selectors4-20130502/#data-model")
@@ -551,7 +551,7 @@ class TestSectionLinks(unittest.TestCase):
         )
 
         # In snapshot (TR) mode, an alias referencing an ED-only heading must fall back to the ED
-        # URL (via Shepherd) rather than producing a broken TR link — even when the alias was
+        # URL (via WebRef) rather than producing a broken TR link — even when the alias was
         # already cited as a biblio link (mutating `bib.linkText` and setting `bib.originalLinkText`).
         bodySnapshot = """
 <p id=bib>[[SELECTORS4]]</p>
@@ -593,7 +593,7 @@ class TestSectionLinks(unittest.TestCase):
             self.assertIsNotNone(find("#biblio-selectors4", docSnap))
 
         # Obsolete biblio refs used in section links emit the obsoletion warning once (not twice)
-        # and resolve through Shepherd when the replacement spec is in Shepherd.
+        # and resolve through WebRef when the replacement spec is in WebRef.
         bodyObs = """
 <pre class=biblio>
 {
