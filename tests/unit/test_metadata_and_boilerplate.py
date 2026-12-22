@@ -1606,6 +1606,87 @@ Editor: Example Editor
             boilerplate.addBikeshedVersion(t.cast("t.SpecT", docOmitted))
         self.assertIsNone(find("meta[name=generator]", docOmitted.head))
 
+    def test_explicit_index_export_and_attributes(self) -> None:
+        # 1. `export` (boolish or bare boolean) and `noexport` filter terms and clean up attributes on `<index>`.
+        bs = """<pre class='metadata'>
+Title: Explicit Index Export Filter
+Shortname: idx-export
+Level: 1
+Status: DREAM
+Abstract: Test
+Editor: Example Editor
+</pre>
+<p><dfn export>local exported term</dfn> and <dfn noexport>local private term</dfn>.</p>
+<index id="idx-all" spec="css-values-3" type="dfn"></index>
+<index id="idx-yes" spec="css-values-3" type="dfn" export="yes"></index>
+<index id="idx-bare" spec="css-values-3" type="dfn" export></index>
+<index id="idx-no" spec="css-values-3" type="dfn" export="no"></index>
+<index id="idx-noexport" spec="css-values-3" type="dfn" noexport></index>
+<index id="idx-local-yes" type="dfn" export="true"></index>
+<index id="idx-local-no" type="dfn" export="false"></index>
+"""
+        doc, console = _preprocessSpec(bs)
+        self.assertEqual(console, "")
+        with doc:
+            idxAll = find("#idx-all", doc)
+            idxYes = find("#idx-yes", doc)
+            idxBare = find("#idx-bare", doc)
+            idxNo = find("#idx-no", doc)
+            idxNoexport = find("#idx-noexport", doc)
+            assert idxAll is not None and idxYes is not None and idxBare is not None
+            assert idxNo is not None and idxNoexport is not None
+
+            allTerms = {a.textContent() for a in findAll("ul.index > li > a", idxAll)}
+            yesTerms = {a.textContent() for a in findAll("ul.index > li > a", idxYes)}
+            bareTerms = {a.textContent() for a in findAll("ul.index > li > a", idxBare)}
+            noTerms = {a.textContent() for a in findAll("ul.index > li > a", idxNo)}
+            noexportTerms = {a.textContent() for a in findAll("ul.index > li > a", idxNoexport)}
+
+            self.assertTrue(yesTerms)
+            self.assertTrue(noTerms)
+            self.assertEqual(yesTerms, bareTerms)
+            self.assertEqual(noTerms, noexportTerms)
+            self.assertTrue(yesTerms.isdisjoint(noTerms))
+            self.assertEqual(yesTerms | noTerms, allTerms)
+
+            # None of the `<index>` control attributes leak onto the converted `<div>`.
+            for idxEl in (idxAll, idxYes, idxBare, idxNo, idxNoexport):
+                self.assertEqual(idxEl.tag, "div")
+                for attr in ("export", "noexport", "data-export", "data-noexport", "for", "spec", "status", "type"):
+                    self.assertIsNone(idxEl.get(attr))
+
+            # Local `<dfn export>` vs `<dfn noexport>` are filtered accurately as well.
+            idxLocalYes = find("#idx-local-yes", doc)
+            idxLocalNo = find("#idx-local-no", doc)
+            assert idxLocalYes is not None and idxLocalNo is not None
+            localYesHrefs = {a.get("href") for a in findAll("a", idxLocalYes)}
+            localNoHrefs = {a.get("href") for a in findAll("a", idxLocalNo)}
+            self.assertIn("#local-exported-term", localYesHrefs)
+            self.assertNotIn("#local-private-term", localYesHrefs)
+            self.assertIn("#local-private-term", localNoHrefs)
+            self.assertNotIn("#local-exported-term", localNoHrefs)
+
+        # 2. Invalid `export`, `noexport`, conflicting `export`+`noexport`, and invalid `status` report errors.
+        bsInvalid = """<pre class='metadata'>
+Title: Explicit Index Invalid Attributes
+Shortname: idx-invalid-attrs
+Level: 1
+Status: DREAM
+Abstract: Test
+Editor: Example Editor
+</pre>
+<index spec="css-values-3" type="dfn" export="bogus"></index>
+<index spec="css-values-3" type="dfn" noexport="bogus"></index>
+<index spec="css-values-3" type="dfn" export="yes" noexport></index>
+<index spec="css-values-3" type="dfn" status="bogus"></index>
+"""
+        docInv, consoleInv = _preprocessSpec(bsInvalid)
+        with docInv:
+            self.assertIn("Unknown export value 'bogus' (should be boolish) on <index>.", consoleInv)
+            self.assertIn("Unknown noexport value 'bogus'", consoleInv)
+            self.assertIn("Can't specify both 'export' and 'noexport' on <index>.", consoleInv)
+            self.assertIn("<index> has unknown value 'bogus' for status.", consoleInv)
+
 
 if __name__ == "__main__":
     unittest.main()

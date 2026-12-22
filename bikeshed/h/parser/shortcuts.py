@@ -88,6 +88,9 @@ ATTR_SHORTCUTS = {
     "data-deco": "bs-deco",
 }
 
+# Attributes that belong directly to `<index>` and must not be rewritten into dfn/link shortcuts.
+_INDEX_OWN_ATTRS = frozenset(("export", "noexport", "spec", "status"))
+
 # Common HTML attributes that can never be Bikeshed shortcuts, allowing single-attr tags to skip
 # `canonicalizeShortcuts()`. Invariant: every entry must stay disjoint from `ATTR_SHORTCUTS`,
 # `config.dfnTypes`, `config.linkTypes`, and contextual attrs (`for`, `lt`, `data-lt`, `link-type`,
@@ -150,6 +153,8 @@ def canonicalizeShortcuts(tag: str, attrs: dict[str, str], s: Stream, start: int
     toRename: list[tuple[str, str]] | None = None
     for oldAttr in attrs:
         if (newAttr := ATTR_SHORTCUTS.get(oldAttr)) is not None:
+            if tag == "index" and oldAttr in _INDEX_OWN_ATTRS:
+                continue
             if toRename is None:
                 toRename = [(oldAttr, newAttr)]
             else:

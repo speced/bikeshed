@@ -502,6 +502,18 @@ class TestInlineAndBlockParsing(unittest.TestCase):
             ("span", {"attribute-info": "", "for": "Foo/bar"}, {"bs-attribute-info": "", "bs-for": "Foo/bar"}),
             ("span", {"dict-member-info": "", "for": "Foo/bar"}, {"bs-dict-member-info": "", "bs-for": "Foo/bar"}),
             ("span", {"for": "Foo/bar"}, {"for": "Foo/bar"}),
+            # `<index>` owns `export`/`noexport`/`spec`/`status` while still rewriting other shortcuts like `include-if`.
+            (
+                "index",
+                {"export": "yes", "spec": "css-values-3", "status": "TR", "for": "env()", "include-if": "ED"},
+                {"export": "yes", "spec": "css-values-3", "status": "TR", "for": "env()", "bs-include-if": "ED"},
+            ),
+            ("index", {"noexport": ""}, {"noexport": ""}),
+            (
+                "div",
+                {"export": "", "spec": "css-values-3", "status": "TR"},
+                {"data-export": "", "bs-link-spec": "css-values-3", "bs-link-status": "TR"},
+            ),
         ]
         for tag, rawAttrs, expected in cases:
             with self.subTest(tag=tag, rawAttrs=rawAttrs):

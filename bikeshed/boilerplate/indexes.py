@@ -114,14 +114,14 @@ def disambiguator(ref: r.Ref, types: set[str] | None, specs: list[str] | None) -
 def addExplicitIndexes(doc: t.SpecT) -> None:
     """Expand explicit `<index spec="...">` elements with filtered cross-reference lists."""
     for el in h.findByTag(doc, "index"):
-        status = el.get("bs-link-status")
+        status = el.get("status")
         if status == "ED":
             status = "current"
         elif status == "TR":
             status = "snapshot"
         if status and status not in config.specStatuses:
             m.die(
-                f"<index> has unknown value '{status}' for status. Must be {config.englishFromList(config.specStatuses)}.",
+                f"<index> has unknown value '{status}' for status. Must be {config.englishFromList(sorted(config.specStatuses))}.",
                 el=el,
             )
             continue
@@ -138,9 +138,8 @@ def addExplicitIndexes(doc: t.SpecT) -> None:
         else:
             elTypes = None
 
-        if el.get("bs-link-spec"):
-            # Yes, this is dumb. Accidental over-firing of a shortcut attribute. >_<
-            specs = sorted({x.strip() for x in el.get("bs-link-spec", "").split(",")})
+        if el.get("spec"):
+            specs = sorted({x.strip() for x in el.get("spec", "").split(",")})
             for s in list(specs):
                 if s not in doc.refs.specs:
                     m.die(f"Unknown spec name '{s}' on <index>.", el=el)
@@ -153,27 +152,44 @@ def addExplicitIndexes(doc: t.SpecT) -> None:
         else:
             fors = None
 
-        if el.get("export"):
-            exportVal = el.get("export", "").lower().strip()
-            if exportVal in ["yes", "y", "true", "on"]:
+        rawExport = el.get("export")
+        rawNoexport = el.get("noexport")
+        export: bool | None = None
+        if rawExport is not None and rawNoexport is not None:
+            m.die("Can't specify both 'export' and 'noexport' on <index>.", el=el)
+        elif rawExport is not None:
+            if rawExport == "":
                 export = True
-            elif exportVal in ["no", "n", "false", "off"]:
+            else:
+                exportVal = rawExport.lower().strip()
+                if exportVal in ("yes", "y", "true", "on"):
+                    export = True
+                elif exportVal in ("no", "n", "false", "off"):
+                    export = False
+                else:
+                    m.die(
+                        f"Unknown export value '{exportVal}' (should be boolish) on <index>.",
+                        el=el,
+                    )
+        elif rawNoexport is not None:
+            if rawNoexport == "":
                 export = False
             else:
                 m.die(
-                    f"Unknown export value '{exportVal}' (should be boolish) on <index>.",
+                    f"Unknown noexport value '{rawNoexport.strip()}' (should be a boolean attribute with no value) on <index>.",
                     el=el,
                 )
-                export = None
-        else:
-            export = None
 
         # Initial filter of the ref database according to the <index> parameters
         possibleRefs = []
         for ref in doc.refs.queryAllRefs(dedupURLs=False, latestOnly=False, ignoreObsoletes=False):
             ref.text = re.sub(r"\s{2,}", " ", ref.text.strip())
-            if export is not None and ref.export != export:
-                continue
+            if export is not None:
+                # Local refs store `export=True` in `Ref` so local autolinks always resolve;
+                # read the `<dfn>` element's actual export/noexport annotation when filtering `<index>`.
+                refExport = (ref.el.get("data-export") is not None) if ref.el is not None else ref.export
+                if refExport != export:
+                    continue
             if specs is not None and ref.spec not in specs:
                 continue
             if elTypes is not None and ref.type not in elTypes:
@@ -231,7 +247,7 @@ def addExplicitIndexes(doc: t.SpecT) -> None:
 
         el.appendChild(htmlFromIndexTerms(filteredRefs), allowEmpty=True)
         el.tag = "div"
-        el.removeAttr("export", "for", "spec", "status", "type")
+        el.removeAttr("export", "noexport", "for", "spec", "status", "type")
 
 
 def htmlFromIndexTerms(entries: t.Mapping[str, list[IndexTerm]]) -> t.ElementT:
