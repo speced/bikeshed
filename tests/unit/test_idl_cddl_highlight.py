@@ -476,7 +476,8 @@ interface ExplicitHost {};
         _, badConsole = _preprocessSpec(badBody)
         self.assertEqual(badConsole.count("'constructor' definitions need to specify what they're for."), 2)
         self.assertIn(
-            "Function/methods must end with a () arglist in their linking text. Got 'new BadCtor'.", badConsole,
+            "Function/methods must end with a () arglist in their linking text. Got 'new BadCtor'.",
+            badConsole,
         )
 
     def test_higher_kinded_dict_members_and_complex_argumentdef(self) -> None:

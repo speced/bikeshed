@@ -147,18 +147,36 @@ def updateReadonlyDataFiles() -> None:
     This is a debugging tool to help me quickly update the built-in data files,
     and will not be called as part of normal operation.
     """
+    import shutil  # noqa: PLC0415
+
     from . import updateManifest
 
     try:
         updateManifest.ensureLocalIndices(livePath())
-        for filename in os.listdir(livePath()):
+        liveManifestPath = livePath(manifest.MANIFEST_FILENAME)
+        liveHeader = manifest.ManifestHeader.fromFile(liveManifestPath) if os.path.isfile(liveManifestPath) else None
+        liveEntries = set(os.listdir(livePath()))
+        for filename in liveEntries:
             if filename.startswith("readonly"):
                 continue
             copyanything(livePath(filename), readonlyPath(filename))
+        for filename in (*updateManifest.KNOWN_FILES, *updateManifest.KNOWN_FOLDERS):
+            if filename not in liveEntries:
+                stalePath = readonlyPath(filename)
+                if os.path.isdir(stalePath) and not os.path.islink(stalePath):
+                    shutil.rmtree(stalePath, onexc=_handleRemoveReadonly)
+                elif os.path.lexists(stalePath):
+                    os.remove(stalePath)
         if os.path.isfile(readonlyPath("anchors.data")) and os.path.isdir(readonlyPath("anchors")):
-            import shutil  # noqa: PLC0415
-
             shutil.rmtree(readonlyPath("anchors"), ignore_errors=True)
+        roManifest = manifest.Manifest.fromPath(
+            readonlyPath(),
+            allowedFiles=updateManifest.KNOWN_FILES,
+            allowedFolders=updateManifest.KNOWN_FOLDERS,
+        )
+        if liveHeader is not None:
+            roManifest.dt = liveHeader.dt
+        roManifest.save(readonlyPath())
     except OSError as err:
         m.warn(f"Error copying over the datafiles:\n{err}")
         return

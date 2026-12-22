@@ -1242,6 +1242,261 @@ Inline GitHub Issues: title
             self.assertIsNotNone(result)
             self.assertEqual(calls, [updateManifest.ghPrefix + manifestMod.MANIFEST_FILENAME])
 
+    def test_readonly_manifest_matches_actual_datafiles(self) -> None:
+        # Regression guard for issue #1825: bundled readonly/manifest.kdl must stay in sync
+        # with the actual files committed under bikeshed/spec-data/readonly/.
+        from bikeshed.update import manifest as manifestMod  # noqa: PLC0415
+        from bikeshed.update import updateManifest  # noqa: PLC0415
+
+        readonlyDir = config.readonlyDataPath()
+        manifestPath = os.path.join(readonlyDir, manifestMod.MANIFEST_FILENAME)
+        with open(manifestPath, encoding="utf-8") as fh:
+            saved = manifestMod.Manifest.fromString(fh.read())
+        self.assertIsNotNone(saved)
+        assert saved is not None
+        self.assertFalse(saved.hasError())
+        self.assertEqual(saved.version, manifestMod.CURRENT_VERSION)
+
+        actualDirs = {entry for entry in os.listdir(readonlyDir) if os.path.isdir(os.path.join(readonlyDir, entry))}
+        unknownDirs = sorted(actualDirs - set(updateManifest.KNOWN_FOLDERS))
+        self.assertEqual(unknownDirs, [], f"Unexpected folders in readonly/: {unknownDirs}")
+
+        fresh = manifestMod.Manifest.fromPath(
+            readonlyDir,
+            allowedFiles=updateManifest.KNOWN_FILES,
+            allowedFolders=updateManifest.KNOWN_FOLDERS,
+        )
+        missingOnDisk = sorted(set(saved.entries) - set(fresh.entries))
+        extraOnDisk = sorted(set(fresh.entries) - set(saved.entries))
+        hashMismatches = sorted(
+            rel for rel in set(saved.entries) & set(fresh.entries) if saved.entries[rel] != fresh.entries[rel]
+        )
+        self.assertEqual(
+            (missingOnDisk, extraOnDisk, hashMismatches),
+            ([], [], []),
+            "readonly/manifest.kdl disagrees with readonly/ files: "
+            + f"missing={missingOnDisk[:10]} ({len(missingOnDisk)}), "
+            + f"extra={extraOnDisk[:10]} ({len(extraOnDisk)}), "
+            + f"mismatched={hashMismatches[:10]} ({len(hashMismatches)})",
+        )
+
+    def test_manifest_update_repairs_mismatched_local_files_and_verifies_archive_hashes(self) -> None:
+        # Regression test for issue #1825: missing, corrupted, or extraneous local files must be
+        # repaired even when the saved manifest timestamp is equal to or newer than remote, and
+        # remote archive entries must match their declared manifest hashes.
+        from bikeshed.update import manifest as manifestMod  # noqa: PLC0415
+        from bikeshed.update import updateManifest  # noqa: PLC0415
+        from bikeshed.update.mode import UpdateMode  # noqa: PLC0415
+
+        def makeTarBytes(files: dict[str, bytes]) -> bytes:
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+                for name, data in files.items():
+                    info = tarfile.TarInfo(name=name)
+                    info.size = len(data)
+                    tar.addfile(info, io.BytesIO(data))
+            return buf.getvalue()
+
+        def makeFakeGet(manifestText: str, archiveBytes: bytes, calls: list[str]) -> t.Callable[..., mock.Mock]:
+            def fakeGet(url: str, **_kwargs: t.Any) -> mock.Mock:
+                calls.append(url)
+                resp = mock.Mock(status_code=200)
+                if url == updateManifest.ghPrefix + manifestMod.MANIFEST_FILENAME:
+                    resp.text = manifestText
+                    return resp
+                self.assertEqual(url, updateManifest.ghPrefix + updateManifest.ARCHIVE_FILENAME)
+                resp.iter_content.return_value = [archiveBytes]
+                resp.__enter__ = mock.Mock(return_value=resp)
+                resp.__exit__ = mock.Mock(return_value=False)
+                return resp
+
+            return fakeGet
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            remoteDir = os.path.join(tmpdir, "remote")
+            localDir = os.path.join(tmpdir, "local")
+            os.makedirs(os.path.join(remoteDir, "mdn"))
+            os.makedirs(os.path.join(localDir, "mdn"))
+
+            remoteFiles = {
+                "specs.json": b'{"ok": true}\n',
+                "mdn/css.json": b'{"prop": "val"}\n',
+            }
+            for rel, data in remoteFiles.items():
+                for base in (remoteDir, localDir):
+                    with open(os.path.join(base, *rel.split("/")), "wb") as fh:
+                        fh.write(data)
+
+            remoteDt = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+            remoteManifest = manifestMod.Manifest.fromPath(
+                remoteDir,
+                allowedFiles=updateManifest.KNOWN_FILES,
+                allowedFolders=updateManifest.KNOWN_FOLDERS,
+            )
+            remoteManifest.dt = remoteDt
+            remoteManifest.save(localDir)
+            manifestText = str(remoteManifest)
+            goodBytes = makeTarBytes(remoteFiles)
+
+            # 1. Intact up-to-date local data skips downloading the archive.
+            calls: list[str] = []
+            buf = io.StringIO()
+            with (
+                m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+                mock.patch.object(
+                    updateManifest.requests,
+                    "get",
+                    side_effect=makeFakeGet(manifestText, goodBytes, calls),
+                ),
+            ):
+                res = updateManifest.updateByManifest(localDir, updateMode=UpdateMode.MANIFEST)
+            self.assertIsNotNone(res)
+            self.assertEqual(calls, [updateManifest.ghPrefix + manifestMod.MANIFEST_FILENAME])
+            self.assertIn("already up-to-date", buf.getvalue())
+
+            # 2. Missing local file with identical timestamp triggers re-sync and restores the file.
+            os.remove(os.path.join(localDir, "mdn", "css.json"))
+            calls = []
+            buf = io.StringIO()
+            with (
+                m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+                mock.patch.object(
+                    updateManifest.requests,
+                    "get",
+                    side_effect=makeFakeGet(manifestText, goodBytes, calls),
+                ),
+            ):
+                res = updateManifest.updateByManifest(localDir, updateMode=UpdateMode.MANIFEST)
+            self.assertIsNotNone(res)
+            self.assertEqual(len(calls), 2)
+            self.assertIn("Local datafiles don't match the local manifest", buf.getvalue())
+            with open(os.path.join(localDir, "mdn", "css.json"), "rb") as fh:
+                self.assertEqual(fh.read(), remoteFiles["mdn/css.json"])
+
+            # 3. Extraneous local file with identical timestamp is pruned without downloading the archive.
+            extraPath = os.path.join(localDir, "wpt-tests.txt")
+            with open(extraPath, "wb") as fh:
+                fh.write(b"stale\n")
+            calls = []
+            buf = io.StringIO()
+            with (
+                m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+                mock.patch.object(
+                    updateManifest.requests,
+                    "get",
+                    side_effect=makeFakeGet(manifestText, goodBytes, calls),
+                ),
+            ):
+                res = updateManifest.updateByManifest(localDir, updateMode=UpdateMode.MANIFEST)
+            self.assertIsNotNone(res)
+            self.assertEqual(calls, [updateManifest.ghPrefix + manifestMod.MANIFEST_FILENAME])
+            self.assertFalse(os.path.exists(extraPath))
+
+            # 4. Intact fresher local data still skips updating.
+            fresherManifest = manifestMod.Manifest.fromPath(
+                localDir,
+                allowedFiles=updateManifest.KNOWN_FILES,
+                allowedFolders=updateManifest.KNOWN_FOLDERS,
+            )
+            fresherManifest.dt = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+            fresherManifest.save(localDir)
+            calls = []
+            buf = io.StringIO()
+            with (
+                m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+                mock.patch.object(
+                    updateManifest.requests,
+                    "get",
+                    side_effect=makeFakeGet(manifestText, goodBytes, calls),
+                ),
+            ):
+                res = updateManifest.updateByManifest(localDir, updateMode=UpdateMode.MANIFEST)
+            self.assertIsNotNone(res)
+            self.assertEqual(calls, [updateManifest.ghPrefix + manifestMod.MANIFEST_FILENAME])
+            self.assertIn("Local data is fresher", buf.getvalue())
+
+            # 5. Corrupted local file even with a fresher manifest timestamp triggers repair.
+            with open(os.path.join(localDir, "specs.json"), "wb") as fh:
+                fh.write(b"CORRUPTED\n")
+            calls = []
+            buf = io.StringIO()
+            with (
+                m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+                mock.patch.object(
+                    updateManifest.requests,
+                    "get",
+                    side_effect=makeFakeGet(manifestText, goodBytes, calls),
+                ),
+            ):
+                res = updateManifest.updateByManifest(localDir, updateMode=UpdateMode.MANIFEST)
+            self.assertIsNotNone(res)
+            self.assertEqual(len(calls), 2)
+            with open(os.path.join(localDir, "specs.json"), "rb") as fh:
+                self.assertEqual(fh.read(), remoteFiles["specs.json"])
+
+            # 6. Corrupted archive entry whose hash disagrees with remote manifest is rejected.
+            os.remove(os.path.join(localDir, "mdn", "css.json"))
+            badHashArchive = makeTarBytes({**remoteFiles, "mdn/css.json": b'{"tampered": true}\n'})
+            calls = []
+            buf = io.StringIO()
+            with (
+                m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"),
+                mock.patch.object(
+                    updateManifest.requests,
+                    "get",
+                    side_effect=makeFakeGet(manifestText, badHashArchive, calls),
+                ),
+            ):
+                res = updateManifest.updateByManifest(localDir, updateMode=UpdateMode.MANIFEST)
+            self.assertIsNone(res)
+            self.assertIn("Hash mismatch", buf.getvalue())
+            self.assertFalse(os.path.exists(os.path.join(localDir, "mdn", "css.json")))
+
+    def test_update_readonly_data_files_prunes_stale_and_regenerates_manifest(self) -> None:
+        from bikeshed.update import main as updateMain  # noqa: PLC0415
+        from bikeshed.update import manifest as manifestMod  # noqa: PLC0415
+        from bikeshed.update import updateManifest  # noqa: PLC0415
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            liveDir = os.path.join(tmpdir, "live")
+            roDir = os.path.join(tmpdir, "readonly")
+            os.makedirs(os.path.join(liveDir, "mdn"))
+            os.makedirs(os.path.join(roDir, "caniuse"))
+
+            with open(os.path.join(liveDir, "specs.json"), "w", encoding="utf-8") as fh:
+                fh.write('{"café": true}\n')
+            with open(os.path.join(liveDir, "mdn", "a.json"), "w", encoding="utf-8") as fh:
+                fh.write("{}\n")
+            # Intentionally write a stale hash in live manifest to verify readonly regenerates hashes from disk.
+            liveDt = datetime(2026, 12, 10, 8, 30, tzinfo=timezone.utc)
+            manifestMod.Manifest(dt=liveDt, entries={"specs.json": "stalehash"}).save(liveDir)
+
+            # Seed stale file and folder in readonly that no longer exist in live.
+            with open(os.path.join(roDir, "wpt-tests.txt"), "w", encoding="utf-8") as fh:
+                fh.write("stale\n")
+            with open(os.path.join(roDir, "caniuse", "old.json"), "w", encoding="utf-8") as fh:
+                fh.write("{}\n")
+
+            with (
+                mock.patch.object(updateMain, "livePath", side_effect=lambda *segs: os.path.join(liveDir, *segs)),
+                mock.patch.object(updateMain, "readonlyPath", side_effect=lambda *segs: os.path.join(roDir, *segs)),
+            ):
+                updateMain.updateReadonlyDataFiles()
+
+            self.assertFalse(os.path.exists(os.path.join(roDir, "wpt-tests.txt")))
+            self.assertFalse(os.path.exists(os.path.join(roDir, "caniuse")))
+            with open(os.path.join(roDir, manifestMod.MANIFEST_FILENAME), encoding="utf-8") as fh:
+                saved = manifestMod.Manifest.fromString(fh.read())
+            self.assertIsNotNone(saved)
+            assert saved is not None
+            self.assertEqual(saved.dt, liveDt)
+            fresh = manifestMod.Manifest.fromPath(
+                roDir,
+                allowedFiles=updateManifest.KNOWN_FILES,
+                allowedFolders=updateManifest.KNOWN_FOLDERS,
+            )
+            self.assertEqual(saved.entries, fresh.entries)
+
     def test_user_config_directory_loading_precedence_and_opt_out(self) -> None:
         from bikeshed import Spec  # noqa: PLC0415
         from bikeshed.cli.parser import createParser  # noqa: PLC0415

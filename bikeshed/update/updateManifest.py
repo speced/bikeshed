@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import os
-import shutil
 import tarfile
 import tempfile
 from datetime import datetime, timezone
@@ -18,6 +18,7 @@ from .manifest import (
     ChannelIncompatibleError,
     Manifest,
     UnsupportedManifestVersionError,
+    hashFile,
 )
 from .mode import UpdateMode
 
@@ -121,6 +122,7 @@ def updateByManifest(path: str, dryRun: bool = False, updateMode: UpdateMode = U
         m.die(msg)
         raise ChannelIncompatibleError(msg)
 
+    localMatchesManifest = oldManifest is not None and localManifest.entries == oldManifest.entries
     if oldManifest and oldManifest.hasError():
         # A previous update run didn't complete successfully,
         # so I definitely need to try again.
@@ -131,10 +133,16 @@ def updateByManifest(path: str, dryRun: bool = False, updateMode: UpdateMode = U
             m.warn(
                 f"Remote data ({printDt(remoteManifest.dt)}) is more than two days older than local time ({printDt(dtNow())}); either your local time is wrong (no worries, this warning will just repeat each time) or the update process has fallen over (please report this!).",
             )
-        if not (updateMode & UpdateMode.FORCE) and localManifest.version == remoteManifest.version:
+        if oldManifest and not localMatchesManifest:
+            m.warn("Local datafiles don't match the local manifest; re-syncing with remote...")
+        elif not (updateMode & UpdateMode.FORCE) and localManifest.version == remoteManifest.version:
             # If the update isn't forced, allow it to be skipped
-            # if the data is already sufficiently fresh.
-            if localManifest.dt == remoteManifest.dt and localManifest.dt != dtZero():
+            # if the local files match their manifest and are already sufficiently fresh.
+            if (
+                localManifest.dt == remoteManifest.dt
+                and localManifest.dt != dtZero()
+                and localManifest.entries == remoteManifest.entries
+            ):
                 if not dryRun:
                     ensureLocalIndices(path)
                 m.say(f"Local data is already up-to-date with remote ({printDt(localManifest.dt)})")
@@ -169,7 +177,7 @@ def updateByManifest(path: str, dryRun: bool = False, updateMode: UpdateMode = U
         if not _downloadAndExtractArchive(
             path,
             ghPrefix + ARCHIVE_FILENAME,
-            expectedPaths=set(remoteManifest.entries),
+            expectedHashes=remoteManifest.entries,
             extractPaths=newPaths,
         ):
             return None
@@ -267,7 +275,7 @@ def _downloadAndExtractArchive(
     path: str,
     archiveUrl: str,
     *,
-    expectedPaths: set[str],
+    expectedHashes: t.Mapping[str, str | None],
     extractPaths: t.Sequence[str],
 ) -> bool:
     os.makedirs(path, exist_ok=True)
@@ -318,7 +326,7 @@ def _downloadAndExtractArchive(
                     raise ValueError(msg)
                 filesByRel[rel] = member
 
-            missing = expectedPaths - set(filesByRel)
+            missing = set(expectedHashes) - set(filesByRel)
             if missing:
                 firstMissing = sorted(missing)[0]
                 msg = f"Archive is missing {len(missing)} manifest file(s), e.g. {firstMissing!r}"
@@ -326,13 +334,22 @@ def _downloadAndExtractArchive(
 
             for rel in extractPaths:
                 destPath = localizePath(path, rel)
-                os.makedirs(os.path.dirname(destPath), exist_ok=True)
                 src = archive.extractfile(filesByRel[rel])
                 if src is None:
                     msg = f"Could not read archive entry: {rel!r}"
                     raise ValueError(msg)
-                with src, open(destPath, "wb") as dst:
-                    shutil.copyfileobj(src, dst)
+                with src:
+                    data = src.read()
+                expectedHash = expectedHashes.get(rel)
+                if expectedHash is not None:
+                    with io.TextIOWrapper(io.BytesIO(data), encoding="utf-8") as textFh:
+                        actualHash = hashFile(textFh)
+                    if actualHash != expectedHash:
+                        msg = f"Hash mismatch for archive entry {rel!r}: expected {expectedHash}, got {actualHash}"
+                        raise ValueError(msg)
+                os.makedirs(os.path.dirname(destPath), exist_ok=True)
+                with open(destPath, "wb") as dst:
+                    dst.write(data)
     except (requests.RequestException, tarfile.TarError, OSError, ValueError) as e:
         m.warn(f"Couldn't download or extract remote data archive ({ARCHIVE_FILENAME}).\n{e}")
         m.warn("If absolutely necessary, you can update manually with `bikeshed update --skip-manifest`.")
