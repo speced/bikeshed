@@ -196,6 +196,7 @@ class Spec:
 
         self.cachedLinksFromHref: dict[str, list[t.ElementT]] = {}
         self.cachedLinkSectionNames: dict[t.ElementT, str | None] | None = None
+        self.customBoilerplate: set[str] = set()
         self.informativeClassSet: frozenset[str] = _DEFAULT_INFORMATIVE_CLASSES
 
         defaultMacro: t.Callable[[], str] = lambda: "???"
@@ -402,6 +403,7 @@ class Spec:
         with self.timer.phase("processDocument: boilerplate setup"):
             conditional.processConditionals(self)
             self.fillContainers: t.FillContainersT = boilerplate.locateFillContainers(self)
+            self.customBoilerplate = set()
             lint.exampleIDs(self)
             wpt.processWptElements(self)
 
@@ -560,6 +562,7 @@ class Spec:
             "cachedLinksFromHref",
             "cachedLinkSectionNames",
             "fillContainers",
+            "customBoilerplate",
         ):
             container = getattr(self, attr, None)
             if container is not None:

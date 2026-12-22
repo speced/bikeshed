@@ -24,10 +24,19 @@ def boilerplateFromHtml(doc: t.SpecT, htmlString: str, context: str) -> list[t.N
     return bp.childNodes(clear=True)
 
 
+def hasCustomBoilerplate(doc: t.SpecT, tag: str) -> bool:
+    """Return True if an author-supplied `[bs-boilerplate]` overrides an active fill container for `tag`."""
+    return bool(doc.fillContainers[tag]) and (
+        tag in getattr(doc, "customBoilerplate", ()) or h.hasByBsValue(doc, "bs-boilerplate", tag)
+    )
+
+
 def loadBoilerplate(doc: t.SpecT, filename: str, bpname: str | None = None) -> None:
     """Fetch, parse, and inject boilerplate `filename` into containers matching `bpname`."""
     if bpname is None:
         bpname = filename
+    if hasCustomBoilerplate(doc, bpname):
+        return
     html = retrieve.retrieveBoilerplateFile(doc, filename)
     el = boilerplateFromHtml(doc, html, context=f"{filename} boilerplate")
     fillWith(bpname, el, doc=doc)
@@ -113,6 +122,8 @@ def addHeaderFooter(doc: t.SpecT) -> None:
 
 def fillWith(tag: str, newElements: t.Sequence[t.NodeT], doc: t.SpecT) -> None:
     """Replace the contents of every fill container registered for `tag` with `newElements`."""
+    if hasCustomBoilerplate(doc, tag):
+        return
     for el in doc.fillContainers[tag]:
         el.replaceContents(newElements)
 
@@ -131,6 +142,10 @@ def getFillContainer(tag: str, doc: t.SpecT, default: bool = False) -> t.Element
 
     # If you've explicitly suppressed that section, don't do anything
     if tag not in doc.md.boilerplate:
+        return None
+
+    # If the author supplied custom boilerplate for this fill container, skip default generation.
+    if hasCustomBoilerplate(doc, tag):
         return None
 
     # If a fill-with is found, fill that
@@ -271,10 +286,13 @@ def addStyles(doc: t.SpecT) -> None:
 
 def addCustomBoilerplate(doc: t.SpecT) -> None:
     """Move author-supplied `[bs-boilerplate]` elements into their corresponding fill containers."""
+    customBoilerplate = getattr(doc, "customBoilerplate", None)
     for el in h.findByBs(doc, "bs-boilerplate"):
         tag = el.get("bs-boilerplate", "")
         if doc.fillContainers[tag]:
             doc.fillContainers[tag][0].replaceContents(el)
+            if customBoilerplate is not None:
+                customBoilerplate.add(tag)
             el.remove()
 
 

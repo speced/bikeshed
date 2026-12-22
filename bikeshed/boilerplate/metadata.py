@@ -6,7 +6,7 @@ from .. import h, t
 from .. import messages as m
 from ..metadata import parsers
 from ..translate import _t, _tMark
-from .core import fillWith, isCGRedesign
+from .core import fillWith, hasCustomBoilerplate, isCGRedesign
 
 # Canonical spec-metadata display labels kept in English as dict keys (for Metadata Order/Include)
 # and marked here so `xgettext` extracts them for runtime translation in `createMdEntry()`.
@@ -39,6 +39,8 @@ if t.TYPE_CHECKING:
 
 def addSpecMetadataSection(doc: t.SpecT) -> None:
     """Build the spec metadata `<dl>` from `doc.md` and populate the `spec-metadata` fill container."""
+    if hasCustomBoilerplate(doc, "spec-metadata"):
+        return
 
     def printEditor(editor: parsers.Editor) -> t.ElementT | None:
         dd = h.E.dd({"class": "editor p-author h-card vcard"})

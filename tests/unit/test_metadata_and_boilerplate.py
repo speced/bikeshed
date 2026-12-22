@@ -1408,6 +1408,107 @@ Editor: Example Editor
             self.assertEqual(orderChildren[1].get("data-fill-with"), "ordered-slot")
             self.assertEqual(orderChildren[1].textContent().strip(), "")
 
+    def test_custom_boilerplate_skips_default_fill_and_avoids_duplicate_ids(self) -> None:
+        # Regression test for issue #1503: `<div boilerplate=status>` reusing an ID from default
+        # `status.include` (like `w3c_process_revision`) must not trigger duplicate-ID warnings or
+        # rename the surviving custom boilerplate element's ID.
+        bs = """<pre class='metadata'>
+Title: Custom Status ID Reuse
+Group: csswg
+Shortname: custom-status-id
+Level: 1
+Status: ED
+Work Status: exploring
+ED: https://example.com/custom-status-id
+Abstract: Test overriding default boilerplate without duplicate IDs.
+Editor: Example Editor
+Date: 1970-01-01
+</pre>
+<div boilerplate=status>
+  <p>Governed by the <a id="w3c_process_revision" href="https://example.com/process">Custom Process</a>.</p>
+</div>
+<div boilerplate=table-of-contents>
+  <p id="custom-toc">Custom TOC</p>
+</div>
+<div boilerplate=references>
+  <p id="custom-refs">Custom References</p>
+</div>
+<h2 id="intro">Introduction</h2>
+<p>Body referencing [[RFC2119]].</p>
+<h2 id="privacy">Privacy Considerations</h2>
+<h2 id="security">Security Considerations</h2>
+<div data-fill-with="references"></div>
+"""
+        doc, console = _preprocessSpec(bs)
+        self.assertEqual(console, "")
+        with doc:
+            procLinks = [
+                el for el in h.findByAttr(doc, "id") if (el.get("id") or "").startswith("w3c_process_revision")
+            ]
+            self.assertEqual(len(procLinks), 1)
+            self.assertEqual(procLinks[0].get("id"), "w3c_process_revision")
+            self.assertEqual(procLinks[0].textContent(), "Custom Process")
+
+            # Custom TOC and References replace their slots without default content being appended.
+            tocEl = find('[data-fill-with="table-of-contents"]', doc)
+            refsEl = find('[data-fill-with="references"]', doc)
+            assert tocEl is not None and refsEl is not None
+            self.assertEqual(tocEl.textContent().strip(), "Custom TOC")
+            self.assertIsNone(find("ol.toc", tocEl))
+            self.assertEqual(refsEl.textContent().strip(), "Custom References")
+            self.assertIsNone(find("#normative", refsEl))
+
+        # Conditional custom boilerplate excluded by `include-if` still loads default status.include.
+        bsCond = """<pre class='metadata'>
+Title: Conditional Custom Status
+Group: csswg
+Shortname: cond-status
+Level: 1
+Status: ED
+Work Status: exploring
+ED: https://example.com/cond-status
+Abstract: Test conditional custom boilerplate fallback.
+Editor: Example Editor
+Date: 1970-01-01
+</pre>
+<div boilerplate=status include-if="WD">
+  <p>WD-only custom status.</p>
+</div>
+<h2 id="privacy">Privacy Considerations</h2>
+<h2 id="security">Security Considerations</h2>
+"""
+        docCond, consoleCond = _preprocessSpec(bsCond)
+        self.assertEqual(consoleCond, "")
+        with docCond:
+            statusEl = find('[data-fill-with="status"]', docCond)
+            assert statusEl is not None
+            self.assertIsNotNone(find("#w3c_process_revision", statusEl))
+            self.assertNotIn("WD-only custom status", statusEl.textContent())
+
+        # Genuine duplicate IDs between custom boilerplate and the spec body still warn and dedup.
+        bsRealDupe = """<pre class='metadata'>
+Title: Real Custom Boilerplate Duplicate ID
+Group: csswg
+Shortname: real-dupe-bp
+Level: 1
+Status: ED
+Work Status: exploring
+ED: https://example.com/real-dupe-bp
+Abstract: Test genuine ID collisions still warn.
+Editor: Example Editor
+Date: 1970-01-01
+</pre>
+<div boilerplate=status>
+  <p><a id="shared-id" href="https://example.com/">In status</a></p>
+</div>
+<p><span id="shared-id">In body</span></p>
+<h2 id="privacy">Privacy Considerations</h2>
+<h2 id="security">Security Considerations</h2>
+"""
+        _, consoleDupe = _preprocessSpec(bsRealDupe)
+        self.assertIn("Multiple elements have the same id", consoleDupe)
+        self.assertIn("'shared-id'", consoleDupe)
+
     def test_explicit_index_invalid_types_property_index_misc_descriptors_and_toc_jump(self) -> None:
         # 1. Unknown <index type=...> entries report errors cleanly without mutating the set during iteration.
         bsIdx = """<pre class='metadata'>

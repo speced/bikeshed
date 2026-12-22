@@ -74,7 +74,11 @@ def evalConditions(doc: t.SpecT, el: t.ElementT, conditionString: str) -> t.Gene
         elif cond.type == "text macro":
             yield cond.value in doc.macros
         elif cond.type == "boilerplate":
-            yield h.hasByBsValue(doc, "bs-boilerplate", cond.value)
+            yield cond.value in getattr(doc, "customBoilerplate", ()) or h.hasByBsValue(
+                doc,
+                "bs-boilerplate",
+                cond.value,
+            )
         else:
             m.die(
                 f"Program error, some type of include/exclude-if condition wasn't handled: '{cond!r}'. Please report!",
