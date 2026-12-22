@@ -9,8 +9,6 @@ from .. import conditional, config, h, repository, retrieve, t
 from .. import messages as m
 from ..translate import _t
 
-_BIKESHED_VERSION_CACHE: dict[tuple[str, str | None], str] = {}
-
 # The CG assets style sheets and scripts
 CG_ASSETS_BASE = "https://incubation.w3.org/assets/specs-2026/"
 CG_ASSETS_STYLES = ("css/base.css", "css/cg-spec.css", "css/dark.css")
@@ -46,37 +44,9 @@ def addBikeshedVersion(doc: t.SpecT) -> None:
     """Append a `<meta name="generator">` tag containing the current Bikeshed version."""
     if "generator" not in doc.md.boilerplate:
         return
-    bikeshedVersion: str | None = None
-    scriptDir = config.scriptPath()
-    gitDirs = repository.findGitDirs(scriptDir)
-    if gitDirs is not None:
-        remotes = repository.getGitRemoteUrls(scriptDir, dirs=gitDirs)
-        if remotes and any("bikeshed" in url for urls in remotes.values() for url in urls):
-            # In Bikeshed's repo (-e install); cache by (gitDir, HEAD) to avoid repeated git calls.
-            headRev = repository.getGitHeadRevision(scriptDir, dirs=gitDirs)
-            cacheKey = (gitDirs.gitDir, headRev)
-            bikeshedVersion = _BIKESHED_VERSION_CACHE.get(cacheKey)
-            if bikeshedVersion is None:
-                import subprocess  # noqa: PLC0415
-
-                try:
-                    bikeshedVersion = (
-                        subprocess.check_output(
-                            ["git", "log", "-1", "--format=Bikeshed version %h, updated %cd"],
-                            cwd=scriptDir,
-                            stderr=subprocess.DEVNULL,
-                        )
-                        .decode(encoding="utf-8")
-                        .strip()
-                    )
-                    if bikeshedVersion:
-                        _BIKESHED_VERSION_CACHE[cacheKey] = bikeshedVersion
-                except (subprocess.CalledProcessError, OSError):
-                    bikeshedVersion = None
-    if not bikeshedVersion:
-        # Not in Bikeshed's repo, so instead grab from the datafile.
-        bikeshedVersion = doc.dataFile.fetch("bikeshed-version.txt", fileType="readonly", str=True).strip()
-    doc.head.appendChild(h.E.meta({"name": "generator", "content": bikeshedVersion}))
+    version = config.bikeshedVersion()
+    content = f"Bikeshed version {version}" if version else "Bikeshed"
+    doc.head.appendChild(h.E.meta({"name": "generator", "content": content}))
 
 
 def addCanonicalURL(doc: t.SpecT) -> None:

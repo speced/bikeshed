@@ -189,6 +189,56 @@ def scriptPath(*pathSegs: str) -> str:
     return os.path.join(SCRIPT_PATH_BASE, *pathSegs)
 
 
+def _readLivePyprojectVersion(repoRoot: str) -> str | None:
+    """Read static `[project].version` from `pyproject.toml` in an editable checkout, if available."""
+    import tomllib  # noqa: PLC0415
+
+    pyprojectPath = os.path.join(repoRoot, "pyproject.toml")
+    try:
+        with open(pyprojectPath, "rb") as fh:
+            data = tomllib.load(fh)
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    project = data.get("project")
+    if isinstance(project, dict) and isinstance(version := project.get("version"), str) and version.strip():
+        return version.strip()
+    return None
+
+
+def bikeshedVersion() -> str | None:
+    """Return Bikeshed's installed semver (plus dev/git suffix for non-PyPI installs), or None if unavailable."""
+    import importlib.metadata  # noqa: PLC0415
+    import json  # noqa: PLC0415
+
+    try:
+        dist = importlib.metadata.distribution("bikeshed")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+    semver = dist.version
+    if directUrlText := dist.read_text("direct_url.json"):
+        try:
+            directUrl = json.loads(directUrlText)
+        except ValueError:
+            directUrl = None
+        if isinstance(directUrl, dict):
+            dirInfo = directUrl.get("dir_info")
+            vcsInfo = directUrl.get("vcs_info")
+            if isinstance(dirInfo, dict) and dirInfo.get("editable"):
+                from .. import repository  # noqa: PLC0415
+
+                pkgDir = scriptPath()
+                repoRoot = os.path.dirname(pkgDir)
+                if liveVersion := _readLivePyprojectVersion(repoRoot):
+                    semver = liveVersion
+                semver += "-dev"
+                if headRev := repository.getGitHeadRevision(pkgDir):
+                    semver += f"+{headRev[:7]}"
+            elif isinstance(vcsInfo, dict) and isinstance(commitId := vcsInfo.get("commit_id"), str) and commitId:
+                semver += f"+git.{commitId[:7]}"
+    return semver
+
+
 def _envAbsDir(envVar: str, *fallbackRel: str) -> str:
     override = os.environ.get(envVar)
     if override and os.path.isabs(override) and (sys.platform != "win32" or bool(os.path.splitdrive(override)[0])):

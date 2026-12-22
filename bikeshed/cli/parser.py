@@ -4,68 +4,16 @@ from __future__ import annotations
 
 import argparse
 
+from .. import config
 from .. import messages as m
 from ..update.mode import UpdateMode
-
-# (version string for `--version`, formatted prefix for CLI help description)
-type _VersionInfo = tuple[str, str]
-
-
-def _readLivePyprojectVersion(repoRoot: str) -> str | None:
-    """Read static `[project].version` from `pyproject.toml` in an editable checkout, if available."""
-    import os  # noqa: PLC0415
-    import tomllib  # noqa: PLC0415
-
-    pyprojectPath = os.path.join(repoRoot, "pyproject.toml")
-    try:
-        with open(pyprojectPath, "rb") as fh:
-            data = tomllib.load(fh)
-    except (OSError, tomllib.TOMLDecodeError):
-        return None
-    project = data.get("project")
-    if isinstance(project, dict) and isinstance(version := project.get("version"), str) and version.strip():
-        return version.strip()
-    return None
-
-
-def _readVersion() -> _VersionInfo:
-    """Read Bikeshed's semver (plus dev/git suffix for non-PyPI installs) for `--version` and help descriptions."""
-    import importlib.metadata  # noqa: PLC0415
-    import json  # noqa: PLC0415
-
-    try:
-        dist = importlib.metadata.distribution("bikeshed")
-    except importlib.metadata.PackageNotFoundError:
-        return "???", ""
-
-    semver = dist.version
-    if directUrlText := dist.read_text("direct_url.json"):
-        try:
-            directUrl = json.loads(directUrlText)
-        except ValueError:
-            directUrl = None
-        if isinstance(directUrl, dict):
-            dirInfo = directUrl.get("dir_info")
-            vcsInfo = directUrl.get("vcs_info")
-            if isinstance(dirInfo, dict) and dirInfo.get("editable"):
-                import os  # noqa: PLC0415
-
-                from .. import config, repository  # noqa: PLC0415
-
-                repoRoot = os.path.dirname(config.scriptPath())
-                if liveVersion := _readLivePyprojectVersion(repoRoot):
-                    semver = liveVersion
-                semver += "-dev"
-                if headRev := repository.getGitHeadRevision(config.scriptPath()):
-                    semver += f"+{headRev[:7]}"
-            elif isinstance(vcsInfo, dict) and isinstance(commitId := vcsInfo.get("commit_id"), str) and commitId:
-                semver += f"+git.{commitId[:7]}"
-    return semver, f"Bikeshed v{semver}: "
 
 
 def createParser() -> argparse.ArgumentParser:
     """Build and return Bikeshed's top-level `ArgumentParser` and all subcommand parsers."""
-    semver, semverText = _readVersion()
+    version = config.bikeshedVersion()
+    semver = version or "???"
+    semverText = f"Bikeshed v{version}: " if version else ""
 
     argparser = argparse.ArgumentParser(description=f"{semverText}Processes spec source files into valid HTML.")
     argparser.add_argument("--version", action="version", version=semver)

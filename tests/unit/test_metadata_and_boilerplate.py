@@ -1575,6 +1575,37 @@ Editor: Example Editor
         with docToc:
             self.assertIn("Heading level jumps more than one level, from h2 to h4", consoleToc)
 
+    def test_addBikeshedVersion_uses_dynamic_version(self) -> None:
+        from bikeshed import config  # noqa: PLC0415
+
+        class _Md:
+            def __init__(self, bp: set[str]) -> None:
+                self.boilerplate = bp
+
+        class _Doc:
+            def __init__(self, bp: set[str]) -> None:
+                self.md = _Md(bp)
+                self.head = E.head({})
+
+        docWithVer = _Doc({"generator"})
+        with mock.patch.object(config, "bikeshedVersion", return_value="9.1.1"):
+            boilerplate.addBikeshedVersion(t.cast("t.SpecT", docWithVer))
+        meta = find("meta[name=generator]", docWithVer.head)
+        assert meta is not None
+        self.assertEqual(meta.get("content"), "Bikeshed version 9.1.1")
+
+        docNoVer = _Doc({"generator"})
+        with mock.patch.object(config, "bikeshedVersion", return_value=None):
+            boilerplate.addBikeshedVersion(t.cast("t.SpecT", docNoVer))
+        metaNoVer = find("meta[name=generator]", docNoVer.head)
+        assert metaNoVer is not None
+        self.assertEqual(metaNoVer.get("content"), "Bikeshed")
+
+        docOmitted = _Doc(set())
+        with mock.patch.object(config, "bikeshedVersion", return_value="9.1.1"):
+            boilerplate.addBikeshedVersion(t.cast("t.SpecT", docOmitted))
+        self.assertIsNone(find("meta[name=generator]", docOmitted.head))
+
 
 if __name__ == "__main__":
     unittest.main()

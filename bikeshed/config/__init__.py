@@ -26,6 +26,7 @@ from .dfnTypes import (
 )
 from .main import (
     DATA_FORMAT_VERSION,
+    bikeshedVersion,
     cachePath,
     chrootPath,
     configPath,
