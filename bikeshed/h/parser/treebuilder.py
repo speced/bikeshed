@@ -287,8 +287,12 @@ def consumeNodes(nodes: t.Iterable[ParserNode], builder: TreeBuilder) -> None:
                 and not rawStream.config.rawHtml
                 and _needsContentHash(el, rawStream.config.issueClass)
             ):
-                origTag = "xmp" if el.rareBs is not None and "bs-was-xmp" in el.rareBs else node.tag  # type: ignore[attr-defined]
-                closingTag = f"</{origTag}>"
+                if el.rareBs is not None and "bs-was-xmp" in el.rareBs:
+                    closingTag = "</xmp>"
+                elif node.tag == "pre" and rawStream.chars.endswith("</script>", st.end, node.end):  # type: ignore[attr-defined]
+                    closingTag = "</script>"
+                else:
+                    closingTag = f"</{node.tag}>"  # type: ignore[attr-defined]
                 innerEnd = (
                     node.end - len(closingTag) if rawStream.chars.endswith(closingTag, st.end, node.end) else node.end
                 )

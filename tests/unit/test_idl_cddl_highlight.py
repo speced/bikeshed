@@ -89,6 +89,144 @@ interface Foo {
             dfnNames = {d.textContent() for d in dfns}
             self.assertTrue({"Foo", "bar", "baz", "qux1", "qux2", "qux3"} <= dfnNames)
 
+    def test_script_type_idl_dedents_identically_to_xmp(self) -> None:
+        # Regression test for #2385: indented `<script type=idl>` must dedent and expand tabs
+        # identically to `<xmp class=idl>`, preserve exact error line numbers across leading blank lines,
+        # and leave ordinary `<script>` elements untouched.
+        body = """
+\t<xmp id=xmp-idl class=idl>
+\t\tinterface FromXmp {
+\t\t\tPromise<any> doThing(optional long count = 0);
+\t\t};
+
+\t\tcallback XmpCb = Promise<any> ();
+\t</xmp>
+
+\t<script id=script-idl type=idl>
+\t\tinterface FromScript {
+\t\t\tPromise<any> doThing(optional long count = 0);
+\t\t};
+
+\t\tcallback ScriptCb = Promise<any> ();
+\t</script>
+
+<div class=example>
+\t<script id=example-script-idl type=idl>
+\t\tinterface ExampleOnly {
+\t\t\treadonly attribute DOMString label;
+\t\t};
+\t</script>
+</div>
+
+<script id=plain-script type="text/javascript">
+\t\tconst x = 1;
+</script>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertEqual(console, "")
+        with doc:
+            xmpPre = find("#xmp-idl", doc)
+            scriptPre = find("#script-idl", doc)
+            examplePre = find("#example-script-idl", doc)
+            plainScript = find("#plain-script", doc)
+            assert xmpPre is not None and scriptPre is not None and examplePre is not None and plainScript is not None
+
+            self.assertEqual(scriptPre.tag, "pre")
+            self.assertIsNone(scriptPre.get("type"))
+            self.assertEqual(
+                scriptPre.textContent().replace("FromScript", "FromXmp").replace("ScriptCb", "XmpCb"),
+                xmpPre.textContent(),
+            )
+            self.assertNotIn("\t", scriptPre.textContent())
+            self.assertEqual(
+                examplePre.textContent(),
+                "interface ExampleOnly {\n  readonly attribute DOMString label;\n};\n",
+            )
+            self.assertEqual(h.findByTag(examplePre, "dfn"), [])
+            # Ordinary `<script>` stays raw and un-dedented.
+            self.assertEqual(plainScript.tag, "script")
+            self.assertIn("\t\tconst x = 1;", plainScript.textContent())
+
+        # Leading blank lines stripped by dedenting still report exact source line numbers on errors.
+        errBody = """
+\t<script id=err-script type=idl>
+
+\t\tinterface ErrIface {
+\t\t\tattribute MissingType42 bad;
+\t\t};
+\t</script>
+"""
+        docErr, consoleErr = _preprocessSpec(errBody)
+        with docErr:
+            errPre = find("#err-script", docErr)
+            assert errPre is not None
+            base = h.parseLineNumber(errPre)
+            assert base is not None
+            self.assertIn(f"LINE {base + 3}: No 'idl-name' refs found for 'MissingType42'.", consoleErr)
+
+    def test_script_type_cddl_and_datablock_conflict_error(self) -> None:
+        # `<script type=cddl>` rewrites to `<pre class=cddl>` and dedents identically to `<xmp class=cddl>`.
+        body = """
+\t<xmp id=xmp-cddl class=cddl>
+\t\txmp-item = {
+\t\t\tfield: text,
+\t\t}
+\t</xmp>
+
+\t<script id=script-cddl type=cddl>
+\t\tscript-item = {
+\t\t\tfield: text,
+\t\t}
+\t</script>
+
+<div class=example>
+\t<script id=example-cddl type=cddl>
+\t\texample-item = {
+\t\t\tname: text,
+\t\t}
+\t</script>
+</div>
+
+<p id=links>{^script-item^} and {^script-item/field^}</p>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertEqual(console, "")
+        with doc:
+            xmpPre = find("#xmp-cddl", doc)
+            scriptPre = find("#script-cddl", doc)
+            examplePre = find("#example-cddl", doc)
+            assert xmpPre is not None and scriptPre is not None and examplePre is not None
+
+            self.assertEqual(scriptPre.tag, "pre")
+            self.assertIsNone(scriptPre.get("type"))
+            self.assertEqual(
+                scriptPre.textContent().replace("script-item", "xmp-item"),
+                xmpPre.textContent(),
+            )
+            self.assertNotIn("\t", scriptPre.textContent())
+            self.assertEqual(examplePre.textContent(), "example-item = {\n  name: text,\n}\n")
+            self.assertEqual(h.findByTag(examplePre, "dfn"), [])
+
+            pLinks = find("#links", doc)
+            assert pLinks is not None
+            self.assertEqual(
+                [a.get("href") for a in h.findByTag(pLinks, "a")],
+                ["#cddl-type-script-item", "#cddl-key-script-item-field"],
+            )
+
+        # Combining `type=idl` or `type=cddl` with a datablock class on `<script>` is a fatal error.
+        conflictBody = """
+<script type=idl class=anchors>
+interface Bad {};
+</script>
+<script type=cddl class=propdef>
+bad-item = text
+</script>
+"""
+        _, conflictConsole = _preprocessSpec(conflictBody)
+        self.assertIn("Found both type='idl' and datablock class 'anchors' on <script>", conflictConsole)
+        self.assertIn("Found both type='cddl' and datablock class 'propdef' on <script>", conflictConsole)
+
     def test_xmp_idl_unknown_type_and_namespace_case_sensitivity(self) -> None:
         # Covers idl003
         body = """

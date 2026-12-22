@@ -595,7 +595,28 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
                     start,
                     context=f"<{tag}> contents",
                 )
-            if blockType := shortcuts.isDatablock(startTag, s.loc(i)):
+            blockType = shortcuts.isDatablock(startTag, s.loc(start))
+            if (
+                tag == "script"
+                and not s.config.rawHtml
+                and (scriptType := startTag.getAttr("type")) is not None
+                and (scriptTypeLower := scriptType.lower()) in ("idl", "cddl")
+            ):
+                if blockType is not None:
+                    m.die(
+                        f"Found both type='{scriptType}' and datablock class '{blockType}' on <script>; please use only one.",
+                        lineNum=s.loc(start),
+                    )
+                    el = RawElement.fromStream(s, start, i, startTag, text)
+                    return Ok(el, i)
+                # Rewrite `<script type=idl|cddl>` to `<pre class="idl|cddl">` (like `<xmp>`),
+                # so it receives `<pre>` dedenting, line-number adjustment, and HTML-escaped output.
+                startTag.setTag("pre")
+                startTag.popAttr("type")
+                startTag.addClass(scriptTypeLower)
+                el = SafeElement.fromStream(s, start, i, startTag, text)
+                return Ok(el, i)
+            if blockType is not None:
                 startTag.setAttr("bs-datablock-type", blockType)
             el = RawElement.fromStream(s, start, i, startTag, text)
             return Ok(el, i)
