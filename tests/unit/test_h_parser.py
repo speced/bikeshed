@@ -405,6 +405,34 @@ class TestInlineAndBlockParsing(unittest.TestCase):
         nodesMulti, _ = parseInlineNodes(sMulti, 0, stopAtNewline=False)
         self.assertEqual("".join(str(n) for n in nodesMulti), "foo —\n\tbar\nfoo —\nbar\nfoo\n—\nbar\n")
 
+        # Regression test for issue #2568: `--\n` must NOT convert to em-dash inside code/opaque
+        # blocks (`<pre>`, fenced blocks, inline code spans, `data-opaque`, `<pre class=prod>`).
+        for codeSrc, expectedSubstr in [
+            ("<pre>\n--foo--\nbar\n</pre>\n", "\n--foo--\nbar\n"),
+            ("<pre class=lang-html>\n&lt;!--\nfoo\n</pre>\n", "\n&#60;!--\nfoo\n"),
+            ("<pre class=prod>\na--\nb\n</pre>\n", "\na--\nb\n"),
+            ("<div data-opaque>\n--foo--\nbar\n</div>\n", "\n--foo--\nbar\n"),
+            ("<code data-opaque>--foo--\nbar</code>\n", ">--foo--\nbar</code>"),
+            ("`--foo--\nbar`\n", ">--foo-- bar</code>"),
+            ("```\n--foo--\n```\n", "--foo--\n"),
+            ("~~~\n--foo--\n~~~\n", "--foo--\n"),
+        ]:
+            sCode = Stream(codeSrc, config=cfg)
+            codeNodes, _ = parseInlineNodes(sCode, 0, stopAtNewline=False)
+            rendered = strFromNodes(codeNodes)
+            self.assertNotIn("—", rendered, codeSrc)
+            self.assertIn(expectedSubstr, rendered, codeSrc)
+
+        # Also verify indented fenced code blocks through full block+inline parsing,
+        # and confirm prose outside the code block still converts `--\n`.
+        blockSrc = "Prose--\ncontinues.\n\n    ```\n    --foo--\n    ```\n\n<pre>\n--bar--\nbaz\n</pre>\n"
+        blockRendered = strFromNodes(
+            initialDocumentParse(blockSrc, ParseConfig(markdownBlock=True, markdownInline=True)),
+        )
+        self.assertIn("Prose —\ncontinues.", blockRendered)
+        self.assertIn("--foo--\n", blockRendered)
+        self.assertIn("\n--bar--\nbaz\n", blockRendered)
+
         # Verify scanLineIndent across pure-space, pure-tab, and mixed lines.
         samples = [
             ("plain", 0, 0),

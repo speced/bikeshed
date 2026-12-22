@@ -65,8 +65,8 @@ _ACTUAL_NODE_START_RE = re.compile(r"[&<`'\[|\\]|--\n|~~~|\{\{|\{\^")
 # Line-stop patterns use a single character class (no top-level `|`) so CPython's regex engine uses
 # its C-level charset fast-scan; `--\n` is caught right before breaking on `\n`.
 _ACTUAL_LINE_STOP_RE = re.compile(r"[\n&<`'\[|\\{~]")
-_OPAQUE_NODE_START_SET = frozenset("&<`~[\\-")
-_OPAQUE_NODE_START_RE = re.compile(r"[&<`\[\\]|--\n|~~~")
+_OPAQUE_NODE_START_SET = frozenset("&<`~[\\")
+_OPAQUE_NODE_START_RE = re.compile(r"[&<`\[\\]|~~~")
 _PROD_NODE_START_CHARS = "".join(dict.fromkeys(ACTUAL_NODE_START_CHARS + css.PROD_GRAMMAR_START_CHARS))
 PROD_NODE_START_SET = frozenset(_PROD_NODE_START_CHARS)
 _PROD_NODE_START_RE = re.compile(
