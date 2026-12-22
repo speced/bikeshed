@@ -169,19 +169,23 @@ def processLinkDefaults(lds: InfoTreeT, doc: t.SpecT, lineNum: int | None = None
             m.die(f"Every link default needs exactly one type. Got:\n{printjson.printjson(ld)}", lineNum=lineNum)
             continue
 
-        type = ld["type"][0]
+        type = ld["type"][0].lower()
 
         if len(ld.get("spec", [])) != 1:
             m.die(f"Every link default needs exactly one spec. Got:\n{printjson.printjson(ld)}", lineNum=lineNum)
             continue
 
-        spec = ld["spec"][0]
+        spec = ld["spec"][0].lower()
 
         if len(ld.get("text", [])) != 1:
             m.die(f"Every link default needs exactly one text. Got:\n{printjson.printjson(ld)}", lineNum=lineNum)
             continue
 
         text = ld["text"][0]
+        if not text.isascii():
+            text = h.unfixTypography(text)
+        if type in config.lowercaseTypes:
+            text = text.lower()
         if "status" in ld:
             status = ld["status"][0]
         else:

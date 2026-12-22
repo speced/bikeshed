@@ -396,13 +396,18 @@ def parseLinkDefaults(key: str, val: str, lineNum: str | int | None, *, reporter
             re.X,
         )
         if match:
-            spec = match.group(1)
+            spec = match.group(1).lower()
             type = match.group(2)
             status = match.group(3)
             terms = match.group(4).split("/")
             dfnFor = None
             for term in terms:
-                defaultSpecs[term.strip()].append((spec, type, status, dfnFor))
+                text = term.strip()
+                if not text.isascii():
+                    text = h.unfixTypography(text)
+                if type in config.lowercaseTypes:
+                    text = text.lower()
+                defaultSpecs[text].append((spec, type, status, dfnFor))
         else:
             reporter.die(
                 f"'{key}' is a comma-separated list of '<spec> (<dfn-type>) <terms>'. Got:\n{default}",

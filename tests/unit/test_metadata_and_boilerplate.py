@@ -1687,6 +1687,68 @@ Editor: Example Editor
             self.assertIn("Can't specify both 'export' and 'noexport' on <index>.", consoleInv)
             self.assertIn("<index> has unknown value 'bogus' for status.", consoleInv)
 
+    def test_link_defaults_canonicalizes_casing(self) -> None:
+        # 1. `<pre class=link-defaults>` lowercases text for lowercase types (e.g. `dfn`, `property`)
+        #    and spec/type names, while preserving case for case-sensitive types (e.g. `interface`).
+        bsPre = """<pre class='metadata'>
+Title: Link Defaults Casing (Block)
+Shortname: ld-casing-block
+Level: 1
+Status: DREAM
+Abstract: Test
+Editor: Example Editor
+</pre>
+<pre class='link-defaults'>
+spec: HTML; type: DFN; text: %EvalError.prototype%
+spec: DOM; type: interface; text: EventTarget
+</pre>
+<p id="target">[=%EvalError.prototype%=] and {{EventTarget}}.</p>
+"""
+        docPre, consolePre = _preprocessSpec(bsPre)
+        self.assertEqual(consolePre, "")
+        with docPre:
+            self.assertIn("%evalerror.prototype%", docPre.md.linkDefaults)
+            self.assertNotIn("%EvalError.prototype%", docPre.md.linkDefaults)
+            self.assertIn("EventTarget", docPre.md.linkDefaults)
+            self.assertNotIn("eventtarget", docPre.md.linkDefaults)
+            self.assertEqual(docPre.md.linkDefaults["%evalerror.prototype%"][-1], ("html", "dfn", None, None))
+            links = findAll("#target a", docPre)
+            self.assertEqual(len(links), 2)
+            self.assertIn("html.spec.whatwg.org", links[0].get("href") or "")
+            self.assertIn("dom.spec.whatwg.org", links[1].get("href") or "")
+
+        # 2. `Link Defaults:` metadata canonicalizes casing the same way.
+        bsMd = """<pre class='metadata'>
+Title: Link Defaults Casing (Metadata)
+Shortname: ld-casing-md
+Level: 1
+Status: DREAM
+Abstract: Test
+Editor: Example Editor
+Link Defaults: HTML (dfn) %EvalError.prototype%, DOM (interface) EventTarget
+</pre>
+<p id="target">[=%EvalError.prototype%=] and {{EventTarget}}.</p>
+"""
+        docMd, consoleMd = _preprocessSpec(bsMd)
+        self.assertEqual(consoleMd, "")
+        with docMd:
+            self.assertIn("%evalerror.prototype%", docMd.md.linkDefaults)
+            self.assertNotIn("%EvalError.prototype%", docMd.md.linkDefaults)
+            self.assertIn("EventTarget", docMd.md.linkDefaults)
+            links = findAll("#target a", docMd)
+            self.assertEqual(len(links), 2)
+            self.assertIn("html.spec.whatwg.org", links[0].get("href") or "")
+            self.assertIn("dom.spec.whatwg.org", links[1].get("href") or "")
+
+        # 3. Curly typography in link-defaults text is normalized just like in `getRef()`.
+        parsed = parsers.parseLinkDefaults(
+            "Link Defaults",
+            "html (dfn) User’s Agent",
+            1,
+            reporter=m.getState(),
+        )
+        self.assertIn("user's agent", parsed)
+
 
 if __name__ == "__main__":
     unittest.main()
