@@ -256,6 +256,7 @@ def _flushTextRun(
     nodes: list[ParserNode],
     *,
     inOpaque: bool,
+    inNoTypo: bool,
     minIndent: int,
     lastNode: ParserNode | None,
     heldLast: bool,
@@ -268,7 +269,7 @@ def _flushTextRun(
     if not inOpaque:
         if minIndent > 0 and "\n" in txt:
             txt = _stripIndentAfterNewlines(txt, s.config.indent, minIndent)
-        if "'" in txt:
+        if not inNoTypo and "'" in txt:
             rawNode = RawText.fromParts(s, textStart, endPos, txt)
             rawNode.curlifyApostrophes(lastNode)
             txt = rawNode.text
@@ -288,6 +289,7 @@ def _emitRawNode(
     nodes: list[ParserNode],
     *,
     itemOpaque: bool,
+    itemNoTypo: bool,
     minIndent: int,
     lastNode: ParserNode | None,
     heldLast: bool,
@@ -299,7 +301,7 @@ def _emitRawNode(
     if not itemOpaque:
         if minIndent > 0 and "\n" in rawItem.text and rawItem.s is s:
             rawItem.text = _stripIndentAfterNewlines(rawItem.text, s.config.indent, minIndent)
-        if "'" in rawItem.text:
+        if not itemNoTypo and "'" in rawItem.text:
             rawItem.curlifyApostrophes(lastNode)
     if heldLast and heldCanMerge and nodeCanMerge and type(lastNode) is RawText and lastNode.end == rawItem.start:
         lastNode.text += rawItem.text
@@ -355,6 +357,7 @@ def parseInlineNodes(
     cfg = s.config
     cssEnabled = cfg.css
     cfgInOpaque = cfg.inOpaque
+    cfgInNoTypo = cfg.inNoTypography
     cfgInProd = cfg.inProd
     mdInline = cfg.markdownInline
     algoEnabled = cfg.algorithm
@@ -390,6 +393,7 @@ def parseInlineNodes(
                                     i,
                                     nodes,
                                     inOpaque=inOpaque,
+                                    inNoTypo=cfgInNoTypo or openEls._noTypoCount > 0,
                                     minIndent=minIndent,
                                     lastNode=lastNode,
                                     heldLast=heldLast,
@@ -435,6 +439,7 @@ def parseInlineNodes(
                                     i,
                                     nodes,
                                     inOpaque=inOpaque,
+                                    inNoTypo=cfgInNoTypo or openEls._noTypoCount > 0,
                                     minIndent=minIndent,
                                     lastNode=lastNode,
                                     heldLast=heldLast,
@@ -476,6 +481,7 @@ def parseInlineNodes(
                             i,
                             nodes,
                             inOpaque=inOpaque,
+                            inNoTypo=cfgInNoTypo or openEls._noTypoCount > 0,
                             minIndent=minIndent,
                             lastNode=lastNode,
                             heldLast=heldLast,
@@ -520,6 +526,7 @@ def parseInlineNodes(
                             i,
                             nodes,
                             inOpaque=inOpaque,
+                            inNoTypo=cfgInNoTypo or openEls._noTypoCount > 0,
                             minIndent=minIndent,
                             lastNode=lastNode,
                             heldLast=heldLast,
@@ -584,7 +591,14 @@ def parseInlineNodes(
                             ):
                                 if minIndent > 0 and "\n" in midNode.text and midNode.s is s:
                                     midNode.text = _stripIndentAfterNewlines(midNode.text, indent, minIndent)
-                                if "'" in midNode.text:
+                                if (
+                                    not (
+                                        cfgInNoTypo
+                                        or openEls._noTypoCount > 0
+                                        or val[0].tag in elements.NO_TYPOGRAPHY_ELEMENTS
+                                    )
+                                    and "'" in midNode.text
+                                ):
                                     midNode.curlifyApostrophes(val[0])
                             if heldLast:
                                 assert lastNode is not None
@@ -623,8 +637,6 @@ def parseInlineNodes(
                             ):
                                 if minIndent > 0 and "\n" in midNode.text and midNode.s is s:
                                     midNode.text = _stripIndentAfterNewlines(midNode.text, indent, minIndent)
-                                if "'" in midNode.text:
-                                    midNode.curlifyApostrophes(val[1])
                             if heldLast:
                                 assert lastNode is not None
                                 nodes.append(lastNode)
@@ -650,6 +662,7 @@ def parseInlineNodes(
                         # (e.g. macro-expanded `<pre>` / `<code>` or `<xmp class=prod>`) suppress
                         # curlification and indent-stripping on their enclosed text.
                         itemOpaque = inOpaque
+                        itemNoTypo = cfgInNoTypo or openEls._noTypoCount > 0
                         sawEndTag = False
                         for item in val:
                             if type(item) is SafeText:
@@ -660,6 +673,7 @@ def parseInlineNodes(
                                     s,
                                     nodes,
                                     itemOpaque=itemOpaque,
+                                    itemNoTypo=itemNoTypo,
                                     minIndent=minIndent,
                                     lastNode=lastNode,
                                     heldLast=heldLast,
@@ -671,6 +685,7 @@ def parseInlineNodes(
                                 if it is not EmphDelim and it is not Comment and it is not Doctype:
                                     openEls.update(item)
                                     itemOpaque = cfgInOpaque or openEls.inOpaqueElement()
+                                    itemNoTypo = cfgInNoTypo or openEls._noTypoCount > 0
                                     if it is EndTag:
                                         sawEndTag = True
                                 if heldLast:
@@ -700,6 +715,7 @@ def parseInlineNodes(
                             s,
                             nodes,
                             itemOpaque=inOpaque,
+                            itemNoTypo=cfgInNoTypo or openEls._noTypoCount > 0,
                             minIndent=minIndent,
                             lastNode=lastNode,
                             heldLast=heldLast,
@@ -746,7 +762,13 @@ def parseInlineNodes(
         if stopLine and chars[i] == "\n":
             # Check `i - 2 >= scanFrom` (not `i >= 2`): if `--\n` fails `emdashRe` (e.g. before EOF
             # or a blank line), `scanFrom = i + 1` steps past the first `-` so we don't back up and loop.
-            if i - 2 >= scanFrom and chars[i - 1] == "-" and chars[i - 2] == "-" and (i < 3 or chars[i - 3] != "-"):
+            if (
+                not (cfgInNoTypo or openEls._noTypoCount > 0)
+                and i - 2 >= scanFrom
+                and chars[i - 1] == "-"
+                and chars[i - 2] == "-"
+                and (i < 3 or chars[i - 3] != "-")
+            ):
                 i -= 2
             else:
                 break
@@ -758,6 +780,7 @@ def parseInlineNodes(
             i,
             nodes,
             inOpaque=inOpaque,
+            inNoTypo=cfgInNoTypo or openEls._noTypoCount > 0,
             minIndent=minIndent,
             lastNode=lastNode,
             heldLast=heldLast,

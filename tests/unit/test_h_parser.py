@@ -592,6 +592,39 @@ class TestInlineAndBlockParsing(unittest.TestCase):
         self.assertNotIn("<section>", buf4.getvalue())
         self.assertEqual([e.startTag for e in s4.openEls.tags], [outer4, stopper4])
 
+    def test_no_typography_elements(self) -> None:
+        # Regression test for issue #2609: curly apostrophes and EOL em-dashes are suppressed
+        # inside `<code>`, `<kbd>`, and `<samp>`, while shorthands/markup inside them and prose
+        # typography outside them still work normally.
+        cfg = ParseConfig(
+            algorithm=True,
+            dfn=True,
+            markdownBlock=True,
+            markdownInline=True,
+            macros={"SNIP": "can't--\nstop"},
+        )
+        for tag in ("code", "kbd", "samp"):
+            src = (
+                "Prose can't--\nstop. "
+                + f"<{tag}>Didn't finish--\nnow</{tag}>'s "
+                + f"<{tag}><span>won't--\nchange</span></{tag}> "
+                + f"<{tag}>[SNIP]</{tag}> "
+                + "[SNIP]\n"
+            )
+            rendered = strFromNodes(initialDocumentParse(src, cfg))
+            self.assertIn("Prose can’t —\nstop.", rendered, tag)
+            self.assertIn(f">Didn't finish--\nnow</{tag}>’s", rendered, tag)
+            self.assertIn(f">won't--\nchange</span></{tag}>", rendered, tag)
+            self.assertIn(f">can't--\nstop</{tag}>", rendered, tag)
+            self.assertIn(" can’t —\nstop", rendered, tag)
+
+        # Inline shorthands and markup still parse inside `<code>` (it is NOT opaque).
+        codeWithShorthands = strFromNodes(
+            initialDocumentParse("<code>|x|'s [=foo=]</code>\n", cfg),
+        )
+        self.assertIn(">x</var>'s <a", codeWithShorthands)
+        self.assertNotIn("’", codeWithShorthands)
+
 
 if __name__ == "__main__":
     unittest.main()

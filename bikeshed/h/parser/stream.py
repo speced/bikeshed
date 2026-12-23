@@ -109,6 +109,8 @@ class ParseConfig:
     rawHtml: bool = False
     # Treat this stream's contents as inside an opaque element (inherited by `[MACRO]` substreams).
     inOpaque: bool = False
+    # Suppress typography fixups (curly apostrophes, EOL em-dashes), inherited by `[MACRO]` substreams.
+    inNoTypography: bool = False
     # Parse CSS production grammar symbols (active inside `.prod` elements and propdef/descdef Value cells).
     inProd: bool = False
     # Maximum number of non-metadata characters to scan from the start of a document when extracting metadata blocks.
@@ -237,15 +239,24 @@ class Stream:
     ) -> Stream:
         """Create a child stream inheriting this stream's config (with an updated `context` and incremented depth)."""
         inOpaque = self.config.inOpaque
+        inNoTypography = self.config.inNoTypography
         inProd = self.config.inProd
-        # A shared `openEls` already tracks `_opaqueCount`/`_prodCount` dynamically; only a fresh `TagStack`
-        # (e.g. inline `[MACRO]` expansion inside `<pre>` or `<pre class=prod>`) needs these copied.
+        # A shared `openEls` already tracks `_opaqueCount`/`_noTypoCount`/`_prodCount` dynamically; only a fresh
+        # `TagStack` (e.g. inline `[MACRO]` expansion inside `<pre>`, `<code>`, or `<pre class=prod>`) needs these copied.
         if openEls is None:
             if self.openEls.inOpaqueElement():
                 inOpaque = True
+            if self.openEls.inNoTypographyElement():
+                inNoTypography = True
             if self.openEls.inProdElement() and not self.openEls.inTagContext("a"):
                 inProd = True
-        newConfig = dataclasses.replace(self.config, context=context, inOpaque=inOpaque, inProd=inProd)
+        newConfig = dataclasses.replace(
+            self.config,
+            context=context,
+            inOpaque=inOpaque,
+            inNoTypography=inNoTypography,
+            inProd=inProd,
+        )
         return Stream(
             chars,
             config=newConfig,

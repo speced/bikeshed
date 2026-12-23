@@ -67,6 +67,8 @@ VOID_ELEMENTS: frozenset[str] = frozenset(
 RAW_ELEMENTS: frozenset[str] = frozenset({"xmp", "script", "style"})
 DEFAULT_OPAQUE_ELEMENTS: frozenset[str] = frozenset({"pre", "xmp", "script", "style"})
 DEFAULT_BLOCK_ELEMENTS: frozenset[str] = frozenset({"bs-block", "wpt-rest"})
+# Elements whose contents suppress typography fixups (curly apostrophes and EOL em-dashes).
+NO_TYPOGRAPHY_ELEMENTS: frozenset[str] = frozenset({"code", "kbd", "samp"})
 
 # Elements allowed inside `<head>` before TreeBuilder implicitly transitions to `<body>`.
 HEAD_ELEMENTS: frozenset[str] = frozenset(

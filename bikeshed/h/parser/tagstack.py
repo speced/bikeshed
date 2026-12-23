@@ -83,6 +83,7 @@ class TagStack:
     # - `_pCount`: open `<p>` tags, skipping `AUTO_CLOSE_P_*` checks.
     # All counter updates flow through `pushEntry()` and `popEntry()`.
     _opaqueCount: int = 0
+    _noTypoCount: int = 0
     _prodCount: int = 0
     _containerCount: int = 0
     _pCount: int = 0
@@ -104,6 +105,10 @@ class TagStack:
     def inOpaqueElement(self) -> bool:
         """Return True if any currently open element is opaque."""
         return self._opaqueCount > 0
+
+    def inNoTypographyElement(self) -> bool:
+        """Return True if any currently open element suppresses typography fixups."""
+        return self._noTypoCount > 0
 
     def inProdElement(self) -> bool:
         """Return True if currently inside a `<pre class=prod>` CSS production element."""
@@ -139,6 +144,8 @@ class TagStack:
         if entry.isProd:
             self._prodCount += 1
         tag = entry.startTag.tag
+        if tag in elements.NO_TYPOGRAPHY_ELEMENTS:
+            self._noTypoCount += 1
         if tag in _DIRECT_PARENT_CONTAINERS:
             self._containerCount += 1
         elif tag == "p":
@@ -153,6 +160,8 @@ class TagStack:
         if entry.isProd:
             self._prodCount -= 1
         tag = entry.startTag.tag
+        if tag in elements.NO_TYPOGRAPHY_ELEMENTS:
+            self._noTypoCount -= 1
         if tag in _DIRECT_PARENT_CONTAINERS:
             self._containerCount -= 1
         elif tag == "p":

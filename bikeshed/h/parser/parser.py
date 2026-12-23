@@ -430,7 +430,12 @@ def parseNode(
         return Err(start)
 
     if first1 == "-":
-        if not inOpaque and chars[start : start + 3] == "--\n" and (start == 0 or chars[start - 1] != "-"):
+        if (
+            not inOpaque
+            and not (cfg.inNoTypography or s.openEls.inNoTypographyElement())
+            and chars[start : start + 3] == "--\n"
+            and (start == 0 or chars[start - 1] != "-")
+        ):
             i = start + 3
             while i < length and chars[i].isspace():
                 i += 1
