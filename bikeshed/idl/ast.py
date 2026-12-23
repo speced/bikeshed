@@ -139,6 +139,17 @@ class IdlType:
             return names
         return []
 
+    def iterReferencedTypeNames(self) -> t.Iterator[str]:
+        """Yield every named type identifier referenced anywhere within this type (including inside generics and unions)."""
+        if self.kind == TYPE_NAMED:
+            if self.name is not None:
+                yield self.name
+        elif self.innerType is not None:
+            yield from self.innerType.iterReferencedTypeNames()
+        elif self.unionMembers is not None:
+            for member in self.unionMembers:
+                yield from member.iterReferencedTypeNames()
+
     def __str__(self) -> str:
         return self.stream.slice(self.startTok, self.endTok)
 

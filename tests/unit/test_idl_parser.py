@@ -551,6 +551,114 @@ typedef CyclicB CyclicA;
         self.assertIn('Dictionary argument "bad2"', out)
         self.assertIn('Dictionary argument "bad3"', out)
 
+    def test_recursive_typedef_validation(self) -> None:
+        bsText = """<pre class=metadata>
+Title: Recursive Typedef Test
+Group: test
+Shortname: recursive-typedef
+Level: 1
+Status: LS
+ED: http://example.com/recursive-typedef
+Abstract: Testing recursive WebIDL typedef detection.
+Editor: Example Editor
+Date: 1970-01-01
+</pre>
+
+<xmp class=idl>
+typedef DirectSelf DirectSelf;
+typedef NullableSelf? NullableSelf;
+typedef Promise<PromiseSelf> PromiseSelf;
+typedef sequence<SeqSelf> SeqSelf;
+typedef FrozenArray<FrozenSelf> FrozenSelf;
+typedef ObservableArray<ObsSelf> ObsSelf;
+typedef record<DOMString, RecordSelf> RecordSelf;
+typedef (UnionSelf or undefined) UnionSelf;
+typedef (Promise<record<DOMString, sequence<DeepSelf?>>> or long) DeepSelf;
+typedef _EscapedSelf EscapedSelf;
+typedef (DupSelf or DupSelf) DupSelf;
+
+typedef MutualB MutualA;
+typedef sequence<ChainB> ChainA;
+typedef MutualA PointsIntoCycle;
+
+typedef long OkBase;
+typedef (OkBase or DOMString) OkLeft;
+typedef (OkBase or boolean) OkRight;
+typedef (OkLeft or OkRight) OkDiamond;
+
+[Exposed=Window]
+interface RefHost {
+  attribute HostAlias selfRef;
+};
+typedef RefHost HostAlias;
+</xmp>
+
+<xmp class=idl>
+typedef MutualA MutualB;
+typedef Promise<ChainC> ChainB;
+typedef (ChainA or undefined) ChainC;
+</xmp>
+"""
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            doc = Spec(
+                inputSource=InputSource.StringInputSource(bsText, sourceName="<recursive-typedef-test>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            )
+            with doc:
+                doc.preprocess()
+                fatalCount = m.getState().categoryCounts["fatal"]
+        out = buf.getvalue()
+
+        directNames = (
+            "DirectSelf",
+            "NullableSelf",
+            "PromiseSelf",
+            "SeqSelf",
+            "FrozenSelf",
+            "ObsSelf",
+            "RecordSelf",
+            "UnionSelf",
+            "DeepSelf",
+            "EscapedSelf",
+            "DupSelf",
+        )
+        for name in directNames:
+            self.assertEqual(
+                out.count(f"Typedef '{name}' cannot refer to itself."),
+                1,
+                msg=f"Expected exactly 1 error for {name}, got:\n{out}",
+            )
+
+        # Indirect / cross-block mutual cycles report the cycle path with exact line numbers
+        self.assertIn("Typedef 'MutualA' cannot refer to itself (cycle: MutualA -> MutualB -> MutualA).", out)
+        self.assertIn("Typedef 'MutualB' cannot refer to itself (cycle: MutualB -> MutualA -> MutualB).", out)
+        self.assertIn(
+            "Typedef 'ChainA' cannot refer to itself (cycle: ChainA -> ChainB -> ChainC -> ChainA).",
+            out,
+        )
+        self.assertIn(
+            "Typedef 'ChainB' cannot refer to itself (cycle: ChainB -> ChainC -> ChainA -> ChainB).",
+            out,
+        )
+        self.assertIn(
+            "Typedef 'ChainC' cannot refer to itself (cycle: ChainC -> ChainA -> ChainB -> ChainC).",
+            out,
+        )
+
+        # Exact line numbers on every error
+        self.assertRegex(out, r"LINE 14: Typedef 'DirectSelf' cannot refer to itself\.")
+        self.assertRegex(out, r"LINE 43: Typedef 'MutualB' cannot refer to itself")
+        self.assertNotIn("LINE ~", out)
+
+        # Non-cyclic typedefs (including diamonds, interface aliases, and typedefs pointing into an unrelated cycle) must not error
+        for okName in ("OkBase", "OkLeft", "OkRight", "OkDiamond", "HostAlias", "PointsIntoCycle"):
+            self.assertNotIn(f"Typedef '{okName}'", out)
+
+        # All 16 recursive typedefs are fatal errors (11 direct + 5 indirect)
+        self.assertEqual(fatalCount, len(directNames) + 5)
+
 
 class TestIdlBuildersAndProductions(unittest.TestCase):
     def test_idl_builder_putforwards_legacywindowalias_deprecated_ctor_and_comments(self) -> None:

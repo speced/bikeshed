@@ -98,7 +98,7 @@ Called from `Spec.processDocument()` before local dfns are collected:
 
 1. Finds all `<pre class="idl">`, `<xmp class="idl">` (without `bs-no-idl`), and `<script type="idl">` (rewritten to `<pre class="idl">`), recording normative blocks in `doc.idlCddl.normativeIdlBlocks` (reused later by `boilerplate.addIDLSection()`).
 2. **Parse phase**: Parses every normative block once via `doc.widl.parse(text, ui=IDLUI.fromEl(el, buffered=True))` (accounting for `bs-line-number-content-adjustment` for exact source lines) so every block's symbols are registered in `doc.widl.symbolTable` before dictionary validation runs.
-3. **Validation & deferral**: Flushes buffered parse diagnostics in document order and runs `validateIDLConstructs()` (`[Constructor]` deprecation and required-dictionary-argument checks with exact line numbers):
+3. **Validation & deferral**: Flushes buffered parse diagnostics in document order and runs `validateIDLConstructs()` (`[Constructor]` deprecation, required-dictionary-argument checks, and recursive `typedef` checks with exact line numbers):
    - **Plain-text blocks (the common case, `!el.hasChildElements()`):** Queues `(el, ui, blockConstructs)` in `doc.idlCddl.pendingParsedIdlBlocks` — deferring DOM emission until after `dfns.processDfns()` so no intermediate `<idl>` elements are created.
    - **Blocks with manual author HTML (`el.hasChildElements()`):** Eagerly builds `<idl>` placeholders via `IDLBuilder`, merges them with author HTML via `mergeMarkup()` before `dfns.processDfns()`, and queues remaining `<idl>` elements in `doc.idlCddl.pendingIdlBlocks`.
 

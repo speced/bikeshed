@@ -58,6 +58,40 @@ def checkDictionaryArguments(
                     break
 
 
+def checkTypedefRecursion(
+    typedef: ast.Typedef,
+    symbolTable: dict[str, ast.Construct],
+) -> None:
+    """Validate that a `typedef` does not refer to itself, directly or indirectly."""
+    rootName = typedef.name
+    if not rootName:
+        return
+
+    visited: set[str] = set()
+
+    def findCycle(idlType: ast.IdlType, path: list[str]) -> list[str] | None:
+        for refName in idlType.iterReferencedTypeNames():
+            if refName == rootName:
+                return [*path, rootName]
+            if refName in visited:
+                continue
+            visited.add(refName)
+            sym = symbolTable.get(refName)
+            if isinstance(sym, ast.Typedef):
+                cycle = findCycle(sym.type, [*path, refName])
+                if cycle is not None:
+                    return cycle
+        return None
+
+    cycle = findCycle(typedef.type, [rootName])
+    if cycle is not None:
+        if len(cycle) == 2:
+            msg = f"Typedef '{rootName}' cannot refer to itself."
+        else:
+            msg = f"Typedef '{rootName}' cannot refer to itself (cycle: {' -> '.join(cycle)})."
+        m.die(msg, lineNum=typedef.nameLineNum)
+
+
 def validateIDLConstructs(
     constructs: t.Sequence[ast.Construct],
     *,
@@ -65,8 +99,8 @@ def validateIDLConstructs(
     ui: IDLUI | None,
 ) -> None:
     """
-    Run semantic WebIDL validations (`[Constructor]` deprecation and required-dictionary-argument checks)
-    directly on parsed constructs with exact line numbers, without building DOM.
+    Run semantic WebIDL validations (`[Constructor]` deprecation, required-dictionary-argument checks,
+    and recursive `typedef` checks) directly on parsed constructs with exact line numbers, without building DOM.
     """
 
     def checkExtAttrs(extAttrs: ast.ExtendedAttributeList | None) -> None:
@@ -86,7 +120,9 @@ def validateIDLConstructs(
 
     def walkConstruct(construct: ast.Construct) -> None:
         checkExtAttrs(construct.extendedAttributes)
-        if isinstance(construct, ast.Interface):
+        if isinstance(construct, ast.Typedef):
+            checkTypedefRecursion(construct, symbolTable)
+        elif isinstance(construct, ast.Interface):
             # Interface.members prepends constructor extended attributes (already checked above).
             for member in construct.members:
                 if not isinstance(member, ast.ExtendedAttribute):
