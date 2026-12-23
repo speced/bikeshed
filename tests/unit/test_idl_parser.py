@@ -659,6 +659,110 @@ typedef (ChainA or undefined) ChainC;
         # All 16 recursive typedefs are fatal errors (11 direct + 5 indirect)
         self.assertEqual(fatalCount, len(directNames) + 5)
 
+    def test_sequence_disallowed_on_attributes_and_constants(self) -> None:
+        bsText = """<pre class=metadata>
+Title: Sequence Member Validation Test
+Group: test
+Shortname: seq-member-val
+Level: 1
+Status: LS
+ED: http://example.com/seq-member-val
+Abstract: Testing sequence<T> rejection on attributes and constants.
+Editor: Example Editor
+Date: 1970-01-01
+</pre>
+
+<xmp class=idl>
+typedef sequence<long> LongSeq;
+typedef (LongSeq or DOMString) SeqUnion;
+typedef FrozenArray<DOMString> FrozenStrs;
+
+[Exposed=Window]
+interface SeqBad {
+  attribute sequence<long> badDirect;
+  readonly attribute sequence<DOMString>? badNullable;
+  static attribute (sequence<long> or DOMString) badUnion;
+  attribute LongSeq badTypedef;
+  attribute SeqUnion badTypedefUnion;
+  const LongSeq BAD_CONST_TYPEDEF = 1;
+  const sequence<long> BAD_CONST_DIRECT = 1;
+
+  readonly attribute FrozenArray<DOMString> okFrozen;
+  attribute ObservableArray<DOMString> okObservable;
+  readonly attribute FrozenStrs okFrozenTypedef;
+  readonly attribute FrozenArray<sequence<long>> okFrozenOfSeq;
+  sequence<long> okReturn(sequence<long> okArg);
+  const long OK_CONST = 1;
+};
+
+interface mixin SeqMixin {
+  readonly attribute sequence<long> badMixinAttr;
+};
+
+[Exposed=Window]
+namespace SeqNs {
+  readonly attribute sequence<long> badNsAttr;
+};
+
+[Exposed=Window]
+callback interface SeqCb {
+  const LongSeq BAD_CB_CONST = 1;
+};
+
+dictionary SeqDict {
+  sequence<long> okDictMember;
+};
+</xmp>
+"""
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            doc = Spec(
+                inputSource=InputSource.StringInputSource(bsText, sourceName="<seq-member-test>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            )
+            with doc:
+                doc.preprocess()
+        out = buf.getvalue()
+
+        for attrName in (
+            "badDirect",
+            "badNullable",
+            "badUnion",
+            "badTypedef",
+            "badTypedefUnion",
+            "badMixinAttr",
+            "badNsAttr",
+        ):
+            self.assertIn(
+                f"Attribute '{attrName}' cannot have a sequence type",
+                out,
+                msg=f"Expected error for attribute {attrName}, got:\n{out}",
+            )
+
+        self.assertIn("Constant 'BAD_CONST_TYPEDEF' cannot have a sequence type.", out)
+        self.assertIn("Constant 'BAD_CB_CONST' cannot have a sequence type.", out)
+        # Direct `const sequence<long>` is rejected by the grammar parser as a syntax error
+        self.assertIn('skipped: "const sequence<long> BAD_CONST_DIRECT = 1"', out)
+
+        # Exact source line numbers
+        self.assertRegex(out, r"LINE 20: Attribute 'badDirect' cannot have a sequence type")
+        self.assertRegex(out, r"LINE 25: Constant 'BAD_CONST_TYPEDEF' cannot have a sequence type\.")
+        self.assertNotIn("LINE ~", out)
+
+        # Valid uses must not error
+        for okName in (
+            "okFrozen",
+            "okObservable",
+            "okFrozenTypedef",
+            "okFrozenOfSeq",
+            "okReturn",
+            "okArg",
+            "OK_CONST",
+            "okDictMember",
+        ):
+            self.assertNotIn(okName, out)
+
 
 class TestIdlBuildersAndProductions(unittest.TestCase):
     def test_idl_builder_putforwards_legacywindowalias_deprecated_ctor_and_comments(self) -> None:

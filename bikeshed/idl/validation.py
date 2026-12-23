@@ -92,6 +92,45 @@ def checkTypedefRecursion(
         m.die(msg, lineNum=typedef.nameLineNum)
 
 
+def _containsSequenceType(
+    idlType: ast.IdlType,
+    symbolTable: dict[str, ast.Construct],
+    _seenTypedefs: set[str] | None = None,
+) -> bool:
+    """Return True if `idlType` is a `sequence<T>` or a union containing one (unwrapping `typedef`s)."""
+    if idlType.kind == ast.TYPE_SEQUENCE:
+        return idlType.name == "sequence"
+    if idlType.kind == ast.TYPE_UNION and idlType.unionMembers is not None:
+        return any(_containsSequenceType(member, symbolTable, _seenTypedefs) for member in idlType.unionMembers)
+    if idlType.kind == ast.TYPE_NAMED and idlType.name is not None:
+        sym = symbolTable.get(idlType.name)
+        if isinstance(sym, ast.Typedef):
+            seen = _seenTypedefs if _seenTypedefs is not None else set()
+            if idlType.name not in seen:
+                seen.add(idlType.name)
+                return _containsSequenceType(sym.type, symbolTable, seen)
+    return False
+
+
+def checkSequenceMemberType(
+    construct: ast.Attribute | ast.Const,
+    symbolTable: dict[str, ast.Construct],
+) -> None:
+    """Validate that a `sequence<T>` type is not used as the type of an attribute or constant."""
+    if not _containsSequenceType(construct.type, symbolTable):
+        return
+    if isinstance(construct, ast.Attribute):
+        m.die(
+            f"Attribute '{construct.name}' cannot have a sequence type (use FrozenArray<...> or ObservableArray<...> instead).",
+            lineNum=construct.nameLineNum,
+        )
+    else:
+        m.die(
+            f"Constant '{construct.name}' cannot have a sequence type.",
+            lineNum=construct.nameLineNum,
+        )
+
+
 def validateIDLConstructs(
     constructs: t.Sequence[ast.Construct],
     *,
@@ -100,7 +139,8 @@ def validateIDLConstructs(
 ) -> None:
     """
     Run semantic WebIDL validations (`[Constructor]` deprecation, required-dictionary-argument checks,
-    and recursive `typedef` checks) directly on parsed constructs with exact line numbers, without building DOM.
+    recursive `typedef` checks, and `sequence<T>` attribute/constant checks) directly on parsed constructs
+    with exact line numbers, without building DOM.
     """
 
     def checkExtAttrs(extAttrs: ast.ExtendedAttributeList | None) -> None:
@@ -122,6 +162,8 @@ def validateIDLConstructs(
         checkExtAttrs(construct.extendedAttributes)
         if isinstance(construct, ast.Typedef):
             checkTypedefRecursion(construct, symbolTable)
+        elif isinstance(construct, (ast.Attribute, ast.Const)):
+            checkSequenceMemberType(construct, symbolTable)
         elif isinstance(construct, ast.Interface):
             # Interface.members prepends constructor extended attributes (already checked above).
             for member in construct.members:
