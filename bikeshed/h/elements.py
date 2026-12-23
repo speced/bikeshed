@@ -66,7 +66,7 @@ VOID_ELEMENTS: frozenset[str] = frozenset(
 
 RAW_ELEMENTS: frozenset[str] = frozenset({"xmp", "script", "style"})
 DEFAULT_OPAQUE_ELEMENTS: frozenset[str] = frozenset({"pre", "xmp", "script", "style"})
-DEFAULT_BLOCK_ELEMENTS: frozenset[str] = frozenset({"bs-block"})
+DEFAULT_BLOCK_ELEMENTS: frozenset[str] = frozenset({"bs-block", "wpt-rest"})
 
 # Elements allowed inside `<head>` before TreeBuilder implicitly transitions to `<body>`.
 HEAD_ELEMENTS: frozenset[str] = frozenset(
@@ -153,6 +153,8 @@ AUTO_CLOSE_P_START_ELEMENTS: frozenset[str] = frozenset(
         "summary",
         "table",
         "ul",
+        "wpt",
+        "wpt-rest",
         "xmp",
     },
 )
@@ -206,6 +208,8 @@ AUTO_CLOSE_P_END_ELEMENTS: frozenset[str] = frozenset(
         "thead",
         "tr",
         "ul",
+        "wpt",
+        "wpt-rest",
     },
 )
 

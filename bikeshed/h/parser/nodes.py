@@ -759,7 +759,7 @@ def isInlineTag(
         return tagname not in blockElements and not isBlockMathTag(node)
     if tagname in elements.INLINE_ELEMENTS or tagname in extraInline:
         return True
-    return "-" in tagname and tagname not in blockElements
+    return "-" in tagname and tagname not in blockElements and tagname not in elements.DEFAULT_BLOCK_ELEMENTS
 
 
 def escapeHTML(text: str) -> str:

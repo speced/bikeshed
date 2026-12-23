@@ -6,7 +6,7 @@ import unittest
 
 from bikeshed import h
 from bikeshed import messages as m
-from bikeshed.h.parser.main import nodesFromHtml
+from bikeshed.h.parser.main import initialDocumentParse, nodesFromHtml
 from bikeshed.h.parser.nodes import (
     Comment,
     Doctype,
@@ -281,6 +281,27 @@ class TestTreeBuilderDocumentAndFragment(unittest.TestCase):
         self.assertEqual([c.tag for c in children[1].elementChildren()], ["p", "dt", "dd"])
         self.assertEqual([c.tag for c in children[2].elementChildren()], ["p", "tbody"])
         self.assertEqual([c.tag for c in children[3].elementChildren()], ["p", "col"])
+
+    def test_wpt_auto_closes_p_and_is_block_element(self) -> None:
+        # Regression test for #1288: <wpt> and <wpt-rest> are block elements that implicitly close <p>.
+        _, _, body = _buildHtml(
+            "<p>Para 1\n<wpt>a.html</wpt>\n<p>Para 2\n<wpt-rest></wpt-rest>\n<wpt><p>inner</wpt>",
+            rawMode=False,
+        )
+        self.assertEqual([el.tag for el in body.elementChildren()], ["p", "wpt", "p", "wpt-rest", "wpt"])
+        self.assertEqual(body.elementChildren()[0].textContent().strip(), "Para 1")
+        self.assertEqual(body.elementChildren()[1].textContent().strip(), "a.html")
+        self.assertEqual(body.elementChildren()[2].textContent().strip(), "Para 2")
+        self.assertEqual([el.tag for el in body.elementChildren()[4].elementChildren()], ["p"])
+
+        # In Markdown mode, neither <wpt> nor <wpt-rest> is wrapped in <p>, and both close an open HTML <p>.
+        mdSrc = "<p>Open HTML para\n<wpt>\na.html\n</wpt>\n\nMarkdown para\n<wpt-rest></wpt-rest>\n"
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            nodes = initialDocumentParse(mdSrc, ParseConfig(markdownBlock=True))
+            _, _, mdBody = buildDocument(nodes)
+        self.assertEqual(buf.getvalue(), "")
+        self.assertEqual([el.tag for el in mdBody.elementChildren()], ["p", "wpt", "p", "wpt-rest"])
 
 
 if __name__ == "__main__":

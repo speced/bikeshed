@@ -92,7 +92,7 @@ def parseBlockStream(s: Stream, *, indentChecker: IndentChecker | None = None) -
     if s.blockParser is None:
         s.blockParser = parseBlockStream
     state = BlockState(
-        blockElements={*s.config.blockElements, "if-wrapper", "bs-macro"},
+        blockElements={*s.config.blockElements, *elements.DEFAULT_BLOCK_ELEMENTS, "if-wrapper", "bs-macro"},
         indentChecker=indentChecker,
         onMacroNodes=indentChecker.checkMacroNodes if indentChecker is not None else None,
     )
