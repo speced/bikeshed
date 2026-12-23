@@ -743,6 +743,98 @@ class TestMarkdownHeadingsListsAndIndents(unittest.TestCase):
             assert li is not None
             self.assertEqual(li.tag, "li")
 
+    def test_empty_list_item_does_not_interrupt_paragraph(self) -> None:
+        # CommonMark §5.2 (issue #1176): a bare bullet or number marker cannot interrupt a paragraph.
+        for marker in ("*", "+", "-", "1.", "0.", "80.", "-1.", "1.   \t", "*  "):
+            with self.subTest(marker=marker):
+                body, console = _parseMd(f"foo\n{marker}\n")
+                self.assertEqual(console, "")
+                self.assertEqual(h.findByTag(body, "ul", "ol"), [])
+                ps = h.findByTag(body, "p")
+                self.assertEqual(len(ps), 1)
+                self.assertEqual(ps[0].textContent(), f"foo\n{marker.rstrip()}")
+
+        # Also holds at EOF without trailing newline, after a comment, and when more paragraph text follows.
+        body, console = _parseMd("foo\n1.")
+        self.assertEqual(console, "")
+        self.assertEqual(h.findByTag(body, "ol"), [])
+        self.assertEqual(h.findByTag(body, "p")[0].textContent(), "foo\n1.")
+
+        body, console = _parseMd("foo\n<!-- c -->\n1.\nbar\n")
+        self.assertEqual(console, "")
+        self.assertEqual(h.findByTag(body, "ol"), [])
+        self.assertEqual(h.findByTag(body, "p")[0].textContent(), "foo\n1.\nbar")
+
+        # Indented continuation inside a Markdown list item stays in the item's paragraph.
+        body, console = _parseMd("1. Set x to\n    1.\n")
+        self.assertEqual(console, "")
+        self.assertEqual(len(h.findByTag(body, "ol")), 1)
+        self.assertEqual(len(h.findByTag(body, "li")), 1)
+        self.assertEqual(h.findByTag(body, "p")[0].textContent(), "Set x to\n1.")
+
+        # Open HTML `<p>`, HTML `<li><p>`, bare text after a block tag, and mixed HTML `<li>`.
+        for src in (
+            "<p>Set <var>x</var> to\n1.\n",
+            "<p>Set <var>x</var> to\n1.\n</p>\n",
+            "<p>\n1.\n</p>\n",
+            "<div class=note>\n    Fixed to\n        80.\n</div>\n",
+            "<dl><dt>x</dt><dd>Return\n1.\n</dd></dl>\n",
+        ):
+            with self.subTest(src=src):
+                body, console = _parseMd(src)
+                self.assertEqual(console, "")
+                self.assertEqual(h.findByTag(body, "ul", "ol"), [])
+
+        body, console = _parseMd("<ol>\n <li><p>Set <var>x</var> to\n 1.\n</ol>\n")
+        self.assertEqual(console, "")
+        self.assertEqual(len(h.findByTag(body, "ol")), 1)
+        self.assertEqual(len(h.findByTag(body, "li")), 1)
+        self.assertIn("1.", h.findByTag(body, "p")[0].textContent())
+
+        body, console = _parseMd("* first\n<li>Set x to\n    1.\n")
+        self.assertEqual(console, "")
+        self.assertEqual(h.findByTag(body, "ol"), [])
+        self.assertEqual(len(h.findByTag(body, "li")), 2)
+
+        # Blockquote (quoted and lazy continuation) keeps the bare marker in the paragraph.
+        for src in ("> foo\n> 1.\n", "> foo\n1.\n"):
+            with self.subTest(src=src):
+                body, console = _parseMd(src)
+                self.assertEqual(console, "")
+                self.assertEqual(h.findByTag(body, "ol"), [])
+                self.assertEqual(h.findByTag(body, "p")[0].textContent(), "foo\n1.")
+
+        # Empty markers STILL start a list/item after a blank line, at block start, after a closed block,
+        # as a sibling of an existing list, or when followed by content / `{#id}`.
+        for src, expectedLis in (
+            ("foo\n\n1.\n", 1),
+            ("foo\n\n*\n", 1),
+            ("<p>foo\n\n1.\n", 1),
+            ("<p>foo</p>\n1.\n", 1),
+            ("<div>\n    1.\n</div>\n", 1),
+            ("<ol>\n1.\n</ol>\n", 1),
+            ("<ol>\n<li>a</li>\n2.\n</ol>\n", 2),
+            ("1. first\n2.\n    body\n", 2),
+            ("1. first\n2.\n", 2),
+            ("1. > quote\n2.\n", 2),
+            ("* *\n", 2),
+            ("foo\n1. bar\n", 1),
+            ("foo\n1. {#step}\n", 1),
+            ("foo\n* bar\n", 1),
+        ):
+            with self.subTest(src=src):
+                body, console = _parseMd(src)
+                self.assertEqual(console, "")
+                self.assertEqual(len(h.findByTag(body, "li")), expectedLis)
+
+        # Other block constructs still interrupt a paragraph as normal.
+        body, console = _parseMd("foo\n* * *\n\nbar\n# Heading\n\nbaz\n>\n\nqux\n::\n")
+        self.assertEqual(console, "")
+        self.assertEqual(len(h.findByTag(body, "hr")), 1)
+        self.assertEqual(len(h.findByTag(body, "h2")), 1)
+        self.assertEqual(len(h.findByTag(body, "blockquote")), 1)
+        self.assertEqual(len(h.findByTag(body, "dd")), 1)
+
 
 class TestMarkdownCodeCommentsAndEscapes(unittest.TestCase):
     """Covers markdown005, 006, 009."""

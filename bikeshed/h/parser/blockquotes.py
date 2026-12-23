@@ -13,7 +13,7 @@ from .indents import (
     scanLineIndent,
     skipHws,
 )
-from .lists import ListStop, shouldStopForList
+from .lists import ListStop, isEmptyListMarker, shouldStopForList
 from .nodes import EndTag, ParserNode, RawText, makeStartTag
 from .stream import Stream
 
@@ -133,8 +133,10 @@ def _isLazyContinuationLine(
     isBlockHtml: BlockHtmlCheckFn,
 ) -> bool:
     """Return True if a non-`>` line at `cStart` is a plain text line eligible to lazily continue a blockquote."""
-    rawKind, _ = matchRawBlock(s, cStart, lineEnd, s.config)
-    return rawKind is None and not isBlockHtml(s, cStart, lineEnd, blockElements)
+    rawKind, rawMatch = matchRawBlock(s, cStart, lineEnd, s.config)
+    if rawKind is not None and not isEmptyListMarker(rawKind, rawMatch, lineEnd):
+        return False
+    return not isBlockHtml(s, cStart, lineEnd, blockElements)
 
 
 def parseBlockquote(

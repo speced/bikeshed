@@ -22,7 +22,15 @@ from .indents import (
     scanLineIndent,
     skipHws,
 )
-from .lists import ListItemKind, ListStop, blankEndsList, effectivePrevNodes, parseList, shouldStopForList
+from .lists import (
+    ListItemKind,
+    ListStop,
+    blankEndsList,
+    effectivePrevNodes,
+    isEmptyListMarker,
+    parseList,
+    shouldStopForList,
+)
 from .nodes import (
     Comment,
     Doctype,
@@ -216,6 +224,21 @@ def isInlineStart(node: ParserNode, blockElements: set[str]) -> bool:
     if type(node) is RawText:
         return True
     return not isTag(node) or isInlineTag(node, blockElements)
+
+
+def _continuesOpenParagraph(
+    s: Stream,
+    nodes: list[ParserNode],
+    inheritedPrevNodes: list[ParserNode] | None,
+    blockElements: set[str],
+) -> bool:
+    """Return True if an HTML `<p>` is open or the preceding non-whitespace node is inline content."""
+    if s.openEls.inTagContext("p"):
+        return True
+    prev = lists.lastNonWsNode(nodes)
+    if prev is None and inheritedPrevNodes is not None:
+        prev = lists.lastNonWsNode(inheritedPrevNodes)
+    return prev is not None and isInlineStart(prev, blockElements)
 
 
 def matchRawBlockStart(
@@ -563,8 +586,9 @@ def parseParagraph(
         elif absIndent - minIndent < initialRelIndent:
             break
         if firstCh in rawBlockStartChars:
-            rawKind, _ = matchRawBlockStart(s, cStart, lineEnd, cfg)
-            if rawKind is not None:
+            rawKind, rawMatch = matchRawBlockStart(s, cStart, lineEnd, cfg)
+            # Per CommonMark §5.2, an empty bullet/number list item cannot interrupt a paragraph.
+            if rawKind is not None and not isEmptyListMarker(rawKind, rawMatch, lineEnd):
                 break
         if firstCh == "<" and not s.inNoMacrosElement() and _isBsMacroStart(s, cStart, lineEnd):
             break
@@ -769,6 +793,7 @@ def _makeListBodyParser(state: BlockState, *, checkIndents: bool) -> lists.Block
         stopAt: ListStop | None = None,
         stopAtTagDepth: int | None = None,
         initialCanStartParagraph: bool = True,
+        inheritedPrevNodes: list[ParserNode] | None = None,
     ) -> tuple[list[ParserNode], int]:
         return parseBlocks(
             s,
@@ -780,6 +805,7 @@ def _makeListBodyParser(state: BlockState, *, checkIndents: bool) -> lists.Block
             stopAt=stopAt,
             stopAtTagDepth=stopAtTagDepth,
             initialCanStartParagraph=initialCanStartParagraph,
+            inheritedPrevNodes=inheritedPrevNodes,
             checkIndents=checkIndents,
         )
 
@@ -1104,6 +1130,16 @@ def parseBlocks(
         firstCh = chars[cStart]
         if firstCh in rawBlockStartChars:
             rawKind, rawMatch = matchRawBlockStart(s, cStart, lineEnd, cfg)
+            # Same CommonMark §5.2 rule for open HTML `<p>`s and bare text lines following block tags
+            # (e.g. `<p>Set x to\n1.` or `<div>\nSet x to\n80.`), which bypass `parseParagraph()`.
+            if (
+                rawKind is not None
+                and not canStartParagraph
+                and isEmptyListMarker(rawKind, rawMatch, lineEnd)
+                and _continuesOpenParagraph(s, nodes, inheritedPrevNodes, state.blockElements)
+            ):
+                rawKind = None
+                rawMatch = None
         else:
             rawKind, rawMatch = None, None
         if rawKind is not None:

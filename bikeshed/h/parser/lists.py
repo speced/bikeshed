@@ -48,6 +48,7 @@ if t.TYPE_CHECKING:
             stopAt: ListStop | None = None,
             stopAtTagDepth: int | None = None,
             initialCanStartParagraph: bool = True,
+            inheritedPrevNodes: list[ParserNode] | None = None,
         ) -> tuple[list[ParserNode], int]:
             """Parse nested block content inside a list item."""
 
@@ -124,6 +125,12 @@ def matchListItemStart(
     if ch == ":" and (match := _DL_START_RE.match(chars, cStart, lineEnd)):
         return ("dt" if len(match.group(1)) == 1 else "dd"), match
     return None, None
+
+
+def isEmptyListMarker(kind: str | None, match: re.Match[str] | None, lineEnd: int) -> bool:
+    """Return True if `(kind, match)` is a bulleted or numbered list marker with only spaces/tabs after it."""
+    # `_NUMBERED_START_RE` and `_BULLETED_START_RE` already consume trailing `[ \t]+`.
+    return kind in ("bulleted", "numbered") and match is not None and match.end() == lineEnd
 
 
 def shouldStopForList(
@@ -498,6 +505,7 @@ def parseHtmlListItem(
             stopAt=itemStop,
             stopAtTagDepth=tagDepthBefore,
             initialCanStartParagraph=False,
+            inheritedPrevNodes=nodes,
         )
         nodes.extend(bodyNodes)
 
