@@ -247,7 +247,7 @@ def parseMacroToAttrs(
             subLen = stream.length
             while wsEnd < subLen and subChars[wsEnd] in WHITESPACE_CHARS:
                 wsEnd += 1
-            if wsEnd < subLen:
+            if attrs is not None and wsEnd < subLen:
                 m.die(
                     f"While parsing {display} (on {s.loc(start)}) as an attribute list, found non-attribute content: {stream.slice(attrsEnd, attrsEnd+10)}...",
                     lineNum=stream.loc(attrsEnd),

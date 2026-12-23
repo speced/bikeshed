@@ -96,7 +96,7 @@ class TestCharacterEscapes(unittest.TestCase):
         for expected in [
             "no decimal digits follow it",
             "no hex digits follow it",
-            "'&unknown; isn't a valid character reference",
+            "'&unknown;' isn't a valid character reference",
             "Char ref '&#1234' didn't end in ;",
             "Char ref '&#x1234' didn't end in ;",
             "Character reference '&copy' didn't end in ;",

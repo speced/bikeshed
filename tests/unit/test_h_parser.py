@@ -5,6 +5,7 @@ import unittest
 
 from bikeshed import config
 from bikeshed import messages as m
+from bikeshed.h.parser import html as parserHtml
 from bikeshed.h.parser.indents import IndentChecker, consumeIndentAt, scanLineIndent
 from bikeshed.h.parser.inline import _INLINE_MODE_TABLE, _getInlineMode
 from bikeshed.h.parser.main import initialDocumentParse, parseText, parseTitle, strFromNodes
@@ -630,6 +631,127 @@ class TestInlineAndBlockParsing(unittest.TestCase):
         )
         self.assertIn(">x</var>'s <a", codeWithShorthands)
         self.assertNotIn("’", codeWithShorthands)
+
+    def test_html_parse_error_diagnostics(self) -> None:
+        # Each malformed HTML construct should emit a single specific, non-cascading error (issue #2637).
+        cases = [
+            # Attribute values
+            ('<div class="foo', "Quoted value for attribute 'class' (opened with \") was never closed."),
+            ("<div bar='baz\">", "mismatched quotes?"),
+            ("<div class=>", "Missing value after 'class=' (saw '>')."),
+            ("<div class=", "Hit EOF while expecting a value for attribute 'class'."),
+            ('<p id=rlig-unaffected">', 'missing opening " quote'),
+            ('<div title=foo"bar>', "Quote the attribute value"),
+            ("<div class=foo<p>", "Unexpected '<' in unquoted value for attribute 'class'"),
+            ("<div class=`foo`>", "not backticks"),
+            ("<div class=foo`bar>", "Unexpected '`' in unquoted value for attribute 'class'"),
+            ("<div class=\u201cfoo\u201d>", "Unexpected curly quote"),
+            # Immediately after an attribute
+            ('<div class="foo"">', 'extra quote, or an unescaped "'),
+            (
+                '<div class="foo"bar="baz">',
+                "Expected whitespace between attributes (after 'class', before 'bar=\"baz\"').",
+            ),
+            ('<div class="foo bar="baz">', "missing closing \" on 'class'"),
+            ('<div class="foo><p id="bar">', "missing closing \" on 'class'"),
+            ('<div class=foo bar">', 'missing opening " quote earlier in the tag'),
+            ('<div class"foo">', "missing '=' before \""),
+            ("<div class\u201cfoo\u201d>", "Unexpected curly quote"),
+            ('<div class="foo"<p>', "Unexpected '<' after attribute 'class'"),
+            ('<div class="foo"<!-- c -->>', "HTML comments aren't allowed inside tags"),
+            ('<div class="a", id="b">', "separated by whitespace, not ','"),
+            ('<div class="a"; id="b">', "separated by whitespace, not ';'"),
+            ('<div class="a"\u00a0id="b">', "U+00A0 (NO-BREAK SPACE)"),
+            ("<div foo\u200b=bar>", "U+200B (ZERO WIDTH SPACE)"),
+            ("<div foo\\=bar>", "Invalid character '\\' in attribute name 'foo'"),
+            ('<div class="a")>', "Unexpected character ')' after attribute 'class'"),
+            # Start tag / before attribute name
+            ("<https://example.com>", "angle-bracketed URL ('<https://example.com>')"),
+            ("<mailto:a@example.com>", "angle-bracketed URL ('<mailto:a@example.com>')"),
+            ("<div:foo>", "Unexpected ':' in tag name '<div:foo'"),
+            ("<foo@bar.com>", "angle-bracketed email address ('<foo@bar.com>')"),
+            ("<div /", "Tag <div> wasn't closed at end of file."),
+            ("<div / >", "Unexpected '/' followed by whitespace in <div> start tag"),
+            ("<img / >", "Unexpected '/' followed by whitespace in <img> start tag"),
+            ("<div foo/bar>", "Unexpected '/' in <div> start tag (at '/bar')"),
+            ('<div id="b"//>', "Unexpected '/' in <div> start tag (at '//')"),
+            ('<div class "foo">', "missing '=' before \""),
+            ('<div class="a" ">', "stray quote, or a missing matching quote earlier"),
+            ('<div class=foo "bar">', "stray quote, or a missing matching quote earlier"),
+            ('<div class=a/b "bar">', "stray quote, or a missing matching quote earlier"),
+            ("<div \u201cfoo\u201d>", "Saw curly quote"),
+            ("<div =bar>", "Saw '=' in <div> start tag when expecting an attribute name"),
+            ("<div <p>", "missing '>' to close <div> (opened at 1:1)"),
+            ("<div <!-- c -->>", "HTML comments aren't allowed inside tags"),
+            ("<a [notmacro]>", "isn't a valid attribute-list [MACRO]"),
+            ("<div\u00a0class=foo>", "U+00A0 (NO-BREAK SPACE)"),
+            ("<a\u200b>", "U+200B (ZERO WIDTH SPACE)"),
+            ("<div (foo)>", "Unexpected character '(' in <div> start tag (at '(foo)')"),
+            # Self-closing `for/>` hint
+            ("<a for/>", "(Did you mean for=/?)"),
+            # End tags
+            ("</ div>", "Unexpected whitespace after '</' in end tag (got '</ div>')"),
+            ("</::shadow>", "Invalid end tag name starting with ':' (got '</::shadow>')"),
+            ("</div >", "Unexpected whitespace before '>' in end tag </div>."),
+            ("</div/>", "End tags can't use self-closing syntax."),
+            ("</div />", "End tags can't use self-closing syntax."),
+            ("</div<p>", "missing '>' to close </div>"),
+            ("</div <p>", "missing '>' to close </div>"),
+            ("</var.\n", "before the end of the line. (Did you type '.' instead of '>'?)"),
+            ("</div\n<p>", "End tag '</div' wasn't closed with '>' before the end of the line."),
+            ('</div class="foo">', "End tag </div> can't have attributes (saw 'class=\"foo\"')."),
+            ("</div some text <p>", "End tag '</div' wasn't closed with '>'"),
+            ("</div:foo>", "Unexpected character ':' after tag name in end tag '</div'"),
+            # Comments
+            ("<![CDATA[<p>]]>", "CDATA sections ('<![CDATA[...]]>') aren't supported in HTML"),
+            ("<!- foo ->", "with two hyphens"),
+            ("<!foo>", "Unexpected '<!' markup declaration '<!foo>'"),
+            ("<!-->", "Abruptly closed empty HTML comment ('<!-->')"),
+            ("<!--->", "Abruptly closed empty HTML comment ('<!--->')"),
+        ]
+        cfg = ParseConfig()
+        for src, expected in cases:
+            buf = io.StringIO()
+            rep = m.MessagesState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything")
+            s = Stream(src, cfg)
+            node: object
+            if src.startswith("</"):
+                node, _, _ = parserHtml.parseEndTag(s, 0, reporter=rep)
+            elif src.startswith("<!"):
+                node, _, _ = parserHtml.parseComment(s, 0, reporter=rep)
+            else:
+                node, _, _ = parserHtml.parseStartTag(s, 0, reporter=rep)
+            out = buf.getvalue().strip()
+            self.assertEqual(rep.categoryCounts["fatal"], 1, f"{src!r} emitted:\n{out}")
+            self.assertIn(expected, out, f"{src!r} emitted:\n{out}")
+            self.assertNotIn("Garbage", out, src)
+            self.assertNotIn("unparseable stuff", out, src)
+            if src != "<a for/>":
+                self.assertIsNone(node, src)
+
+        # `=` in unquoted attribute values remains allowed, and `<for/>` / `<a before/>` don't get the `for=/?` hint.
+        for src in ("<a href=https://example.com?a=b>", "<a for=/>"):
+            buf = io.StringIO()
+            rep = m.MessagesState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything")
+            node, _, _ = parserHtml.parseStartTag(Stream(src, cfg), 0, reporter=rep)
+            self.assertIsNotNone(node, src)
+            self.assertEqual(rep.categoryCounts["fatal"], 0, buf.getvalue())
+        for src in ("<for/>", "<a before/>"):
+            buf = io.StringIO()
+            rep = m.MessagesState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything")
+            parserHtml.parseStartTag(Stream(src, cfg), 0, reporter=rep)
+            self.assertNotIn("for=/?", buf.getvalue(), src)
+
+        # `rawHtml` mode still permits curly quotes in unquoted attribute values.
+        buf = io.StringIO()
+        rep = m.MessagesState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything")
+        node, _, _ = parserHtml.parseStartTag(
+            Stream("<div class=\u201cfoo\u201d>", ParseConfig(rawHtml=True)),
+            0,
+            reporter=rep,
+        )
+        self.assertIsNotNone(node)
+        self.assertEqual(rep.categoryCounts["fatal"], 0, buf.getvalue())
 
 
 if __name__ == "__main__":
