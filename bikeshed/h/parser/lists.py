@@ -13,6 +13,7 @@ from .indents import (
     IndentChecker,
     consumeIndentAt,
     findLineEnd,
+    formatIndentRequirement,
     isMidLine,
     lineLoc,
     nextLinePos,
@@ -520,6 +521,87 @@ def parseHtmlListItem(
     return nodes, i
 
 
+def _describeIndentPrefix(prefix: str) -> str:
+    """Format a raw leading-whitespace prefix as a readable tab/space count."""
+    tabCount = prefix.count("\t")
+    spaceCount = len(prefix) - tabCount
+    if tabCount == 0:
+        return f"{spaceCount} space{'' if spaceCount == 1 else 's'}"
+    tabs = f"{tabCount} tab{'' if tabCount == 1 else 's'}"
+    if spaceCount == 0:
+        return tabs
+    return f"{tabs} and {spaceCount} space{'' if spaceCount == 1 else 's'}"
+
+
+def _warnPartialListIndent(
+    s: Stream,
+    lineStart: int,
+    prefix: str,
+    *,
+    basePrefix: str,
+    baseLineNum: int,
+    itemMinIndent: int,
+    isSibling: bool,
+) -> None:
+    """Warn when a line is indented past a list's marker yet still rounds down to the list's `baseIndent`."""
+    got = _describeIndentPrefix(prefix)
+    base = _describeIndentPrefix(basePrefix)
+    need = formatIndentRequirement(s, itemMinIndent)
+    if isSibling:
+        msg = (
+            f"This list item is indented more than its list ({got} vs. {base} on line {baseLineNum}),"
+            + f" but not enough to nest inside it (needs {need}), so it's treated as a sibling item."
+            + " Indent it further to nest (or set 'Indent' metadata), or match the list's indentation."
+        )
+    else:
+        msg = (
+            f"This line is indented more than the preceding list ({got} vs. {base} on line {baseLineNum}),"
+            + f" but not enough to stay inside its last item (needs {need}), so it closes the list."
+            + " Indent it further to keep it in the list (or set 'Indent' metadata), or match the list's indentation."
+        )
+    m.warn(msg, lineNum=lineLoc(s, s.line(lineStart)))
+
+
+def _checkAfterListIndent(
+    s: Stream,
+    blankLineEnd: int,
+    *,
+    baseIndent: int,
+    basePrefix: str,
+    baseLineNum: int,
+    itemMinIndent: int,
+) -> None:
+    """Warn if the first non-blank line closing a list is indented past `basePrefix` at the same `baseIndent`."""
+    chars = s.chars
+    length = s.length
+    indent = s.config.indent
+    j = nextLinePos(blankLineEnd, length)
+    while j < length:
+        if (nextAfterComment := html.trySkipCommentOrDoctypeLine(s, j)) is not None:
+            j = nextAfterComment
+            continue
+        jEnd = findLineEnd(s, j)
+        jCStart, jAbsIndent = scanLineIndent(chars, j, jEnd, indent)
+        if jCStart == jEnd:
+            j = nextLinePos(jEnd, length)
+            continue
+        if jAbsIndent == baseIndent:
+            jPrefix = chars[j:jCStart]
+            if len(jPrefix) > len(basePrefix) and jPrefix.startswith(basePrefix):
+                peek = html.peekHtmlTagAt(s, jCStart, jEnd) if chars[jCStart] == "<" else None
+                if peek is None or not peek.isClose:
+                    _warnPartialListIndent(
+                        s,
+                        j,
+                        jPrefix,
+                        basePrefix=basePrefix,
+                        baseLineNum=baseLineNum,
+                        itemMinIndent=itemMinIndent,
+                        isSibling=False,
+                    )
+        return
+
+
 def parseList(
     s: Stream,
     firstKind: ListItemKind,
@@ -586,6 +668,12 @@ def parseList(
     chars = s.chars
     length = s.length
     indent = s.config.indent
+    # Track the first line-start marker's raw prefix to warn on lines indented slightly deeper
+    # that still round down to `baseIndent` (impossible when `indent <= 1`; deferred for mid-line `:: 1.`).
+    basePrefix: str | None = (
+        chars[firstLineStart : firstMatch.start()] if indent > 1 and not isMidLine(s, firstLineStart) else None
+    )
+    baseLineNum = listLineNum
 
     curKind: ListItemKind | None = firstKind
     curMatch: re.Match[str] | None = firstMatch
@@ -690,11 +778,35 @@ def parseList(
         nextEnd = findLineEnd(s, i)
         nextCStart, nextAbsIndent = scanLineIndent(chars, i, nextEnd, indent)
         if nextCStart == nextEnd:
+            if basePrefix is not None:
+                _checkAfterListIndent(
+                    s,
+                    nextEnd,
+                    baseIndent=baseIndent,
+                    basePrefix=basePrefix,
+                    baseLineNum=baseLineNum,
+                    itemMinIndent=itemMinIndent,
+                )
             break
         if nextAbsIndent != baseIndent:
             break
         nextKind, nextMatch = matchListItemStart(chars, nextCStart, nextEnd)
         if nextKind in itemTypes and nextMatch is not None:
+            if indent > 1:
+                nextPrefix = chars[i:nextCStart]
+                if basePrefix is None:
+                    basePrefix = nextPrefix
+                    baseLineNum = s.line(i)
+                elif len(nextPrefix) > len(basePrefix) and nextPrefix.startswith(basePrefix):
+                    _warnPartialListIndent(
+                        s,
+                        i,
+                        nextPrefix,
+                        basePrefix=basePrefix,
+                        baseLineNum=baseLineNum,
+                        itemMinIndent=itemMinIndent,
+                        isSibling=True,
+                    )
             curKind = nextKind
             curMatch = nextMatch
             curHtmlTag = None

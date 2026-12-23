@@ -57,6 +57,20 @@ def lineLoc(s: Stream, lineNum: int) -> str | int:
     return f"{lineNum} of {s.context}" if s.context else lineNum
 
 
+def formatIndentRequirement(s: Stream, numIndents: int) -> str:
+    """Format `numIndents` as e.g. `'2 indents: 4 spaces'` using `s.config.indent` and `indentChar`."""
+    tabs = f"{numIndents} tab{'' if numIndents == 1 else 's'}"
+    totalSpaces = numIndents * s.config.indent
+    spaces = f"{totalSpaces} space{'' if totalSpaces == 1 else 's'}"
+    if s.config.indentChar == "\t":
+        detail = tabs
+    elif s.config.indentChar == " ":
+        detail = spaces
+    else:
+        detail = f"{tabs} or {spaces}"
+    return f"{numIndents} indent{'' if numIndents == 1 else 's'}: {detail}"
+
+
 def _mixedPrefixCount(chars: str, start: int, end: int, indent: int) -> int:
     spaces = _SPACES_CACHE.get(indent) or (" " * indent)
     i = start

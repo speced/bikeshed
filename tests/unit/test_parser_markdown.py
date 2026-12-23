@@ -835,6 +835,71 @@ class TestMarkdownHeadingsListsAndIndents(unittest.TestCase):
         self.assertEqual(len(h.findByTag(body, "blockquote")), 1)
         self.assertEqual(len(h.findByTag(body, "dd")), 1)
 
+    def test_partial_list_indent_warning(self) -> None:
+        # Issue #3219: substep indented further than its list, but less than one full `Indent`.
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            _, _, body = buildDocument(
+                initialDocumentParse("1. Outer:\n  1. Substep\n  1. Substep 2\n", ParseConfig(markdownBlock=True)),
+            )
+            self.assertEqual(m.getState().categoryCounts["warning"], 2)
+        console = buf.getvalue()
+        self.assertEqual(len(h.findByTag(body, "ol")), 1)
+        self.assertEqual(len(console.splitlines()), 2)
+        self.assertIn(
+            "LINE 2: This list item is indented more than its list (2 spaces vs. 0 spaces on line 1)",
+            console,
+        )
+        self.assertIn(
+            "LINE 3: This list item is indented more than its list (2 spaces vs. 0 spaces on line 1)",
+            console,
+        )
+        self.assertIn("treated as a sibling item", console)
+
+        # Also fires with Indent: 2 (3 spaces vs. 2 spaces) and after a blank line.
+        _, console = _parseMd("1. Top:\n  1. Mid:\n\n   1. Almost nested\n", indent=2)
+        self.assertEqual(len(console.splitlines()), 1)
+        self.assertIn("3 spaces vs. 2 spaces on line 2", console)
+        self.assertIn("needs 2 indents: 2 tabs or 4 spaces", console)
+
+        # Tab + stray spaces on a sibling item.
+        _, console = _parseMd("\t1. Outer:\n\t  1. Almost nested\n", indent=4)
+        self.assertEqual(len(console.splitlines()), 1)
+        self.assertIn("1 tab and 2 spaces vs. 1 tab on line 1", console)
+
+        # Line after a blank line (and optional comment) that silently closes the list,
+        # including when an inner list closes on the same blank line (warns only once).
+        _, console = _parseMd("1. Outer:\n\n<!-- c -->\n  * Almost nested\n", indent=4)
+        self.assertEqual(len(console.splitlines()), 1)
+        self.assertIn("so it closes the list", console)
+
+        _, console = _parseMd("1. Outer:\n    1. Inner\n\n  Paragraph\n", indent=4)
+        self.assertEqual(len(console.splitlines()), 1)
+        self.assertIn("2 spaces vs. 0 spaces on line 1", console)
+        self.assertIn("so it closes the list", console)
+
+        # Mid-line list opener (`:: 1.`) does not false-positive on its aligned sibling,
+        # but later siblings indented past the first line-start sibling still warn.
+        _, console = _parseMd(": Term\n:: 1. First\n   1. Second\n", indent=2)
+        self.assertEqual(console, "")
+        _, console = _parseMd(": Term\n:: 1. First\n    1. Second\n      1. Almost nested\n", indent=4)
+        self.assertEqual(len(console.splitlines()), 1)
+        self.assertIn("6 spaces vs. 4 spaces on line 3", console)
+
+        # No warning for consistent off-grid lists, properly nested lists, Indent: 1,
+        # closing HTML tags, or mixed-tab/space siblings at the same indent level.
+        for src, ind in (
+            (" * One\n * Two\n", 4),
+            ("  1. One\n  2. Two\n    1. Nested\n", 4),
+            ("1. One\n 1. Nested\n", 1),
+            ("<div>\n* One\n\n  </div>\n", 4),
+            ("    1. One\n\t2. Two\n", 4),
+            ("1. One\n\n  <!-- comment only -->\nNext\n", 4),
+        ):
+            with self.subTest(src=src, indent=ind):
+                _, console = _parseMd(src, indent=ind)
+                self.assertEqual(console, "")
+
 
 class TestMarkdownCodeCommentsAndEscapes(unittest.TestCase):
     """Covers markdown005, 006, 009."""

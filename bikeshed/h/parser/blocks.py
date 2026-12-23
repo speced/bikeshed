@@ -16,6 +16,7 @@ from .indents import (
     IndentChecker,
     consumeIndentAt,
     findLineEnd,
+    formatIndentRequirement,
     isMidLine,
     lineLoc,
     nextLinePos,
@@ -114,17 +115,9 @@ def parseBlockStream(s: Stream, *, indentChecker: IndentChecker | None = None) -
 
 def _reportUnderIndented(s: Stream, lineStart: int, lineEnd: int, minIndent: int) -> None:
     """Log a fatal error for a Markdown line inside a list item that lacks `minIndent` indentation levels."""
-    tabs = f"{minIndent} tab{'' if minIndent == 1 else 's'}"
-    totalSpaces = minIndent * s.config.indent
-    spaces = f"{totalSpaces} space{'' if totalSpaces == 1 else 's'}"
-    if s.config.indentChar == "\t":
-        detail = tabs
-    elif s.config.indentChar == " ":
-        detail = spaces
-    else:
-        detail = f"{tabs} or {spaces}"
+    need = formatIndentRequirement(s, minIndent)
     m.die(
-        f'Line {s.line(lineStart)} isn\'t indented enough (needs {minIndent} indent{"" if minIndent == 1 else "s"}: {detail}) to be valid Markdown:\n"{s.chars[lineStart:lineEnd]}"',
+        f'Line {s.line(lineStart)} isn\'t indented enough (needs {need}) to be valid Markdown:\n"{s.chars[lineStart:lineEnd]}"',
     )
 
 
