@@ -4,7 +4,7 @@ import io
 import textwrap
 import unittest
 
-from bikeshed import h, metadata
+from bikeshed import InputSource, Spec, h, metadata, retrieve
 from bikeshed import messages as m
 from bikeshed.h.parser.indents import IndentChecker
 from bikeshed.h.parser.main import initialDocumentParse, nodesFromHtml, strFromNodes
@@ -631,6 +631,114 @@ class TestMarkdownHeadingsListsAndIndents(unittest.TestCase):
         self.assertIn("LINE 2:3: <table> element was still open", lines[1])
         self.assertIn("LINE 3:3: <ul> element was still open", lines[2])
         self.assertIn("LINE 4:3: 3 elements were still open", lines[3])
+
+    def test_list_item_ids(self) -> None:
+        # Regression test for #1405: `* {#id} text` sets `id` on Markdown list items (`li`, `dt`, `dd`).
+        src = textwrap.dedent(
+            """\
+            * {#bullet-1} First bullet
+            * {#bullet-2}
+                First paragraph
+
+                Second paragraph
+            * Plain bullet
+            * \\{#escaped-id} Escaped stays literal
+            * &#123;#num-escaped} Numeric HTML escape stays literal
+            * &lbrace;#named-escaped} Named HTML escape stays literal
+            * {#has space} Space in id stays literal
+            * {#} Empty id stays literal
+            * {#nospace}attached stays literal
+
+            1. {#step-1} Outer step
+                1. {#step-1a} Inner step
+            2. {#step-2} Second step
+
+            <ol class="algo">
+                1. {#html-wrap-1} Inside explicit HTML ol
+                2. {#html-wrap-2} Second wrapped item
+            </ol>
+
+            : {#term-1} Term one
+            :: {#def-1} Definition one
+            """,
+        )
+        body, console = _parseMd(src)
+        self.assertEqual(console, "")
+
+        ul = h.findFirstByTag(body, "ul")
+        assert ul is not None
+        ulItems = ul.elementChildren()
+        self.assertEqual(
+            [(li.get("id"), li.textContent().strip()) for li in ulItems],
+            [
+                ("bullet-1", "First bullet"),
+                ("bullet-2", "First paragraph\n\nSecond paragraph"),
+                (None, "Plain bullet"),
+                (None, "{#escaped-id} Escaped stays literal"),
+                (None, "{#num-escaped} Numeric HTML escape stays literal"),
+                (None, "{#named-escaped} Named HTML escape stays literal"),
+                (None, "{#has space} Space in id stays literal"),
+                (None, "{#} Empty id stays literal"),
+                (None, "{#nospace}attached stays literal"),
+            ],
+        )
+        self.assertEqual(len(h.findByTag(ulItems[1], "p")), 2)
+
+        step1 = find("#step-1", body)
+        step1a = find("#step-1a", body)
+        step2 = find("#step-2", body)
+        assert step1 is not None and step1a is not None and step2 is not None
+        self.assertEqual(step1.tag, "li")
+        self.assertEqual(step1a.tag, "li")
+        self.assertEqual(step2.tag, "li")
+        self.assertIn("Inner step", step1a.textContent())
+        self.assertEqual(step2.textContent().strip(), "Second step")
+
+        wrap1 = find("#html-wrap-1", body)
+        wrap2 = find("#html-wrap-2", body)
+        assert wrap1 is not None and wrap2 is not None
+        self.assertEqual(wrap1.tag, "li")
+        self.assertEqual(wrap2.tag, "li")
+
+        dl = h.findFirstByTag(body, "dl")
+        assert dl is not None
+        self.assertEqual(
+            [(el.tag, el.get("id"), el.textContent().strip()) for el in dl.elementChildren()],
+            [("dt", "term-1", "Term one"), ("dd", "def-1", "Definition one")],
+        )
+
+        # End-to-end: intra-document link to a Markdown list item ID resolves without error.
+        specSrc = textwrap.dedent(
+            """\
+            <pre class=metadata>
+            Title: List Item ID Test
+            Group: test
+            Shortname: list-id-test
+            Level: 1
+            Status: LS
+            ED: http://example.com/list-id-test
+            Abstract: Test
+            Editor: Example Editor
+            Date: 1970-01-01
+            </pre>
+
+            1. {#step-alpha} Do the thing.
+            2. Return to <a href="#step-alpha">the first step</a>.
+            """,
+        )
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            doc = Spec(
+                inputSource=InputSource.StringInputSource(specSrc, sourceName="<unit-test>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            )
+            doc.preprocess()
+        self.assertEqual(buf.getvalue(), "")
+        with doc:
+            li = find("#step-alpha", doc)
+            assert li is not None
+            self.assertEqual(li.tag, "li")
 
 
 class TestMarkdownCodeCommentsAndEscapes(unittest.TestCase):

@@ -56,6 +56,7 @@ RULE_RE = re.compile(r"(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$")
 _NUMBERED_START_RE = re.compile(r"(-?[0-9]+)\.(?:[ \t]+|$)")
 _BULLETED_START_RE = re.compile(r"[*+-](?:[ \t]+|$)")
 _DL_START_RE = re.compile(r"(:{1,2})(?:[ \t]+|$)")
+_LIST_ITEM_ID_RE = re.compile(r"\{#([^ \t}\r]+)\}(?:[ \t]+|$)")
 
 # Map parent tag -> child tags whose end tag is optional when that parent closes.
 _AUTO_CLOSABLE_CHILDREN: dict[str, frozenset[str]] = {
@@ -652,8 +653,14 @@ def parseList(
         else:
             assert curKind is not None and curMatch is not None
             itemTag = "li" if curKind in ("bulleted", "numbered") else curKind
-            nodes.append(makeStartTag(itemTag, curLineNum, {"data-md": ""}))
             afterMarker = curMatch.end()
+            itemAttrs: dict[str, str] = {"data-md": ""}
+            if afterMarker < length and chars[afterMarker] == "{":
+                curLineEnd = findLineEnd(s, afterMarker)
+                if idMatch := _LIST_ITEM_ID_RE.match(chars, afterMarker, curLineEnd):
+                    itemAttrs["id"] = idMatch.group(1)
+                    afterMarker = idMatch.end()
+            nodes.append(makeStartTag(itemTag, curLineNum, itemAttrs))
             itemTagDepth = len(s.openEls.tags)
             s.openEls.pushBlockParent(itemTag)
             itemNodes, i = parseSubBlocks(
