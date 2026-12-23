@@ -562,7 +562,7 @@ def parseParagraph(
             rawKind, _ = matchRawBlockStart(s, cStart, lineEnd, cfg)
             if rawKind is not None:
                 break
-        if firstCh == "<" and _isBsMacroStart(s, cStart, lineEnd):
+        if firstCh == "<" and not s.inNoMacrosElement() and _isBsMacroStart(s, cStart, lineEnd):
             break
 
         if underIndented or minIndent == 0:
@@ -834,7 +834,7 @@ def _parseInlineBlockLine(
         willWrapLine = (
             not (firstCh == "<" and isBlockHtmlStart(s, cStart, lineEnd, state.blockElements))
             and not (firstCh in ("`", "~") and markdown.isFencedCodeStart(s, cStart, lineEnd))
-            and not (firstCh == "[" and macros.isMacroStart(s, cStart + 1))
+            and not (firstCh == "[" and not s.inNoMacrosElement() and macros.isMacroStart(s, cStart + 1))
         )
     if willWrapLine:
         openEls.pushBlockParent("p", tagDepth=preLineTagDepth)
@@ -1225,7 +1225,7 @@ def parseBlocks(
                 canStartParagraph = False
                 continue
 
-        if firstCh == "<" and _isBsMacroStart(s, cStart, lineEnd):
+        if firstCh == "<" and not s.inNoMacrosElement() and _isBsMacroStart(s, cStart, lineEnd):
             macroNodes, i, producedContent = parseBlockBsMacro(
                 s,
                 lineStart,

@@ -83,7 +83,7 @@ def _parseLinkTarget(
             return None
         innerEnd = match.end(1)
 
-    if s.config.macrosInAutolinks and "[" in innerText:
+    if s.config.macrosInAutolinks and not s.inNoMacrosElement() and "[" in innerText:
         lt = replaceMacrosInText(
             text=innerText,
             s=s,

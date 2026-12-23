@@ -84,6 +84,7 @@ class TagStack:
     # All counter updates flow through `pushEntry()` and `popEntry()`.
     _opaqueCount: int = 0
     _noTypoCount: int = 0
+    _macroOverrideCount: int = 0
     _prodCount: int = 0
     _containerCount: int = 0
     _pCount: int = 0
@@ -109,6 +110,15 @@ class TagStack:
     def inNoTypographyElement(self) -> bool:
         """Return True if any currently open element suppresses typography fixups."""
         return self._noTypoCount > 0
+
+    def macroModeOverride(self) -> bool | None:
+        """Return innermost `bs-macros` (True) or `bs-no-macros` (False) override on the stack, or None."""
+        if not self._macroOverrideCount:
+            return None
+        for entry in reversed(self.tags):
+            if entry.macroMode is not None:
+                return entry.macroMode
+        return None
 
     def inProdElement(self) -> bool:
         """Return True if currently inside a `<pre class=prod>` CSS production element."""
@@ -143,6 +153,8 @@ class TagStack:
             self._opaqueCount += 1
         if entry.isProd:
             self._prodCount += 1
+        if entry.macroMode is not None:
+            self._macroOverrideCount += 1
         tag = entry.startTag.tag
         if tag in elements.NO_TYPOGRAPHY_ELEMENTS:
             self._noTypoCount += 1
@@ -159,6 +171,8 @@ class TagStack:
             self._opaqueCount -= 1
         if entry.isProd:
             self._prodCount -= 1
+        if entry.macroMode is not None:
+            self._macroOverrideCount -= 1
         tag = entry.startTag.tag
         if tag in elements.NO_TYPOGRAPHY_ELEMENTS:
             self._noTypoCount -= 1
@@ -226,8 +240,15 @@ class TagStack:
         entry = object.__new__(TagStackEntry)
         entry.startTag = node
         el = node._el
-        entry.isOpaque = tag in self.opaqueTags or (el.rareBs is not None and "bs-opaque" in el.rareBs)
+        rareBs = el.rareBs
+        entry.isOpaque = tag in self.opaqueTags or (rareBs is not None and "bs-opaque" in rareBs)
         entry.isProd = el.classes is not None and "prod" in el.classes
+        if rareBs is not None and "bs-no-macros" in rareBs:
+            entry.macroMode = False
+        elif rareBs is not None and "bs-macros" in rareBs:
+            entry.macroMode = True
+        else:
+            entry.macroMode = None
         self.pushEntry(entry)
         if tag in _TAG_CONTEXT_REQS:
             self.verifyTagContext(node)
@@ -551,14 +572,22 @@ class TagStackEntry:
     opaqueTags: InitVar[t.AbstractSet[str]]
     isOpaque: bool = field(init=False)
     isProd: bool = field(init=False)
+    macroMode: bool | None = field(init=False)
 
     def __post_init__(self, opaqueTags: t.AbstractSet[str]) -> None:
-        """Compute `isOpaque` and `isProd` from the element's tag name, classes, and attributes."""
+        """Compute `isOpaque`, `isProd`, and `macroMode` from the element's tag name, classes, and attributes."""
         st = self.startTag
         tag = st.tag
         el = st._el
-        self.isOpaque = tag in opaqueTags or (el.rareBs is not None and "bs-opaque" in el.rareBs)
+        rareBs = el.rareBs
+        self.isOpaque = tag in opaqueTags or (rareBs is not None and "bs-opaque" in rareBs)
         self.isProd = el.classes is not None and "prod" in el.classes
+        if rareBs is not None and "bs-no-macros" in rareBs:
+            self.macroMode = False
+        elif rareBs is not None and "bs-macros" in rareBs:
+            self.macroMode = True
+        else:
+            self.macroMode = None
 
     @property
     def name(self) -> str:

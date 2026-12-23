@@ -107,6 +107,9 @@ def handleBikeshedInclude(el: t.ElementT, doc: t.SpecT) -> None:
         doc,
         context=f"file '{path}' (included by a block on {h.approximateLineNumber(el)})",
     )
+    macroAttr, _ = el.closestAttr("bs-no-macros", "bs-macros")
+    if macroAttr == "bs-no-macros":
+        parseConfig.inNoMacros = True
     if macros:
         parseConfig.macros = {**parseConfig.macros, **macros}
         if parseConfig.nodeMacros:
@@ -118,6 +121,8 @@ def handleBikeshedInclude(el: t.ElementT, doc: t.SpecT) -> None:
         if childInclude.hasClass("include"):
             childInclude.set("bs-hash", hash)
             childInclude.set("bs-depth", str(depth + 1))
+            if macroAttr is not None and childInclude.closestAttr("bs-no-macros", "bs-macros")[0] is None:
+                childInclude.set(macroAttr, "")
     el.replaceWith(*subtree.clearChildren())
 
 

@@ -364,7 +364,7 @@ def parseNode(
                 linkRes = markdown.parseMarkdownLink(s, start, generateExperimentalNodes)
                 if isOk(linkRes):
                     return linkRes
-        if (start == 0 or chars[start - 1] != "[") and macros.isMacroStart(s, start + 1):
+        if not s.inNoMacrosElement() and (start == 0 or chars[start - 1] != "[") and macros.isMacroStart(s, start + 1):
             macroRes = macros.parseMacroToNodes(s, start, nodesFromStream)
             if isOk(macroRes):
                 return macroRes
@@ -476,7 +476,7 @@ def parseNode(
                     return Ok(RawText.fromStream(s, start, start + 2, "["), start + 2)
                 if first2 == "\\*":
                     return Ok(RawText.fromStream(s, start, start + 2, "*"), start + 2)
-        if first2 == "\\[" and macros.isMacroStart(s, start + 2):
+        if not s.inNoMacrosElement() and first2 == "\\[" and macros.isMacroStart(s, start + 2):
             # an escaped macro, so handle it here
             return Ok(RawText.fromStream(s, start, start + 2, "["), start + 2)
         if cfg.markdownEscapes and not inOpaque and markdown.isMarkdownEscape(s, start):
@@ -547,12 +547,17 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
             if (linkType := startTag.popAttr("data-link-type")) is not None:
                 startTag.setAttr("bs-link-type", linkType)
             return Ok(startTag, i)
-        if tag == "bs-macro" and not s.inOpaqueElement():
+        if tag == "bs-macro" and not s.inOpaqueElement() and not s.inNoMacrosElement():
             return parseBsMacro(s, startTag, i)
         el: ParserNode | None
         if tag == "title" and not s.openEls.inTagContext("svg"):
             # Stash the HTML `<title>` text in an attribute so later pipeline stages can inspect it cleanly.
-            text, endI, _ = html.parseTitleToEnd(s, i, reporter=m.getState())
+            titleNoMacros = (
+                True
+                if startTag.hasAttr("bs-no-macros")
+                else False if startTag.hasAttr("bs-macros") else s.inNoMacrosElement()
+            )
+            text, endI, _ = html.parseTitleToEnd(s, i, reporter=m.getState(), noMacros=titleNoMacros)
             if text is not None:
                 startTag.setAttr("bs-title-contents", text)
                 el = RawElement.fromStream(s, start, endI, startTag, "")
@@ -584,7 +589,7 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
                 text, i, _ = html.parseDatablockPreToEnd(s, i, reporter=m.getState())
                 if text is None:
                     return Err(start)
-                if startTag.hasAttr("bs-macros"):
+                if startTag.hasAttr("bs-macros") and not startTag.hasAttr("bs-no-macros"):
                     text = macros.replaceMacrosInText(text, s, start, context="<pre> contents")
                 startTag.setAttr("bs-datablock-type", blockType)
                 el = SafeElement.fromStream(s, start, i, startTag, text)
@@ -593,7 +598,7 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
                 return Ok(startTag, i)
         elif tag in ("script", "style"):
             text, i, _ = html.parseRawElementToEnd(s, i, tag, reporter=m.getState())
-            if startTag.hasAttr("bs-macros"):
+            if startTag.hasAttr("bs-macros") and not startTag.hasAttr("bs-no-macros"):
                 text = macros.replaceMacrosInText(
                     text,
                     s,
@@ -631,7 +636,7 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
             startTag.setAttr("bs-was-xmp", "")
             bodyStart = i
             text, i, _ = html.parseRawElementToEnd(s, i, "xmp", reporter=m.getState())
-            hasMacros = startTag.hasAttr("bs-macros")
+            hasMacros = startTag.hasAttr("bs-macros") and not startTag.hasAttr("bs-no-macros")
             if hasMacros:
                 text = macros.replaceMacrosInText(text, s, start, context="<xmp> contents")
             if blockType := shortcuts.isDatablock(startTag, s.loc(i)):

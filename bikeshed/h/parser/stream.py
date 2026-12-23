@@ -109,6 +109,8 @@ class ParseConfig:
     rawHtml: bool = False
     # Treat this stream's contents as inside an opaque element (inherited by `[MACRO]` substreams).
     inOpaque: bool = False
+    # Suppress macro expansion in this stream (inherited by substreams inside `bs-no-macros`).
+    inNoMacros: bool = False
     # Suppress typography fixups (curly apostrophes, EOL em-dashes), inherited by `[MACRO]` substreams.
     inNoTypography: bool = False
     # Parse CSS production grammar symbols (active inside `.prod` elements and propdef/descdef Value cells).
@@ -239,13 +241,15 @@ class Stream:
     ) -> Stream:
         """Create a child stream inheriting this stream's config (with an updated `context` and incremented depth)."""
         inOpaque = self.config.inOpaque
+        inNoMacros = self.config.inNoMacros
         inNoTypography = self.config.inNoTypography
         inProd = self.config.inProd
-        # A shared `openEls` already tracks `_opaqueCount`/`_noTypoCount`/`_prodCount` dynamically; only a fresh
-        # `TagStack` (e.g. inline `[MACRO]` expansion inside `<pre>`, `<code>`, or `<pre class=prod>`) needs these copied.
+        # A shared `openEls` already tracks `_opaqueCount`/`_noTypoCount`/`_macroOverrideCount`/`_prodCount`
+        # dynamically; only a fresh `TagStack` (e.g. inline `[MACRO]` or blockquote substream) needs these copied.
         if openEls is None:
             if self.openEls.inOpaqueElement():
                 inOpaque = True
+            inNoMacros = self.inNoMacrosElement()
             if self.openEls.inNoTypographyElement():
                 inNoTypography = True
             if self.openEls.inProdElement() and not self.openEls.inTagContext("a"):
@@ -254,6 +258,7 @@ class Stream:
             self.config,
             context=context,
             inOpaque=inOpaque,
+            inNoMacros=inNoMacros,
             inNoTypography=inNoTypography,
             inProd=inProd,
         )
@@ -470,6 +475,13 @@ class Stream:
     def inOpaqueElement(self) -> bool:
         """Return True if the parser is currently inside an opaque element (`config.inOpaque`, `pre`, `script`, `bs-opaque`, etc.)."""
         return self.config.inOpaque or self.openEls.inOpaqueElement()
+
+    def inNoMacrosElement(self) -> bool:
+        """Return True if macro expansion is currently suppressed (`bs-no-macros` or `config.inNoMacros`)."""
+        override = self.openEls.macroModeOverride()
+        if override is not None:
+            return not override
+        return self.config.inNoMacros
 
     def inProdElement(self) -> bool:
         """Return True if CSS production grammar parsing is active (`config.inProd` or inside a `.prod` element)."""

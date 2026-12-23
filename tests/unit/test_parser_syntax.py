@@ -942,6 +942,152 @@ Text Macro: CUSTOM-1 value1
                 assert incOut is not None
                 self.assertEqual(incOut.textContent(), "Local Include Title")
 
+    def test_bs_no_macros_disables_macros_in_subtree(self) -> None:
+        # Regression test for #2931: `bs-no-macros` / `data-no-macros` disables macro expansion
+        # across a subtree (including `<pre>`, LaTeX `\[...\]`, `<bs-macro>`, attributes,
+        # `macros-in-autolinks`, blockquotes, and `<pre class=include>`), while `bs-macros` on a
+        # descendant re-enables macros.
+        macros = {"FOO": "expanded", "ATTRS": 'data-x="1"'}
+        src = textwrap.dedent(
+            """\
+            <p id=before>[FOO]</p>
+            <div id=nomac bs-no-macros>
+                <p id=p-text>[FOO] [UNKNOWN] [FOO?]</p>
+                <span id=p-attr title="[FOO]">attr</span>
+                <p id=p-auto>[=[FOO]=] '[FOO]' ''bar/[FOO]''</p>
+                <bs-macro name="FOO">raw-fallback</bs-macro>
+                <span id=re-on bs-macros title="[FOO]">[FOO] <em id=re-off bs-no-macros title="[FOO]">[FOO]</em></span>
+            </div>
+            <span id=self-nomac title="[FOO]" bs-no-macros>[FOO]</span>
+            <img id=void-nomac bs-no-macros alt="[FOO]">
+            <div id=opaque-nomac bs-opaque bs-no-macros>[FOO] \\[FOO\\] [UNKNOWN]</div>
+            <div id=data-nomac data-no-macros>[FOO]</div>
+            <pre id=pre-plain>[FOO]</pre>
+            <pre id=pre-nomac bs-no-macros>[FOO] \\[FOO\\] [UNKNOWN]</pre>
+            <div id=bq-nomac bs-no-macros>
+            > [FOO]
+            </div>
+            <p id=after>[FOO]</p>
+            """,
+        )
+        body, console = _parseDoc(
+            src,
+            macros=macros,
+            macrosInAutolinks=True,
+        )
+        self.assertEqual(console, "")
+
+        before = find("#before", body)
+        after = find("#after", body)
+        assert before is not None and after is not None
+        self.assertEqual(before.textContent(), "expanded")
+        self.assertEqual(after.textContent(), "expanded")
+
+        pText = find("#p-text", body)
+        assert pText is not None
+        self.assertEqual(pText.textContent(), "[FOO] [UNKNOWN] [FOO?]")
+
+        opaqueNomac = find("#opaque-nomac", body)
+        assert opaqueNomac is not None
+        self.assertEqual(opaqueNomac.textContent(), "[FOO] \\[FOO\\] [UNKNOWN]")
+
+        pAttr = find("#p-attr", body)
+        assert pAttr is not None
+        self.assertEqual(pAttr.get("title"), "[FOO]")
+
+        pAuto = find("#p-auto", body)
+        assert pAuto is not None
+        self.assertEqual([el.bsLt for el in findAll("a, bs-link", pAuto)], ["[FOO]", "[FOO]", "[FOO]"])
+
+        # `<bs-macro>` was left unexpanded inside `bs-no-macros`.
+        bsMacro = find("#nomac bs-macro", body)
+        assert bsMacro is not None
+        self.assertEqual(bsMacro.textContent(), "raw-fallback")
+
+        # Nested `bs-macros` re-enables macros, and nested `bs-no-macros` turns them off again
+        # (including on the element's own attributes and on void elements).
+        reOn = find("#re-on", body)
+        reOff = find("#re-off", body)
+        selfNomac = find("#self-nomac", body)
+        voidNomac = find("#void-nomac", body)
+        assert reOn is not None and reOff is not None and selfNomac is not None and voidNomac is not None
+        self.assertEqual(reOn.textContent(), "expanded [FOO]")
+        self.assertEqual(reOn.get("title"), "expanded")
+        self.assertEqual(reOff.textContent(), "[FOO]")
+        self.assertEqual(reOff.get("title"), "[FOO]")
+        self.assertEqual(selfNomac.textContent(), "[FOO]")
+        self.assertEqual(selfNomac.get("title"), "[FOO]")
+        self.assertEqual(voidNomac.get("alt"), "[FOO]")
+
+        dataNomac = find("#data-nomac", body)
+        assert dataNomac is not None
+        self.assertEqual(dataNomac.textContent(), "[FOO]")
+
+        prePlain = find("#pre-plain", body)
+        preNomac = find("#pre-nomac", body)
+        assert prePlain is not None and preNomac is not None
+        self.assertEqual(prePlain.textContent(), "expanded")
+        self.assertEqual(preNomac.textContent(), "[FOO] \\[FOO\\] [UNKNOWN]")
+
+        bqNomac = find("#bq-nomac blockquote", body)
+        assert bqNomac is not None
+        self.assertEqual(bqNomac.textContent().strip(), "[FOO]")
+
+        # `bs-no-macros` and `data-no-macros` are internal bs-* attrs and never serialized to HTML.
+        serialized = h.outerHTML(body)
+        self.assertNotIn("bs-no-macros", serialized)
+        self.assertNotIn("data-no-macros", serialized)
+
+        # `<pre class=include>` honors `bs-no-macros` on itself or an ancestor, propagating to nested includes
+        # while respecting descendant `bs-macros` overrides.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            nestedPath = pathlib.Path(tmpdir) / "nested.bs"
+            nestedPath.write_text("<p class=nested-inc>[TITLE]</p>\n", encoding="utf-8")
+            incPath = pathlib.Path(tmpdir) / "inc.bs"
+            incPath.write_text(
+                "<p id=outer-inc>[TITLE] \\[A\\]</p>\n"
+                + "<pre class=include>\npath: nested.bs\n</pre>\n"
+                + "<div id=nested-re-on bs-macros>\n<pre class=include>\npath: nested.bs\n</pre>\n</div>\n",
+                encoding="utf-8",
+            )
+            bsPath = pathlib.Path(tmpdir) / "spec.bs"
+            bsPath.write_text(
+                textwrap.dedent(
+                    """\
+                    <pre class=metadata>
+                    Title: Include No-Macros Spec
+                    Group: test
+                    Shortname: inc-nomac
+                    Level: 1
+                    Status: LS
+                    ED: http://example.com/inc-nomac
+                    Editor: Example Editor
+                    Abstract: Test
+                    </pre>
+
+                    <pre class=include bs-no-macros>
+                    path: inc.bs
+                    </pre>
+                    """,
+                ),
+                encoding="utf-8",
+            )
+            buf = io.StringIO()
+            with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+                docInc = Spec(
+                    inputFilename=str(bsPath),
+                    fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                    testing=True,
+                )
+                docInc.preprocess()
+            self.assertEqual(buf.getvalue(), "")
+            with docInc:
+                outerInc = find("#outer-inc", docInc)
+                nestedEls = findAll(".nested-inc", docInc)
+                assert outerInc is not None
+                self.assertEqual(outerInc.textContent(), "[TITLE] \\[A\\]")
+                self.assertEqual([el.textContent() for el in nestedEls], ["[TITLE]", "Include No-Macros Spec"])
+
 
 class TestLinkShorthands(unittest.TestCase):
     """Covers link-shorthands002, 003, 004."""

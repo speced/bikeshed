@@ -171,6 +171,15 @@ def parseTagName(s: Stream, start: int) -> ResultT[str]:
     return Ok(chars[start:end].lower(), end)
 
 
+def _attrsNoMacros(attrs: dict[str, str], parentNoMacros: bool) -> bool:
+    """Return True if macro expansion is suppressed for a tag's own attributes."""
+    if "bs-no-macros" in attrs or "data-no-macros" in attrs:
+        return True
+    if "bs-macros" in attrs:
+        return False
+    return parentNoMacros
+
+
 def parseAttributeList(s: Stream, start: int, *, reporter: MessagesState) -> ResultT[dict[str, str]]:
     """Parse zero or more HTML attributes (and attribute-list macros) inside a start tag."""
     chars = s.chars
@@ -180,16 +189,18 @@ def parseAttributeList(s: Stream, start: int, *, reporter: MessagesState) -> Res
     asciiAttrMatch = _ASCII_ATTRNAME_RE.match
     minNonAscii = _MIN_NON_ASCII_NAME_CHAR
     rawHtml = s.config.rawHtml
+    noMacros = s.inNoMacrosElement()
     i = start
     while i < length and chars[i] in wsChars:
         i += 1
     attrs: dict[str, str] = {}
+    pendingMacroAttrs: list[tuple[str, int]] | None = None
     while i < length:
         startAttr = i
         ch = chars[i]
 
         # Macros are allowed in attr list context, *if* they expand to an attribute list.
-        if not rawHtml and ch == "[":
+        if not rawHtml and ch == "[" and not _attrsNoMacros(attrs, noMacros):
             macroAttrs, i, _ = macros.parseMacroToAttrs(
                 s,
                 i,
@@ -253,12 +264,9 @@ def parseAttributeList(s: Stream, start: int, *, reporter: MessagesState) -> Res
                 reporter.die(f"Attribute '{attrName}' appears twice in the tag.", lineNum=s.loc(startAttr))
                 return Err(start)
             if not rawHtml and "[" in attrValue:
-                attrValue = macros.replaceMacrosInText(
-                    text=attrValue,
-                    s=s,
-                    start=i,
-                    context=f"attribute {attrName}='...'",
-                )
+                if pendingMacroAttrs is None:
+                    pendingMacroAttrs = []
+                pendingMacroAttrs.append((attrName, i))
             attrs[attrName] = attrValue
 
         wsStart = i
@@ -278,6 +286,14 @@ def parseAttributeList(s: Stream, start: int, *, reporter: MessagesState) -> Res
                 lineNum=s.loc(i),
             )
             break
+    if pendingMacroAttrs is not None and not _attrsNoMacros(attrs, noMacros):
+        for attrName, pos in pendingMacroAttrs:
+            attrs[attrName] = macros.replaceMacrosInText(
+                text=attrs[attrName],
+                s=s,
+                start=pos,
+                context=f"attribute {attrName}='...'",
+            )
     return Ok(attrs, i)
 
 
@@ -692,7 +708,13 @@ def parseRawElementToEnd(s: Stream, start: int, tag: str, *, reporter: MessagesS
     return Ok(s.slice(start, i), i + len(endTag))
 
 
-def parseTitleToEnd(s: Stream, start: int, *, reporter: MessagesState) -> ResultT[str]:
+def parseTitleToEnd(
+    s: Stream,
+    start: int,
+    *,
+    reporter: MessagesState,
+    noMacros: bool = False,
+) -> ResultT[str]:
     """Read `<title>` contents through `</title>`, normalizing HTML character references and expanding text macros."""
     i = start
     val = ""
@@ -713,7 +735,7 @@ def parseTitleToEnd(s: Stream, start: int, *, reporter: MessagesState) -> Result
             val += s.slice(startSeg, startRef) + printChAsCharRef(ch)
             startSeg = i
             continue
-        elif s[i] == "[":
+        elif s[i] == "[" and not noMacros:
             startMacro = i
             text, i, _ = macros.parseMacroToText(s, i)
             if text is None:

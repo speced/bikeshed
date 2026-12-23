@@ -281,7 +281,7 @@ def parseMaybeDecl(
         return Err(textStart)
     colonEnd = colonStart + 1
 
-    if s.config.macrosInAutolinks and "[" in rawText:
+    if s.config.macrosInAutolinks and not s.inNoMacrosElement() and "[" in rawText:
         text = replaceMacrosInText(
             text=rawText,
             s=s,
@@ -351,7 +351,7 @@ def parseMaybeValue(
     nodeEnd = textEnd + 2
 
     rawText = s.slice(textStart, textEnd)
-    if s.config.macrosInAutolinks and "[" in rawText:
+    if s.config.macrosInAutolinks and not s.inNoMacrosElement() and "[" in rawText:
         text = replaceMacrosInText(
             text=rawText,
             s=s,
@@ -453,7 +453,7 @@ def parseCSSPropdesc(s: Stream, start: int, *, reporter: MessagesState) -> Resul
     if match is None:
         return Err(start)
 
-    if s.config.macrosInAutolinks and "[" in match[0]:
+    if s.config.macrosInAutolinks and not s.inNoMacrosElement() and "[" in match[0]:
         innerText = replaceMacrosInText(
             text=match[0],
             s=s,
