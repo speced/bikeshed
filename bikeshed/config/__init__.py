@@ -43,4 +43,5 @@ from .main import (
     scriptPath,
     simplifyText,
     splitForValues,
+    uniqueList,
 )

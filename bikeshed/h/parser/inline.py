@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import re
 
+from ... import config, t
 from ... import messages as m
-from ... import t
 from .. import elements
 from ..tree import Element
 from . import autolinks, css, markdown
@@ -67,7 +67,7 @@ _ACTUAL_NODE_START_RE = re.compile(r"[&<`'\[|\\]|--\n|~~~|\{\{|\{\^")
 _ACTUAL_LINE_STOP_RE = re.compile(r"[\n&<`'\[|\\{~]")
 _OPAQUE_NODE_START_SET = frozenset("&<`~[\\")
 _OPAQUE_NODE_START_RE = re.compile(r"[&<`\[\\]|~~~")
-_PROD_NODE_START_CHARS = "".join(dict.fromkeys(ACTUAL_NODE_START_CHARS + css.PROD_GRAMMAR_START_CHARS))
+_PROD_NODE_START_CHARS = "".join(config.uniqueList(ACTUAL_NODE_START_CHARS + css.PROD_GRAMMAR_START_CHARS))
 PROD_NODE_START_SET = frozenset(_PROD_NODE_START_CHARS)
 _PROD_NODE_START_RE = re.compile(
     f"[{re.escape(''.join(c for c in _PROD_NODE_START_CHARS if c not in ('-', '~')))}]|--\\n|~~~",
@@ -75,7 +75,7 @@ _PROD_NODE_START_RE = re.compile(
 _PROD_LINE_STOP_RE = re.compile(
     f"[\\n{re.escape(''.join(c for c in _PROD_NODE_START_CHARS if c != '-'))}]",
 )
-_PROD_POSSIBLE_NODE_START_CHARS = "".join(dict.fromkeys(POSSIBLE_NODE_START_CHARS + css.PROD_GRAMMAR_START_CHARS))
+_PROD_POSSIBLE_NODE_START_CHARS = "".join(config.uniqueList(POSSIBLE_NODE_START_CHARS + css.PROD_GRAMMAR_START_CHARS))
 PROD_POSSIBLE_NODE_START_RE = re.compile(f"[{re.escape(_PROD_POSSIBLE_NODE_START_CHARS)}]")
 _EMPH_NODE_START_CHARS = ACTUAL_NODE_START_CHARS + "*"
 EMPH_NODE_START_SET = frozenset(_EMPH_NODE_START_CHARS)

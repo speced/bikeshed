@@ -354,3 +354,8 @@ def safeIndex[ValT, DefaultT](
         return coll.index(needle)
     except ValueError:
         return default
+
+
+def uniqueList[ValT](items: t.Iterable[ValT]) -> list[ValT]:
+    """Return a list of unique elements from `items`, preserving first-seen order."""
+    return list(dict.fromkeys(items))
