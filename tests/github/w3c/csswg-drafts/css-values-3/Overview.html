@@ -1000,26 +1000,28 @@ dd:not(:last-child) > .wpt-tests-block:not([open]):last-child {
 }
 .wpt-test {
     display: contents;
-}
-.wpt-test > a {
-    text-decoration: underline;
-    border: none;
-}
-.wpt-test > .wpt-name { grid-column: 1; }
-.wpt-test > .wpt-results { grid-column: 2; }
-.wpt-test > .wpt-live { grid-column: 3; }
-.wpt-test > .wpt-source { grid-column: 4; }
 
-.wpt-test > .wpt-results {
-    display: flex;
-    gap: .1em;
-}
-.wpt-test .wpt-result {
-    display: inline-block;
-    height: 1em;
-    width: 1em;
-    border-radius: 50%;
-    position: relative;
+    > a {
+        text-decoration: underline;
+        border: none;
+    }
+    > .wpt-name { grid-column: 1; }
+    > .wpt-results { grid-column: 2; }
+    > .wpt-live { grid-column: 3; }
+    > .wpt-source { grid-column: 4; }
+
+    > .wpt-results {
+        display: flex;
+        gap: 4px;
+    }
+    .wpt-result {
+        height: 1em;
+        width: 1em;
+        border-radius: 50%;
+        position: relative;
+        box-shadow: 0 0 0 1px light-dark(black, #777);
+        background: conic-gradient(hsl(120 61% 45%) calc(var(--pass-rounded) * 360deg), darkred 0deg);
+    }
 }
 </style>
  <body class="h-entry">
@@ -6054,12 +6056,7 @@ document.addEventListener("DOMContentLoaded", async ()=>{
         }
         if(passData == undefined) return;
         const resultsEl = mk.span({"class":"wpt-results"},
-            ...passData.map((p,i) => mk.span(
-            {
-                "title": `${browsers[i].name} ${p[0]}/${p[1]}`,
-                "class": "wpt-result",
-                "style": `background: conic-gradient(forestgreen ${p[0]/p[1]*360}deg, darkred 0deg);`,
-            })),
+            ...passData.map((p,i)=>formatResultPie(browsers[i].name, p[0], p[1])),
         );
         nameEl.insertAdjacentElement("afterend", resultsEl);
 
@@ -6091,6 +6088,28 @@ document.addEventListener("DOMContentLoaded", async ()=>{
              .wpt-overview .passes-all { background: #81c784; }`));
     }
 });
+
+function formatResultPie(browserName, pass, total) {
+    const passClass = pass == 0 ? "wpt-result-fail" : 
+                      pass == total ? "wpt-result-pass" :
+                      "wpt-result-partial";
+    const p = total == 0 ? 1 : pass/total;
+    return mk.span({
+            "title": `${browserName} ${pass}/${total}`,
+            "class": "wpt-result " + passClass,
+            "style": `--pass-percent: ${p}; --pass-rounded: ${internalRound(p, 6)}`,
+        });
+}
+
+function internalRound(p, steps) {
+    // Keeps 0 and 1 as they are, otherwise rounds to the nearest "internal" step.
+    // So 6 steps will give you the value 0, 1/6, 2/6, etc
+    // but 0 and 1 are only output for an input 0 or 1
+    // and the five fractions each get 1/5 of the (0,1) internal range.
+    const internalSteps = steps - 1;
+    if(p == 0 || p == 1) return p;
+    return Math.floor(p*internalSteps + 1)/steps;
+}
 
 function formatWptResult({name, version, passes, total}) {
     const passRate = passes/total;

@@ -39,12 +39,7 @@ document.addEventListener("DOMContentLoaded", async ()=>{
         }
         if(passData == undefined) return;
         const resultsEl = mk.span({"class":"wpt-results"},
-            ...passData.map((p,i) => mk.span(
-            {
-                "title": `${browsers[i].name} ${p[0]}/${p[1]}`,
-                "class": "wpt-result",
-                "style": `background: conic-gradient(forestgreen ${p[0]/p[1]*360}deg, darkred 0deg);`,
-            })),
+            ...passData.map((p,i)=>formatResultPie(browsers[i].name, p[0], p[1])),
         );
         nameEl.insertAdjacentElement("afterend", resultsEl);
 
@@ -76,6 +71,28 @@ document.addEventListener("DOMContentLoaded", async ()=>{
              .wpt-overview .passes-all { background: #81c784; }`));
     }
 });
+
+function formatResultPie(browserName, pass, total) {
+    const passClass = pass == 0 ? "wpt-result-fail" : 
+                      pass == total ? "wpt-result-pass" :
+                      "wpt-result-partial";
+    const p = total == 0 ? 1 : pass/total;
+    return mk.span({
+            "title": `${browserName} ${pass}/${total}`,
+            "class": "wpt-result " + passClass,
+            "style": `--pass-percent: ${p}; --pass-rounded: ${internalRound(p, 6)}`,
+        });
+}
+
+function internalRound(p, steps) {
+    // Keeps 0 and 1 as they are, otherwise rounds to the nearest "internal" step.
+    // So 6 steps will give you the value 0, 1/6, 2/6, etc
+    // but 0 and 1 are only output for an input 0 or 1
+    // and the five fractions each get 1/5 of the (0,1) internal range.
+    const internalSteps = steps - 1;
+    if(p == 0 || p == 1) return p;
+    return Math.floor(p*internalSteps + 1)/steps;
+}
 
 function formatWptResult({name, version, passes, total}) {
     const passRate = passes/total;
