@@ -69,6 +69,7 @@ interface Foo {
 </div>
 
 <script type=idl>
+[Exposed=Window]
 interface Foo {
 \treadonly attribute Promise<DOMString> bar;
 \tlong baz((short or boolean) qux1, DOMString? qux2, optional boolean qux3);
@@ -95,6 +96,7 @@ interface Foo {
         # and leave ordinary `<script>` elements untouched.
         body = """
 \t<xmp id=xmp-idl class=idl>
+\t\t[Exposed=Window]
 \t\tinterface FromXmp {
 \t\t\tPromise<any> doThing(optional long count = 0);
 \t\t};
@@ -103,6 +105,7 @@ interface Foo {
 \t</xmp>
 
 \t<script id=script-idl type=idl>
+\t\t[Exposed=Window]
 \t\tinterface FromScript {
 \t\t\tPromise<any> doThing(optional long count = 0);
 \t\t};
@@ -632,6 +635,7 @@ dictionary test {
 };
 
 enum BarEnum { "", "bar" };
+[Exposed=Window]
 interface Foo {
 \tundefined foo(
 \t\tPromise<(DOMString or unsigned long or BarEnum)?> a,
@@ -693,6 +697,7 @@ interface Foo {
         # Covers idl008 and idl009
         body = """
 <pre class=idl>
+[Exposed=Window]
 interface ExtAttrs {
     attribute [EnforceRange] long bar;
     attribute [EnforceRange] long? baz;
@@ -701,12 +706,12 @@ dictionary ExtDict {
     required [EnforceRange] short member1;
 };
 
-[LegacyFactoryFunction=MakeFoo(long arg1, long arg2)]
+[Exposed=Window, LegacyFactoryFunction=MakeFoo(long arg1, long arg2)]
 interface Foo {
   constructor();
 };
 
-[LegacyFactoryFunction=MakeBar(long arg1, long arg2)]
+[Exposed=Window, LegacyFactoryFunction=MakeBar(long arg1, long arg2)]
 interface Bar {
   constructor();
 };
@@ -1360,6 +1365,7 @@ foo
 </xmp>
 
 <xmp class=idl>
+[Exposed=Window]
 namespace Foo {
     // <length>
     sequence<Foo> foo(DOMString foo);

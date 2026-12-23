@@ -890,7 +890,7 @@ def merge(*layers: MetadataLayer | None) -> MetadataLayer:
 # so MetadataManager() stays bare empty for every accumulator and `Reset Metadata` drops them uniformly.
 _DEFAULT_LAYER: MetadataLayer = (
     MetadataLayer()
-    .addParsedData("Complain About", {"mixed-indents": True})
+    .addParsedData("Complain About", {"mixed-indents": True, "missing-exposed": True})
     .addParsedData(
         "Markup Shorthands",
         {

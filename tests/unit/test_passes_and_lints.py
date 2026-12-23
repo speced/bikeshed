@@ -182,9 +182,10 @@ callback interface BadCallbackConst {
 };
 </xmp>
 """
+        # `missing-exposed` is on by default at the `lint` level.
         doc, console = _preprocessSpec(
             body,
-            extraMeta="Complain About: accidental-2119 yes, missing-example-ids yes, missing-exposed yes",
+            extraMeta="Complain About: accidental-2119 yes, missing-example-ids yes",
         )
         with doc:
             pass
@@ -210,6 +211,29 @@ callback interface BadCallbackConst {
             "GoodCallbackConst",
         ):
             self.assertNotIn(okName, console)
+
+        # Verify `missing-exposed` logs at the `lint` level by default and can be opted out.
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="lint"):
+            docLint = Spec(
+                inputSource=InputSource.StringInputSource(
+                    BASE_METADATA.format(extra="") + "\n" + body,
+                    sourceName="<missing-exposed-lint>",
+                ),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            )
+            with docLint:
+                docLint.preprocess()
+                self.assertEqual(m.getState().categoryCounts["lint"], 3)
+                self.assertEqual(m.getState().categoryCounts["warning"], 0)
+        self.assertIn("Bad1", buf.getvalue())
+
+        _, silencedConsole = _preprocessSpec(
+            body,
+            extraMeta="Complain About: missing-exposed no",
+        )
+        self.assertEqual(silencedConsole, "")
 
     def test_mixed_indent_lint_ignores_opaque_and_metadata_blocks(self) -> None:
         tabLines = "\n".join("\tf" for _ in range(60))

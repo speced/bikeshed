@@ -659,17 +659,21 @@ Date: 1970-01-01
 </pre>
 
 <pre class=idl>
-[LegacyFactoryFunction=Audio(optional DOMString src),
+[Exposed=Window,
+ LegacyFactoryFunction=Audio(optional DOMString src),
  LegacyFactoryFunction=Make(DOMString head, long... rest)]
 interface HasDfn {
   stringifier;
 };
+[Exposed=Window]
 interface MissingDfn {
   stringifier;
 };
+[Exposed=Window]
 interface UnnamedOpMissing {
   stringifier DOMString ();
 };
+[Exposed=Window]
 interface NamedAttr {
   stringifier attribute DOMString label;
 };
