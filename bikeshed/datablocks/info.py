@@ -65,6 +65,27 @@ def processAnchors(anchors: InfoTreeT, doc: t.SpecT, lineNum: int | None = None)
         if "type" not in anchor or len(anchor["type"]) != 1:
             m.die(f"Each anchor needs exactly one type. Got:\n{printjson.printjson(anchor)}", lineNum=lineNum)
             continue
+        aType = anchor["type"][0].lower()
+        if aType not in config.dfnTypes:
+            if aType in config.linkTypes:
+                subtypes = sorted(config.linkTypeToDfnType[aType] & config.dfnTypes)
+                if subtypes:
+                    m.die(
+                        f"Anchor type '{aType}' is a linking type, not a valid dfn type. "
+                        + f"Please use one of its specific dfn types instead: {config.englishFromList(subtypes, 'or')}.",
+                        lineNum=lineNum,
+                    )
+                else:
+                    m.die(
+                        f"Anchor type '{aType}' is a linking type, not a valid dfn type.",
+                        lineNum=lineNum,
+                    )
+            else:
+                m.die(
+                    f"Unknown anchor type '{aType}'. Anchor types must be a valid dfn type.",
+                    lineNum=lineNum,
+                )
+            continue
         if "text" not in anchor or len(anchor["text"]) != 1:
             m.die(f"Each anchor needs exactly one text. Got:\n{printjson.printjson(anchor)}", lineNum=lineNum)
             continue
@@ -124,7 +145,6 @@ def processAnchors(anchors: InfoTreeT, doc: t.SpecT, lineNum: int | None = None)
                 continue
         else:
             status = "anchor-block"
-        aType = anchor["type"][0].lower()
         for displayText in anchor["text"]:
             if aType in config.lowercaseTypes:
                 aText = displayText.lower()

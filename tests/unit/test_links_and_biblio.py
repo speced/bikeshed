@@ -355,6 +355,40 @@ Date: 1970-01-01
         self.assertIn("No 'dfn' refs found for 'wait' with for='['body']'.", badForConsole)
         self.assertNotIn("background-sync", badForConsole)
 
+    def test_anchors_block_rejects_invalid_and_supertype_types(self) -> None:
+        # Regression test for #2068: `<pre class=anchors>` only accepts valid dfn types,
+        # and suggests specific dfn subtypes when a linking supertype like `idl` is used.
+        body = """
+<pre class=anchors>
+urlPrefix: https://example.com/spec/
+    type: idl
+        text: BadIdl
+    type: propdesc
+        text: bad-propdesc
+    type: biblio
+        text: BAD-BIBLIO
+    type: nonsense
+        text: bad-nonsense
+    type: interface
+        text: GoodInterface
+</pre>
+<p id=good>{{GoodInterface}}</p>
+<p id=bad>{{BadIdl}}</p>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertIn("Anchor type 'idl' is a linking type, not a valid dfn type.", console)
+        self.assertIn("interface", console)
+        self.assertIn("Anchor type 'propdesc' is a linking type, not a valid dfn type.", console)
+        self.assertIn("descriptor or property", console)
+        self.assertIn("Anchor type 'biblio' is a linking type, not a valid dfn type.", console)
+        self.assertIn("Unknown anchor type 'nonsense'. Anchor types must be a valid dfn type.", console)
+        with doc:
+            a = find("#good a", doc)
+            assert a is not None
+            self.assertEqual(a.get("href"), "https://example.com/spec/#goodinterface")
+            # Invalid anchor was not registered, so {{BadIdl}} fails to link.
+            self.assertIsNone(find("#bad a", doc))
+
     def test_remove_multiple_links_preserves_all_opaque_elements(self) -> None:
         body = """
 <dfn>widget</dfn>
