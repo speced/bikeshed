@@ -59,9 +59,10 @@ def parseStartTag(
     start: int,
     parseRepoLink: t.Callable[[Stream, int, str, int], ResultT[list[ParserNode]]] | None = None,
     *,
+    parseAutolink: t.Callable[[Stream, int], ResultT[list[ParserNode]]] | None = None,
     reporter: MessagesState,
 ) -> ResultT[StartTag | SelfClosedTag | list[ParserNode]]:
-    """Parse an HTML start tag (or void/self-closed tag, or `<org/repo#123>` repository link) at `start`."""
+    """Parse an HTML start tag (or void/self-closed tag, `<org/repo#123>` repo link, or Markdown autolink) at `start`."""
     chars = s.chars
     length = s.length
     if start >= length or chars[start] != "<":
@@ -143,6 +144,19 @@ def parseStartTag(
     if i >= length:
         reporter.die(f"Tag <{tagname}> wasn't closed at end of file.", lineNum=s.loc(start))
         return Err(start)
+
+    # A letter-starting CommonMark URI/email autolink can never have `>`, whitespace, `[`, or `/>`
+    # immediately after its tag-name prefix, so checking here adds zero cost to valid HTML start tags.
+    if (
+        i == nameEnd
+        and parseAutolink is not None
+        and s.config.markdownInline
+        and not s.config.rawHtml
+        and not s.inOpaqueElement()
+    ):
+        autolink, autolinkEnd, _ = parseAutolink(s, start)
+        if autolink is not None:
+            return Ok(autolink, autolinkEnd)
 
     _reportStartTagError(s, start, nameEnd, tagname, i, reporter=reporter)
     return Err(start)
@@ -675,10 +689,10 @@ def peekHtmlTagAt(s: Stream, cStart: int, lineEnd: int) -> HtmlTagPeek | None:
     else:
         if nextCh not in _TAG_PEEK_FOLLOW_CHARS:
             return None
-        # Avoid mistaking <org/repo#123> repository links for HTML tags.
+        # Avoid mistaking <org/repo#123> repository links or <foo/bar@domain> email autolinks for HTML tags.
         if nextCh == "/":
             gt = chars.find(">", afterName, lineEnd)
-            if gt != -1 and "#" in chars[afterName:gt]:
+            if gt != -1 and ("#" in (tail := chars[afterName:gt]) or "@" in tail):
                 return None
     return HtmlTagPeek(isClose, match.group(2).lower(), afterName)
 
@@ -994,6 +1008,50 @@ def _reportAfterAttrError(s: Stream, startAttr: int, i: int, *, reporter: Messag
     reporter.die(msg, lineNum=s.loc(i))
 
 
+def _reportAngleAutolinkError(
+    s: Stream,
+    start: int,
+    tagname: str,
+    *,
+    isEmail: bool,
+    reporter: MessagesState,
+) -> None:
+    snippet = _errorSnippet(s.chars, start, maxLen=40, includeGt=True)
+    cfg = s.config
+    if isEmail:
+        kind = "email address"
+        alt = "a mailto: link"
+        invalid = "isn't a valid Markdown email autolink"
+        invalidHint = "Use a mailto: link or escape '<' as &lt;."
+    else:
+        kind = "URL"
+        alt = "an <a> element"
+        invalid = (
+            "isn't a valid Markdown autolink (autolinks need a valid scheme,"
+            + " can't contain spaces, control characters, or '<', and must end with '>')"
+        )
+        invalidHint = "Use an <a> element, a Markdown [text](url) link, or escape '<' as &lt;."
+    if cfg.markdownInline and not cfg.rawHtml:
+        if s.inOpaqueElement():
+            msg = (
+                f"Looks like an angle-bracketed {kind} ('{snippet}'), which HTML parses as a <{tagname}> start tag"
+                + f" (Markdown autolinks are disabled inside opaque elements). Use {alt} or escape '<' as &lt;."
+            )
+        else:
+            msg = f"Looks like an angle-bracketed {kind} ('{snippet}'), but it {invalid}. {invalidHint}"
+    elif not cfg.rawHtml:
+        msg = (
+            f"Looks like an angle-bracketed {kind} ('{snippet}'), which HTML parses as a <{tagname}> start tag."
+            + f" Enable 'Markup Shorthands: markdown-inline yes', use {alt}, or escape '<' as &lt;."
+        )
+    else:
+        msg = (
+            f"Looks like an angle-bracketed {kind} ('{snippet}'), which HTML parses as a <{tagname}> start tag."
+            + f" Use {alt} or escape '<' as &lt;."
+        )
+    reporter.die(msg, lineNum=s.loc(start))
+
+
 def _reportStartTagError(
     s: Stream,
     start: int,
@@ -1015,11 +1073,7 @@ def _reportStartTagError(
             and chars[nameEnd + 1] not in wsChars
             and chars[nameEnd + 1] != ">"
         ):
-            snippet = _errorSnippet(chars, start, maxLen=40, includeGt=True)
-            reporter.die(
-                f"Looks like an angle-bracketed URL ('{snippet}'), which HTML parses as a <{tagname}> start tag. Use an <a> element, a Markdown [text](url) link, or escape '<' as &lt;.",
-                lineNum=s.loc(start),
-            )
+            _reportAngleAutolinkError(s, start, tagname, isEmail=False, reporter=reporter)
             return
         snippet = _errorSnippet(chars, nameEnd)
         reporter.die(
@@ -1028,11 +1082,7 @@ def _reportStartTagError(
         )
         return
     if i == nameEnd and ch == "@":
-        snippet = _errorSnippet(chars, start, maxLen=40, includeGt=True)
-        reporter.die(
-            f"Looks like an angle-bracketed email address ('{snippet}'), which HTML parses as a <{tagname}> start tag. Escape '<' as &lt; (or use a mailto: link).",
-            lineNum=s.loc(start),
-        )
+        _reportAngleAutolinkError(s, start, tagname, isEmail=True, reporter=reporter)
         return
     if ch == "/":
         if i + 1 >= length:

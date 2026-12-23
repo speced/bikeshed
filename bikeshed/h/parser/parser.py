@@ -476,13 +476,24 @@ def parseNode(
     return Err(start)
 
 
+def _tryMarkdownAutolink(s: Stream, start: int) -> ResultT[list[ParserNode]]:
+    cfg = s.config
+    if cfg.markdownInline and not cfg.rawHtml and not s.inOpaqueElement():
+        return markdown.parseMarkdownAutolink(s, start)
+    return Err(start)
+
+
 def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNode]]:
-    """Dispatch constructs starting with `<`: doctypes, comments, tags, raw elements, metadata blocks, and repo links."""
+    """Dispatch constructs starting with `<`: doctypes, comments, tags, raw elements, metadata blocks, repo links, and Markdown autolinks."""
     if s.metadataSpans and (metaEnd := s.metadataSpans.get(start)) is not None:
         return Ok(RawText.fromStream(s, start, metaEnd, ""), metaEnd)
     i = start + 1
     nextCh = s.chars[i] if i < s.length else ""
     if nextCh == "!":
+        if not s.chars.startswith("--", i + 1):
+            autolinkRes = _tryMarkdownAutolink(s, start)
+            if isOk(autolinkRes):
+                return autolinkRes
         dtRes = html.parseDoctype(s, start, reporter=m.getState())
         if isOk(dtRes):
             return dtRes
@@ -492,11 +503,17 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
         return Err(start)
 
     if nextCh == "?":
+        autolinkRes = _tryMarkdownAutolink(s, start)
+        if isOk(autolinkRes):
+            return autolinkRes
         # XML PI, definitely invalid.
         m.die("XML Processing Instructions are invalid in HTML.", lineNum=s.loc(start))
         return Err(start)
 
     if nextCh == "/":
+        autolinkRes = _tryMarkdownAutolink(s, start)
+        if isOk(autolinkRes):
+            return autolinkRes
         endTag, i, _ = html.parseEndTag(s, start, reporter=m.getState())
         if endTag is not None:
             if not s.config.rawHtml and endTag.tag == "l":
@@ -510,6 +527,7 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
         s,
         start,
         parseRepoLink=autolinks.parseRepositoryLink,
+        parseAutolink=markdown.parseMarkdownAutolink,
         reporter=m.getState(),
     )
     if startTag is not None:
@@ -639,6 +657,13 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
         repolink, i, _ = autolinks.parseRepositoryLink(s, start)
         if repolink is not None:
             return Ok(repolink, i)
+
+    # Letter-starting Markdown autolinks are handled inside parseStartTag();
+    # this catches email autolinks starting with digits or punctuation (e.g. `<123@example.com>`).
+    if nextCh and nextCh != "<" and not ("a" <= nextCh <= "z" or "A" <= nextCh <= "Z"):
+        autolinkRes = _tryMarkdownAutolink(s, start)
+        if isOk(autolinkRes):
+            return autolinkRes
 
     return Err(start)
 

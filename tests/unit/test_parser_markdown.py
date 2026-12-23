@@ -1153,6 +1153,191 @@ class TestMarkdownLinks(unittest.TestCase):
         self.assertIn("can't contain further unescaped <", console)
         self.assertIn("still open elements inside of it", console)
 
+    def test_markdown_autolinks_valid(self) -> None:
+        scheme32 = "a" + "b" * 31
+        validUris = [
+            "http://foo.bar.baz",
+            "https://foo.bar.baz/test?q=hello&id=22&boolean",
+            "irc://foo.bar:2233/baz",
+            "MAILTO:FOO@BAR.BAZ",
+            "a+b+c:d",
+            "made-up-scheme://foo,bar",
+            "https://..",
+            "http://foo.bar",
+            "localhost:5001/foo",
+            "ab:c",
+            f"{scheme32}:x",
+            "foo:",
+            "https://example.com/\\[\\",
+            "https://example.com?a=&amp;b&copy=1",
+            "https://example.com/it's",
+            "https://example.com/it's?a=&amp;b",
+            "https://example.com/a*b",
+            'https://example.com/q="1"',
+            "https://example.com/[FOO]",
+        ]
+        for uri in validUris:
+            with self.subTest(uri=uri):
+                body, console = _parseMd(f"<{uri}>\n", escapes=True, macros={"FOO": "BAR"})
+                self.assertEqual(console, "")
+                links = h.findByTag(body, "a")
+                self.assertEqual(len(links), 1)
+                self.assertEqual(links[0].get("href"), uri)
+                self.assertEqual(links[0].textContent(), uri)
+                self.assertEqual(links[0].bsAutolinkSyntax, f"<{uri}>")
+                assert links[0].parent is not None
+                self.assertEqual(links[0].parent.tag, "p")
+
+        label63 = "a" + "b" * 61 + "c"
+        validEmails = [
+            "foo@bar.example.com",
+            "foo+special@Bar.baz-bar0.com",
+            "foo@bar",
+            "o'brien@example.com",
+            "123@example.com",
+            "+foo@example.com",
+            "#foo@example.com",
+            "{foo}@example.com",
+            "!foo@bar.com",
+            "!-foo@bar.com",
+            "?foo@bar.com",
+            "/foo@bar.com",
+            "/@bar.com",
+            "/br@bar.com",
+            "/div@bar.com",
+            "foo/bar@example.com",
+            "div/bar@example.com",
+            "foo/bar#123@example.com",
+            f"user@{label63}.com",
+        ]
+        for email in validEmails:
+            with self.subTest(email=email):
+                body, console = _parseMd(f"<{email}>\n", escapes=True)
+                self.assertEqual(console, "")
+                links = h.findByTag(body, "a")
+                self.assertEqual(len(links), 1)
+                self.assertEqual(links[0].get("href"), f"mailto:{email}")
+                self.assertEqual(links[0].textContent(), email)
+                self.assertEqual(links[0].bsAutolinkSyntax, f"<{email}>")
+                assert links[0].parent is not None
+                self.assertEqual(links[0].parent.tag, "p")
+
+        # Line-start `<div/bar@example.com>` stays inline in a blockquote lazy continuation and paragraph.
+        body, console = _parseMd("> hello\n<div/bar@example.com>\n")
+        self.assertEqual(console, "")
+        self.assertEqual(len(h.findByTag(body, "blockquote")), 1)
+        self.assertEqual(len(h.findByTag(body, "p")), 1)
+        self.assertEqual(h.findByTag(body, "a")[0].get("href"), "mailto:div/bar@example.com")
+
+        # Precedence with emphasis and code spans matches CommonMark (first opener wins).
+        body, console = _parseMd("*<https://example.com/a*b>* and <https://example.com/`foo>`\n")
+        self.assertEqual(console, "")
+        self.assertEqual(
+            [a.get("href") for a in h.findByTag(body, "a")],
+            ["https://example.com/a*b", "https://example.com/`foo"],
+        )
+        self.assertEqual(len(h.findByTag(body, "em")), 1)
+        self.assertEqual(h.findByTag(body, "code"), [])
+
+        # HTML comment and escaped autolink (with markdown-escapes) are preserved.
+        body, console = _parseMd("<!--@--> \\<https://example.com>\n", escapes=True)
+        self.assertEqual(console, "")
+        self.assertEqual(h.findByTag(body, "a"), [])
+        self.assertIn("<https://example.com>", body.textContent())
+
+        # Existing Bikeshed `<`-prefixed shorthands remain unaffected.
+        cfg = ParseConfig(
+            css=True,
+            markup=True,
+            repositoryLinks=True,
+            markdownBlock=True,
+            markdownInline=True,
+        )
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            _, _, body = buildDocument(
+                initialDocumentParse(
+                    "<#123> <org/repo#456> <<length>> <{div}> <{a|x@y}> <#123@example.com> <org/repo#456@example.com>\n",
+                    cfg,
+                ),
+            )
+        self.assertEqual(buf.getvalue(), "")
+        links = h.findByTag(body, "a")
+        self.assertEqual(
+            [a.get("href") for a in links],
+            [None, None, None, None, None, "mailto:#123@example.com", "mailto:org/repo#456@example.com"],
+        )
+
+    def test_markdown_autolinks_invalid_and_disabled(self) -> None:
+        scheme33 = "a" + "b" * 32
+        label64 = "a" + "b" * 62 + "c"
+        invalid = [
+            "<>",
+            "< https://foo.bar >",
+            "<https://foo.bar/baz bim>",
+            "<https://example.com/a\nb>",
+            "<https://example.com/a\x00b>",
+            "<https://example.com/a\tb>",
+            "<https://example.com/a\x7fb>",
+            "<https://example.com/a<b>",
+            "<https://example.com",
+            "<a:b>",
+            f"<{scheme33}:x>",
+            "<foo_bar:baz>",
+            "<1a:b>",
+            r"<foo\+@bar.example.com>",
+            "<foo@bar.>",
+            "<foo@-bar>",
+            "<foo@bar->",
+            "<foo@bar..baz>",
+            f"<user@{label64}.com>",
+            "m@m.com",
+            "<foo.bar.baz>",
+            "foo://bar",
+        ]
+        for src in invalid:
+            with self.subTest(src=src):
+                body, _ = _parseMd(f"{src}\n", escapes=True)
+                self.assertEqual(h.findByTag(body, "a"), [])
+
+        # Disabled inside code spans, <pre>, and bs-opaque elements.
+        body, console = _parseMd("`<https://example.com>` `<foo@bar.com>`\n")
+        self.assertEqual(console, "")
+        self.assertEqual(h.findByTag(body, "a"), [])
+
+        body, console = _parseMd("<pre><https://example.com> <123@bar.com></pre>\n<div bs-opaque><foo@bar.com></div>\n")
+        self.assertEqual(h.findByTag(body, "a"), [])
+        self.assertIn("disabled inside opaque elements", console)
+
+        # Invalid autolink error with markdown-inline on does not tell the user to enable it.
+        _, console = _parseMd("<https://example.com/a b> <foo@bar.>\n")
+        self.assertIn("isn't a valid Markdown autolink", console)
+        self.assertIn("isn't a valid Markdown email autolink", console)
+        self.assertNotIn("markdown-inline yes", console)
+
+        # Disabled when markdownInline=False (suggests enabling it) and when rawHtml=True.
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            _, _, body = buildDocument(
+                initialDocumentParse(
+                    "<https://example.com> <foo@bar.com> <123@bar.com>\n",
+                    ParseConfig(markdownBlock=True, markdownInline=False),
+                ),
+            )
+        self.assertEqual(h.findByTag(body, "a"), [])
+        self.assertIn("Markup Shorthands: markdown-inline yes", buf.getvalue())
+
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            _, _, body = buildDocument(
+                nodesFromHtml(
+                    "<https://example.com> <foo@bar.com> <123@bar.com>",
+                    ParseConfig(markdownInline=True, rawHtml=True),
+                ),
+            )
+        self.assertEqual(h.findByTag(body, "a"), [])
+        self.assertNotIn("markdown-inline yes", buf.getvalue())
+
 
 class TestMarkdownBlockquotes(unittest.TestCase):
     """Covers markdown013 and md-blockquotes001-011."""

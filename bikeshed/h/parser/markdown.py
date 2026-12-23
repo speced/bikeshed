@@ -1,4 +1,4 @@
-"""Inline Markdown constructs (emphasis, code spans, links, escapes) and fenced code blocks."""
+"""Inline Markdown constructs (emphasis, code spans, links, autolinks, escapes) and fenced code blocks."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from .nodes import (
     SelfClosedTag,
     StartTag,
     TagNodeT,
+    escapeHTML,
     isInlineTag,
 )
 from .preds import isControl, isWhitespace
@@ -47,6 +48,12 @@ _BLANK_LINE_RE = re.compile(r"\n[ \t]*\n")
 # `<ins>` and `<del>` are HTML transparent edit markers commonly wrapped inside emphasis.
 _INLINE_EMPH_EXTRA_TAGS = frozenset({"ins", "del"})
 _LINK_TITLE_END_CHARS: dict[str, str] = {"'": "'", '"': '"', "(": ")"}
+# CommonMark 0.31.2 §6.5 autolinks (ASCII control characters are U+0000-U+001F and U+007F).
+_URI_AUTOLINK_RE = re.compile(r"<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20\x7f<>]*)>")
+_EMAIL_AUTOLINK_RE = re.compile(
+    r"<([a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+    + r"(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*)>",
+)
 _AUTO_CLOSABLE_TAGS: frozenset[str] = frozenset(
     {"p"}
     | {tag for rules in elements.AUTO_CLOSE_START_RULES.values() for closeTags, _ in rules for tag in closeTags}
@@ -535,6 +542,33 @@ def parseMarkdownLink(
     linkEl.bsAutolinkSyntax = s.slice(start, nodeEnd)
     endTag = EndTag.fromStream(s, nodeEnd - 1, nodeEnd, startTag)
     return Ok([startTag, *nodes, *virtualEndTags, endTag], nodeEnd)
+
+
+def parseMarkdownAutolink(s: Stream, start: int) -> ResultT[list[ParserNode]]:
+    """Parse a CommonMark §6.5 URI (`<scheme:...>`) or email (`<user@domain>`) autolink at `start`."""
+    chars = s.chars
+    if (match := _URI_AUTOLINK_RE.match(chars, start)) is not None:
+        text = match.group(1)
+        href = text
+    elif (match := _EMAIL_AUTOLINK_RE.match(chars, start)) is not None:
+        text = match.group(1)
+        href = f"mailto:{text}"
+    else:
+        return Err(start)
+
+    end = match.end()
+    linkEl = Element.newEmpty("a")
+    linkEl.attrs = {"href": href}
+    linkEl.bsAutolinkSyntax = match.group(0)
+    startTag = StartTag.fromElement(linkEl, s, start, start + 1)
+    # Escape `'` as `&#39;` so inline apostrophe curlification leaves URLs and emails untouched.
+    labelNode: ParserNode
+    if "'" in text:
+        labelNode = RawText.fromParts(s, start + 1, end - 1, escapeHTML(text).replace("'", "&#39;"))
+    else:
+        labelNode = SafeText.fromStream(s, start + 1, end - 1, text)
+    endTag = EndTag.fromStream(s, end - 1, end, startTag)
+    return Ok([startTag, labelNode, endTag], end)
 
 
 def parseMarkdownLinkDestTitle(s: Stream, start: int) -> ResultT[tuple[str, str]]:
