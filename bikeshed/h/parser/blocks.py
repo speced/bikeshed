@@ -10,7 +10,7 @@ from ... import messages as m
 from ... import t
 from .. import elements
 from ..tree import Element
-from . import blockquotes, html, lists, macros, markdown
+from . import blockquotes, css, html, lists, macros, markdown, shortcuts
 from .blockquotes import parseBlockquote
 from .indents import (
     IndentChecker,
@@ -42,7 +42,9 @@ from .tagstack import _DIRECT_PARENT_CONTAINERS, ParentContext, TagStackEntry
 if t.TYPE_CHECKING:
     from .stream import MacroNodesCallback
 
-type RawBlockKind = t.Literal["equals-line", "dash-line", "heading", "rule", "blockquote"] | ListItemKind
+type RawBlockKind = (
+    t.Literal["equals-line", "dash-line", "heading", "rule", "blockquote", "fenced-code"] | ListItemKind
+)
 
 
 class _CommentOnlySentinel(enum.Enum):
@@ -63,7 +65,7 @@ _MULTILINE_HEADING_ID_RE = re.compile(r"\s*\{\s*#([^ }]+)\s*\}\s*$")
 _NOTE_START_RE = re.compile(r"(note[:,])(\s*)(.*)", re.I)
 _ISSUE_PAREN_START_RE = re.compile(r"issue\(([^)]+)\):(.*)", re.I)
 _BLOCK_MATH_DISPLAY_RE = re.compile(r"""(?:^|[^\w._:-])display\s*=\s*(?:"block"|'block'|block(?:\s|>|/|$))""", re.I)
-_RAW_BLOCK_START_CHARS = frozenset("=-#*_+:>0123456789")
+_RAW_BLOCK_START_CHARS = frozenset("=-#*_+:>`~0123456789")
 _LIST_ITEM_START_CHARS = frozenset("*+-:0123456789")
 
 
@@ -246,6 +248,8 @@ def matchRawBlockStart(
             return listKind, listMatch
     if config.markdownBlockquotes and ch == ">":
         return "blockquote", None
+    if ch in ("`", "~") and markdown.isFencedCodeStart(s, cStart, lineEnd):
+        return "fenced-code", None
     return None, None
 
 
@@ -802,7 +806,6 @@ def _parseInlineBlockLine(
     cStart: int,
     relIndent: int,
     underIndented: bool,
-    wasFirstLineTrimmed: bool,
     state: BlockState,
     minIndent: int,
     stopAt: ListStop | None,
@@ -831,10 +834,8 @@ def _parseInlineBlockLine(
     willWrapLine = False
     if canStartParagraph and hasContainer:
         firstCh = chars[cStart]
-        willWrapLine = (
-            not (firstCh == "<" and isBlockHtmlStart(s, cStart, lineEnd, state.blockElements))
-            and not (firstCh in ("`", "~") and markdown.isFencedCodeStart(s, cStart, lineEnd))
-            and not (firstCh == "[" and not s.inNoMacrosElement() and macros.isMacroStart(s, cStart + 1))
+        willWrapLine = not (firstCh == "<" and isBlockHtmlStart(s, cStart, lineEnd, state.blockElements)) and not (
+            firstCh == "[" and not s.inNoMacrosElement() and macros.isMacroStart(s, cStart + 1)
         )
     if willWrapLine:
         openEls.pushBlockParent("p", tagDepth=preLineTagDepth)
@@ -844,7 +845,6 @@ def _parseInlineBlockLine(
         stopAtNewline=True,
         minIndent=minIndent,
         onMacroNodes=state.onMacroNodes,
-        atLineStart=wasFirstLineTrimmed,
         stopAtTagDepth=stopAtTagDepth,
     )
     if willWrapLine:
@@ -1190,7 +1190,6 @@ def parseBlocks(
                             cStart=remCStart,
                             relIndent=0,
                             underIndented=False,
-                            wasFirstLineTrimmed=False,
                             state=state,
                             minIndent=minIndent,
                             stopAt=stopAt,
@@ -1224,6 +1223,24 @@ def parseBlocks(
                 nodes.extend(bqNodes)
                 canStartParagraph = False
                 continue
+            if rawKind == "fenced-code":
+                el, endI, _ = markdown.parseFencedCodeBlock(s, cStart, atLineStart=True)
+                assert el is not None
+                blockType = shortcuts.isDatablock(el.startTag, s.loc(endI))
+                if blockType:
+                    el.startTag.setAttr("bs-datablock-type", blockType)
+                openEls.update(el)
+                if not blockType and cfg.css and "prod" in el.startTag.getClasses():
+                    bodyNodes = css.parseCSSProductionGrammarInText(s, s.nextLineStart(cStart), el.data)
+                    nodes.append(el.startTag)
+                    nodes.extend(bodyNodes)
+                    nodes.append(EndTag.fromStream(s, endI, endI, el.startTag))
+                else:
+                    nodes.append(el)
+                nodes.append(_NEWLINE_NODE)
+                canStartParagraph = False
+                i = endI + 1 if endI < length and chars[endI] == "\n" else endI
+                continue
 
         if firstCh == "<" and not s.inNoMacrosElement() and _isBsMacroStart(s, cStart, lineEnd):
             macroNodes, i, producedContent = parseBlockBsMacro(
@@ -1251,7 +1268,6 @@ def parseBlocks(
             cStart=cStart,
             relIndent=relIndent,
             underIndented=underIndented,
-            wasFirstLineTrimmed=wasFirstLineTrimmed,
             state=state,
             minIndent=minIndent,
             stopAt=stopAt,

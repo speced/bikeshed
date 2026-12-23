@@ -47,7 +47,7 @@ result, preds
                                             └─> parser (also imports html, shortcuts, macros, markdown, metadata, autolinks, css)
                                                   └─> lists (also imports indents, html)
                                                         └─> blockquotes (also imports indents, html, markdown)
-                                                              └─> blocks (also imports indents, html, macros, markdown, lists)
+                                                              └─> blocks (also imports indents, html, macros, markdown, lists, css, shortcuts)
                                                                     └─> main (also imports indents, parser)
 ```
 
@@ -75,6 +75,7 @@ When `config.markdownBlock` is enabled, `initialDocumentParse()` runs **`parseBl
    - `***` / `---` horizontal rule → `SelfClosedTag.fromElement(Element.newEmpty("hr"))`.
    - `*` / `1.` / `:` / `::` list item → **`parseList()`**, which inspects `s.openEls` (`matchHtmlListParent()`) to merge directly into an enclosing matching HTML `<ul>`/`<ol>`/`<dl>` (or `<dl> > <div>`) when present, otherwise opens a synthetic container pushed onto `s.openEls` as a `TagStackSyntheticEntry`, emits `<li>`/`<dt>`/`<dd>` (also supporting interleaved HTML list items via `parseHtmlListItem()`), and recurses into **`parseBlocks()`** with `minIndent = baseIndent + 1`, `minTagDepth = len(s.openEls.tags)`, `firstLineTrimmed=True`, and a chained `ListStop`.
    - `>` blockquote → **`parseBlockquote()`**, which collects consecutive `>` lines (plus CommonMark §5.1 lazy continuations via `bqLineAllowsLazyContinuation()` / `matchFenceAt()`), strips prefixes while recording per-line `colOffsets`, and recurses into **`parseBlocks()`** on a child `Stream` sharing `s.openEls`.
+   - ```` ``` ```` / `~~~` fenced code block → **`markdown.parseFencedCodeBlock()`** (tagging datablock classes via `shortcuts.isDatablock()` and expanding `prod` grammar blocks via `css.parseCSSProductionGrammarInText()`).
 4. **Block-level `<bs-macro>`** (`parseBlockBsMacro()`): Expands `<bs-macro name="...">fallback</bs-macro>` (always requiring a closing tag) in block Markdown mode via `parseBlocks()` sharing `s.openEls` (supporting HTML/Markdown list merging and direct-child checks, with optional fallback content parsed only when the macro is absent/empty).
 5. **Everything else (HTML, paragraphs, Setext headings)**:
    - Parses one logical line via **`parseInlineNodes(..., stopAtNewline=True)`**.
@@ -86,7 +87,7 @@ When `config.markdownBlock` is enabled, `initialDocumentParse()` runs **`parseBl
 
 Both `parseBlocks()` (with `stopAtNewline=True`) and `nodesFromStream()` (whole stream) call **`parseInlineNodes()`** (which delegates immediately to **`_parseRawHtmlNodes()`** when `config.rawHtml` is true).
 
-`parseInlineNodes()` jumps between `ACTUAL_NODE_START_CHARS` (`& < \` ' ~ [ { | \ -`) using mode-specific scan regexes (`_INLINE_MODE_SEARCH_TABLE`, with single-charset line-stop regexes) and inline fast paths for bare `<tag>`/`</tag>`, `|var|`, and 3/5-node balanced autolinks:
+`parseInlineNodes()` jumps between `ACTUAL_NODE_START_CHARS` (`& < \` ' [ { | \ -`) using mode-specific scan regexes (`_INLINE_MODE_SEARCH_TABLE`, with single-charset line-stop regexes) and inline fast paths for bare `<tag>`/`</tag>`, `|var|`, and 3/5-node balanced autolinks:
 
 - Contiguous plain text is accumulated via `textStart`, dedented after newlines when `minIndent > 0` (`_stripIndentAfterNewlines()`), curlified (`RawText.curlifyApostrophes()`), and merged into adjacent `RawText` nodes whenever their emitted newlines match their source line span.
 - At each candidate start character, it invokes **`parseNode()`**:
@@ -105,7 +106,7 @@ Both `parseBlocks()` (with `stopAtNewline=True`) and `nodesFromStream()` (whole 
   - `<tag...` → **`html.parseStartTag()`** (`parseTagName()` → `parseAttributeList()` → `shortcuts.canonicalizeShortcuts()`; also delegates `<org/` to `autolinks.parseRepositoryLink()`).
     - Special elements consume their bodies immediately: `<l>` → **`parseLToEnd()`** (dispatches any autolink + `</l>`), `<bs-macro>` → **`parseBsMacro()`** (reads balanced body via `macros.parseBsMacroToEnd()`, resolves macro or fallback via `macros.resolveBsMacro()`, and parses via `s.blockParser` when `markdownBlock` is enabled), `<title>` → `html.parseTitleToEnd()`, `<pre/xmp class=metadata>` → `metadata.parseMetadataBlockToEnd()` (stripped from output), datablock `<pre>` → `html.parseDatablockPreToEnd()`, and `<script>`/`<style>`/`<xmp>` → `html.parseRawElementToEnd()` (with optional `bs-macros` expansion via `macros.replaceMacrosInText()`).
   - Fallback `<#123>` → `autolinks.parseRepositoryLink()`; `<<` and `<{` fall through to CSS/markup shorthands below; any other unrecognized `<` is emitted as escaped `SafeText`.
-- **`` ` `` / `~`**: **`markdown.parseFencedCodeBlock()`** and **`markdown.parseCodeSpan()`**.
+- **`` ` ``**: **`markdown.parseCodeSpan()`**.
 - **`''` / `'` / `<<` / `.prod` grammar symbols**: **`css.parseCSSMaybe()`** (`parseMaybeDecl()` / `parseMaybeValue()`), **`css.parseCSSPropdesc()`**, **`css.parseCSSProduction()`**, and (when `css` is enabled inside `.prod` elements, ```` ```prod ````, or `propdef`/`descdef` `Value` cells via `ParseConfig.inProd`) **`css.parseCSSProductionGrammar()`** / **`css.parseCSSProductionGrammarInText()`**.
 - **`[=` / `[$` / `[:` / `{{` / `{^` / `<{` / `|` / `[[`**: **`autolinks.parseAutolink*()`** and **`parseShorthandVariable()`** — target data is parsed with `_parseLinkTarget()`, and optional `|custom text` is parsed with `parseLinkText()`.
 - **`[text](url)` / `*` / `\`**: **`markdown.parseMarkdownLink()`**, **`markdown.parseEmphasisRun()`** (emits `EmphDelim` runs resolved per HTML element scope by **`markdown.resolveEmphasis()`** at the end of `parseBlockStream()` / `parseInlineNodes()`), and **`markdown.isMarkdownEscape()`**.

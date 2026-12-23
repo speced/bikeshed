@@ -381,11 +381,14 @@ class TestMarkdownHeadingsListsAndIndents(unittest.TestCase):
         self.assertIn("return 1;", h.findFirstByTag(lis[0], "pre").textContent())  # type: ignore[union-attr]
         self.assertIn("return 2;", h.findFirstByTag(lis[1], "pre").textContent())  # type: ignore[union-attr]
 
-        # Inline-only ParseConfig callers must NOT trigger block headings or blockquotes
+        # Inline-only ParseConfig callers must NOT trigger block headings, blockquotes, or fenced code blocks
         inlineCfg = ParseConfig(markdownBlock=False, markdownBlockquotes=True, markdownInline=True)
-        out = strFromNodes(nodesFromHtml("# not a heading\n> not a blockquote", inlineCfg))
+        out = strFromNodes(
+            nodesFromHtml("# not a heading\n> not a blockquote\n```\nnot fenced\n```\n~~~\nnot tilde\n~~~", inlineCfg),
+        )
         self.assertNotIn("<h2", out)
         self.assertNotIn("<blockquote", out)
+        self.assertNotIn("<pre", out)
 
     def test_fenced_code_on_list_opener_and_multi_blank_continuation(self) -> None:
         src = textwrap.dedent(
@@ -909,6 +912,55 @@ class TestMarkdownCodeCommentsAndEscapes(unittest.TestCase):
         self.assertNotIn("inline", body.textContent())
         ps = [p.textContent().strip() for p in h.findByTag(body, "p")]
         self.assertEqual(ps, ["one\none", "two  two", "six", "seven"])
+
+    def test_backticks_fences_and_escapes_ignored_in_opaque_elements(self) -> None:
+        # Regression test for #1038: backtick code spans, fenced code blocks, and \` escapes
+        # must not be parsed inside opaque elements (`<pre>`, `bs-opaque`).
+        src = textwrap.dedent(
+            """\
+            Outside `code` and \\`literal\\`.
+
+            <pre id=p1>
+            let s = `foo${bar}`;
+            let e = \\`escaped\\`;
+            ```js
+            not a nested fence
+            ```
+            ~~~
+            not a tilde fence
+            ~~~
+            </pre>
+
+            <div id=d1 bs-opaque>
+            `not code` and \\`escaped\\`
+            ```
+            not a fence
+            ```
+            </div>
+            """,
+        )
+        body, console = _parseMd(src)
+        self.assertEqual(console, "")
+
+        # Outside opaque elements, code spans and \` escapes still work normally.
+        pOut = h.findByTag(body, "p")[0]
+        self.assertEqual([el.textContent() for el in h.findByTag(pOut, "code")], ["code"])
+        self.assertEqual(pOut.textContent().strip(), "Outside code and `literal`.")
+
+        # Inside `<pre>` and `bs-opaque`, backticks, \` escapes, and fences stay literal text.
+        pre1 = next(el for el in h.findByTag(body, "pre") if el.get("id") == "p1")
+        self.assertEqual(h.findByTag(pre1, "code"), [])
+        self.assertEqual(h.findByTag(pre1, "pre"), [pre1])
+        self.assertIn("let s = `foo${bar}`;", pre1.textContent())
+        self.assertIn("let e = \\`escaped\\`;", pre1.textContent())
+        self.assertIn("```js\nnot a nested fence\n```", pre1.textContent())
+        self.assertIn("~~~\nnot a tilde fence\n~~~", pre1.textContent())
+
+        div1 = next(el for el in h.findByTag(body, "div") if el.get("id") == "d1")
+        self.assertEqual(h.findByTag(div1, "code"), [])
+        self.assertEqual(h.findByTag(div1, "pre"), [])
+        self.assertIn("`not code` and \\`escaped\\`", div1.textContent())
+        self.assertIn("```\nnot a fence\n```", div1.textContent())
 
 
 class TestMarkdownEmphasis(unittest.TestCase):

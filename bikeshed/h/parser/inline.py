@@ -28,14 +28,13 @@ if t.TYPE_CHECKING:
     from .stream import MacroNodesCallback
 
     class ParseNodeFn(t.Protocol):
-        """Callable matching `parseNode(s, start, *, atLineStart=..., parseFast=..., inOpaque=..., inProd=...)`."""
+        """Callable matching `parseNode(s, start, *, parseFast=..., inOpaque=..., inProd=...)`."""
 
         def __call__(
             self,
             s: Stream,
             start: int,
             *,
-            atLineStart: bool = False,
             parseFast: bool = False,
             inOpaque: bool = False,
             inProd: bool = False,
@@ -57,20 +56,20 @@ class _InlineScanMode(t.NamedTuple):
 # start of unconsumed text.
 # (Adding more just means parseAnything will break text into
 #  smaller chunks; it doesn't affect correctness.)
-POSSIBLE_NODE_START_CHARS = "&<>`'~[]{}()\\-|" + autolinks.BRACKET_AUTOLINK_CHARS
+POSSIBLE_NODE_START_CHARS = "&<>`'[]{}()\\-|" + autolinks.BRACKET_AUTOLINK_CHARS
 POSSIBLE_NODE_START_RE = re.compile(f"[{re.escape(POSSIBLE_NODE_START_CHARS)}]")
-ACTUAL_NODE_START_CHARS = "&<`'~[{|\\-"
+ACTUAL_NODE_START_CHARS = "&<`'[{|\\-"
 ACTUAL_NODE_START_SET = frozenset(ACTUAL_NODE_START_CHARS)
-_ACTUAL_NODE_START_RE = re.compile(r"[&<`'\[|\\]|--\n|~~~|\{\{|\{\^")
+_ACTUAL_NODE_START_RE = re.compile(r"[&<`'\[|\\]|--\n|\{\{|\{\^")
 # Line-stop patterns use a single character class (no top-level `|`) so CPython's regex engine uses
 # its C-level charset fast-scan; `--\n` is caught right before breaking on `\n`.
-_ACTUAL_LINE_STOP_RE = re.compile(r"[\n&<`'\[|\\{~]")
-_OPAQUE_NODE_START_SET = frozenset("&<`~[\\")
-_OPAQUE_NODE_START_RE = re.compile(r"[&<`\[\\]|~~~")
+_ACTUAL_LINE_STOP_RE = re.compile(r"[\n&<`'\[|\\{]")
+_OPAQUE_NODE_START_SET = frozenset("&<[\\")
+_OPAQUE_NODE_START_RE = re.compile(r"[&<\[\\]")
 _PROD_NODE_START_CHARS = "".join(config.uniqueList(ACTUAL_NODE_START_CHARS + css.PROD_GRAMMAR_START_CHARS))
 PROD_NODE_START_SET = frozenset(_PROD_NODE_START_CHARS)
 _PROD_NODE_START_RE = re.compile(
-    f"[{re.escape(''.join(c for c in _PROD_NODE_START_CHARS if c not in ('-', '~')))}]|--\\n|~~~",
+    f"[{re.escape(''.join(c for c in _PROD_NODE_START_CHARS if c != '-'))}]|--\\n",
 )
 _PROD_LINE_STOP_RE = re.compile(
     f"[\\n{re.escape(''.join(c for c in _PROD_NODE_START_CHARS if c != '-'))}]",
@@ -79,8 +78,8 @@ _PROD_POSSIBLE_NODE_START_CHARS = "".join(config.uniqueList(POSSIBLE_NODE_START_
 PROD_POSSIBLE_NODE_START_RE = re.compile(f"[{re.escape(_PROD_POSSIBLE_NODE_START_CHARS)}]")
 _EMPH_NODE_START_CHARS = ACTUAL_NODE_START_CHARS + "*"
 EMPH_NODE_START_SET = frozenset(_EMPH_NODE_START_CHARS)
-_EMPH_NODE_START_RE = re.compile(r"[&<`'\[|\\*]|--\n|~~~|\{\{|\{\^")
-_EMPH_LINE_STOP_RE = re.compile(r"[\n&<`'\[|\\*{~]")
+_EMPH_NODE_START_RE = re.compile(r"[&<`'\[|\\*]|--\n|\{\{|\{\^")
+_EMPH_LINE_STOP_RE = re.compile(r"[\n&<`'\[|\\*{]")
 EMPH_POSSIBLE_NODE_START_RE = re.compile(f"[{re.escape(POSSIBLE_NODE_START_CHARS + '*')}]")
 RAW_HTML_START_RE = re.compile(r"[&<]")
 _SIMPLE_START_TAG_RE = re.compile(r"<([a-zA-Z][a-zA-Z0-9._-]*)>")
@@ -321,7 +320,6 @@ def parseInlineNodes(
     stopAtNewline: bool = False,
     minIndent: int = 0,
     onMacroNodes: MacroNodesCallback | None = None,
-    atLineStart: bool = False,
     stopAtTagDepth: int | None = None,
 ) -> tuple[list[ParserNode], int]:
     """Parses HTML/inline Bikeshed nodes from `s` starting at `start`, applying curly
@@ -329,8 +327,6 @@ def parseInlineNodes(
 
     When `stopAtNewline` is True, stops at (and consumes) the first `\\n` outside any
     multi-line construct and outside any open opaque element (`s.inOpaqueElement()`).
-    When `atLineStart` is True, `start` is treated as column 0 of the logical line
-    (e.g. after a list marker) so leading fenced code blocks are recognized.
     When `stopAtTagDepth` is set, stops immediately after an `EndTag` closes `s.openEls`
     to `<= stopAtTagDepth` (consuming any trailing horizontal whitespace + `\\n` if the
     rest of the line is empty, otherwise leaving `i` mid-line right after the closing tag).
@@ -513,11 +509,7 @@ def parseInlineNodes(
                     continue
                 # Not in prod/opaque and didn't match `|var|`, so parseNode would return Err; fall through to scan.
             else:
-                # Allow fenced code blocks on the first line of a Markdown list item (after the marker is stripped).
-                isAtLineStart = (
-                    atLineStart and lastNode is None and (textStart == -1 or chars[textStart:i].strip() == "")
-                )
-                res = parseNodeFn(s, i, atLineStart=isAtLineStart, parseFast=True, inOpaque=inOpaque, inProd=inProd)
+                res = parseNodeFn(s, i, parseFast=True, inOpaque=inOpaque, inProd=inProd)
                 if isOk(res):
                     if textStart != -1:
                         lastNode = _flushTextRun(

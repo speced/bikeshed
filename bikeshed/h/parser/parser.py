@@ -41,7 +41,6 @@ def parseInlineNodes(
     stopAtNewline: bool = False,
     minIndent: int = 0,
     onMacroNodes: MacroNodesCallback | None = None,
-    atLineStart: bool = False,
     stopAtTagDepth: int | None = None,
 ) -> tuple[list[ParserNode], int]:
     """Parse HTML/inline Bikeshed nodes from `s` starting at `start` using `parseNode()` dispatch."""
@@ -52,7 +51,6 @@ def parseInlineNodes(
         stopAtNewline=stopAtNewline,
         minIndent=minIndent,
         onMacroNodes=onMacroNodes,
-        atLineStart=atLineStart,
         stopAtTagDepth=stopAtTagDepth,
     )
 
@@ -208,7 +206,6 @@ def parseNode(
     s: Stream,
     start: int,
     *,
-    atLineStart: bool = False,
     parseFast: bool = False,
     inOpaque: bool = False,
     inProd: bool = False,
@@ -413,17 +410,8 @@ def parseNode(
             return markdown.parseEmphasisRun(s, start)
         return Err(start)
 
-    if first1 in ("`", "~"):
-        el, i, _ = markdown.parseFencedCodeBlock(s, start, atLineStart=atLineStart)
-        if el is not None:
-            if blockType := shortcuts.isDatablock(el.startTag, s.loc(i)):
-                el.startTag.setAttr("bs-datablock-type", blockType)
-                return Ok(el, i)
-            if cfg.css and "prod" in el.startTag.getClasses():
-                bodyNodes = css.parseCSSProductionGrammarInText(s, s.nextLineStart(start), el.data)
-                return Ok([el.startTag, *bodyNodes, EndTag.fromStream(s, i, i, el.startTag)], i)
-            return Ok(el, i)
-        if first1 == "`" and cfg.markdownInline:
+    if first1 == "`":
+        if cfg.markdownInline and not inOpaque:
             els, i, _ = markdown.parseCodeSpan(s, start)
             if els is not None:
                 return Ok(els, i)
@@ -445,38 +433,35 @@ def parseNode(
         return Err(start)
 
     if first1 == "\\":
-        first2 = chars[start : start + 2]
-        first3 = chars[start : start + 3]
-        if cfg.markdownInline and first2 == r"\`":
-            return Ok(RawText.fromStream(s, start, start + 2, "`"), start + 2)
-        if cfg.css and not inOpaque and first2 == r"\'":
-            i = start + 2
-            while i < length and chars[i] == "'":
-                i += 1
-            return Ok(RawText.fromStream(s, start, i, chars[start + 1 : i]), i)
-        if cfg.css and first3 == "\\<<":
+        next1 = chars[start + 1 : start + 2]
+        next2 = chars[start + 1 : start + 3]
+        if cfg.css and next2 == "<<":
             return Ok(SafeText.fromStream(s, start, start + 3, "<<"), start + 3)
         if not inOpaque:
-            if cfg.dfn and first3 in ("\\[=", "\\[$"):
+            if cfg.css and next1 == "'":
+                return Ok(RawText.fromStream(s, start, start + 2, "'"), start + 2)
+            if cfg.dfn and next2 in ("[=", "[$"):
                 return Ok(RawText.fromStream(s, start, start + 3, "[" + chars[start + 2]), start + 3)
-            if cfg.header and first3 == "\\[:":
+            if cfg.header and next2 == "[:":
                 return Ok(RawText.fromStream(s, start, start + 3, "[:"), start + 3)
-            if cfg.idl and first3 == "\\{{":
+            if cfg.idl and next2 == "{{":
                 return Ok(RawText.fromStream(s, start, start + 3, "{{"), start + 3)
-            if cfg.cddl and first3 == "\\{^":
+            if cfg.cddl and next2 == "{^":
                 return Ok(RawText.fromStream(s, start, start + 3, "{^"), start + 3)
-            if cfg.markup and first3 == "\\<{":
+            if cfg.markup and next2 == "<{":
                 return Ok(SafeText.fromStream(s, start, start + 3, "<{"), start + 3)
-            if cfg.algorithm and first2 == "\\|":
+            if cfg.algorithm and next1 == "|":
                 return Ok(RawText.fromStream(s, start, start + 2, "|"), start + 2)
-            if cfg.biblio and first3 == "\\[[":
+            if cfg.biblio and next2 == "[[":
                 return Ok(RawText.fromStream(s, start, start + 3, "[["), start + 3)
             if cfg.markdownInline:
-                if first2 == "\\[":
+                if next1 == "`":
+                    return Ok(RawText.fromStream(s, start, start + 2, "`"), start + 2)
+                if next1 == "[":
                     return Ok(RawText.fromStream(s, start, start + 2, "["), start + 2)
-                if first2 == "\\*":
+                if next1 == "*":
                     return Ok(RawText.fromStream(s, start, start + 2, "*"), start + 2)
-        if not s.inNoMacrosElement() and first2 == "\\[" and macros.isMacroStart(s, start + 2):
+        if not s.inNoMacrosElement() and next1 == "[" and macros.isMacroStart(s, start + 2):
             # an escaped macro, so handle it here
             return Ok(RawText.fromStream(s, start, start + 2, "["), start + 2)
         if cfg.markdownEscapes and not inOpaque and markdown.isMarkdownEscape(s, start):

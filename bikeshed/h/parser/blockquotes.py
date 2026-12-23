@@ -105,8 +105,6 @@ def bqLineAllowsLazyContinuation(
     # Only single-line comments/doctypes are transparent (multi-line ones advance past `nextLinePos(lineEnd)`).
     if afterComment is not None and afterComment == nextLinePos(lineEnd, s.length):
         return None
-    if markdown.isFencedCodeStart(s, pos, lineEnd):
-        return False
     if isBlockHtml(s, pos, lineEnd, blockElements):
         return False
     rawKind, rawMatch = matchRawBlock(s, pos, lineEnd, s.config)
@@ -136,11 +134,7 @@ def _isLazyContinuationLine(
 ) -> bool:
     """Return True if a non-`>` line at `cStart` is a plain text line eligible to lazily continue a blockquote."""
     rawKind, _ = matchRawBlock(s, cStart, lineEnd, s.config)
-    return (
-        rawKind is None
-        and not markdown.isFencedCodeStart(s, cStart, lineEnd)
-        and not isBlockHtml(s, cStart, lineEnd, blockElements)
-    )
+    return rawKind is None and not isBlockHtml(s, cStart, lineEnd, blockElements)
 
 
 def parseBlockquote(
