@@ -1,0 +1,52 @@
+name: macOS CI
+
+on:
+  push:
+    branches-ignore:
+      - "dependabot/**"
+      - "daily-test-sync"
+    paths-ignore:
+      - "docs/**"
+  pull_request:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version:
+          - '3.14'
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Set up uv (Python ${{ matrix.python-version }})
+      uses: astral-sh/setup-uv@v10.4.2
+      with:
+        enable-cache: true
+        python-version: ${{ matrix.python-version }}
+    - name: Build and install package
+      shell: bash
+      run: |
+        uv build
+        uv tool install dist/*.whl
+        uv tool dir --bin >> "$GITHUB_PATH"
+    - name: Test with bikeshed
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        TESTS_DIR: ${{ github.workspace }}/tests
+      run: |
+        bikeshed --version
+        bikeshed template > /dev/null
+        bikeshed wpt --template > /dev/null
+        bikeshed --no-update test --all --test-dir "$TESTS_DIR"
+        bikeshed --no-update test --binary bikeshed --manual --filter basic001 biblio001 --test-dir "$TESTS_DIR"
