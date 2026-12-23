@@ -107,6 +107,11 @@ class TestConfigHelpers(unittest.TestCase):
             [1, 2, 0, 3, 0, 4, 5],
         )
 
+    def test_uniqueList(self) -> None:
+        self.assertEqual(config.uniqueList([]), [])
+        self.assertEqual(config.uniqueList(["b", "a", "b", "c", "a"]), ["b", "a", "c"])
+        self.assertEqual(config.uniqueList((x % 3 for x in range(7))), [0, 1, 2])
+
     def test_reSubObject_and_processTextNodes(self) -> None:
         pat = re.compile(r"\d+")
         pieces = config.reSubObject(pat, "a1b22c", lambda match: int(match.group(0)))

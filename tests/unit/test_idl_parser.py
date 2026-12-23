@@ -1011,3 +1011,117 @@ dictionary SampleInit {
             self.assertNotIn("unsigned long", dts[0].textContent())
             self.assertIn("of type DOMString", dts[1].textContent())
             self.assertIn("of type boolean, defaulting to true", dts[2].textContent())
+
+    def test_multi_for_dict_member_and_attribute_info(self) -> None:
+        # Regression test for #2571: multiple `for` containers on dict-member / attribute dfns
+        # collapse identical signatures and group differing ones by container.
+        bodyTwo = """
+<xmp class=idl>
+dictionary EffectTiming {
+  double delay = 0;
+  DOMString shared = "auto";
+};
+dictionary OptionalEffectTiming {
+  double delay;
+  DOMString shared = "auto";
+};
+[Exposed=Window]
+interface Alpha {
+  readonly attribute DOMString label;
+  attribute long count;
+};
+[Exposed=Window]
+interface Beta {
+  readonly attribute DOMString label;
+  readonly attribute long count;
+};
+</xmp>
+
+<dl id=dict-members dfn-type=dict-member dfn-for="EffectTiming, OptionalEffectTiming">
+  <dt><dfn>delay</dfn></dt>
+  <dd>Different defaults across dictionaries.</dd>
+  <dt><dfn>shared</dfn></dt>
+  <dd>Identical across dictionaries.</dd>
+</dl>
+
+<dl id=iface-attrs dfn-type=attribute dfn-for="Alpha, Beta">
+  <dt><dfn>label</dfn></dt>
+  <dd>Identical attributes.</dd>
+  <dt><dfn>count</dfn></dt>
+  <dd>Different readonly flags.</dd>
+</dl>
+
+<p id=manual-span><span dict-member-info for="EffectTiming/delay, OptionalEffectTiming/delay"></span></p>
+<p id=links>{{EffectTiming/delay}}, {{OptionalEffectTiming/delay}}, {{Alpha/label}}, {{Beta/label}}</p>
+"""
+        doc, console = _preprocessSpec(bodyTwo)
+        self.assertEqual(console, "")
+        with doc:
+            dictDts = findAll("#dict-members > dt", doc)
+            self.assertEqual(
+                dictDts[0].textContent(),
+                "delay,  of type double, defaulting to 0 (for EffectTiming); of type double (for OptionalEffectTiming)",
+            )
+            self.assertEqual(dictDts[1].textContent(), 'shared,  of type DOMString, defaulting to "auto"')
+            # Container names in `(for ...)` are auto-linked to their IDL dictionary definitions.
+            self.assertIsNotNone(find('a[href="#dictdef-effecttiming"]', dictDts[0]))
+            self.assertIsNotNone(find('a[href="#dictdef-optionaleffecttiming"]', dictDts[0]))
+
+            attrDts = findAll("#iface-attrs > dt", doc)
+            self.assertEqual(attrDts[0].textContent(), "label,  of type DOMString, readonly")
+            self.assertEqual(
+                attrDts[1].textContent(),
+                "count,  of type long (for Alpha); of type long, readonly (for Beta)",
+            )
+            self.assertIsNotNone(find('a[href="#alpha"]', attrDts[1]))
+            self.assertIsNotNone(find('a[href="#beta"]', attrDts[1]))
+
+            manualSpan = find("#manual-span > span", doc)
+            assert manualSpan is not None
+            self.assertEqual(
+                manualSpan.textContent(),
+                " of type double, defaulting to 0 (for EffectTiming); of type double (for OptionalEffectTiming)",
+            )
+
+        # Grouping 3 containers where 1st and 3rd share a signature lists both in one `(for ...)` group.
+        bodyThree = """
+<xmp class=idl>
+dictionary EffectTiming {
+  double delay = 0;
+};
+dictionary OptionalEffectTiming {
+  double delay;
+};
+dictionary ThirdTiming {
+  double delay = 0;
+};
+</xmp>
+<dl id=three-dicts dfn-type=dict-member dfn-for="EffectTiming, OptionalEffectTiming, ThirdTiming">
+  <dt><dfn>delay</dfn></dt>
+  <dd>Groups matching containers together.</dd>
+</dl>
+"""
+        doc3, console3 = _preprocessSpec(bodyThree)
+        self.assertEqual(console3, "")
+        with doc3:
+            dt3 = find("#three-dicts > dt", doc3)
+            assert dt3 is not None
+            self.assertEqual(
+                dt3.textContent(),
+                "delay,  of type double, defaulting to 0 (for EffectTiming, ThirdTiming); of type double (for OptionalEffectTiming)",
+            )
+
+        # Missing container in a multi-for list still reports a clear error naming the missing target.
+        bodyErr = """
+<xmp class=idl>
+dictionary EffectTiming {
+  double delay = 0;
+};
+</xmp>
+<dl dfn-type=dict-member dfn-for="EffectTiming, MissingDict">
+  <dt><dfn>delay</dfn></dt>
+  <dd>Missing second dictionary.</dd>
+</dl>
+"""
+        _, consoleErr = _preprocessSpec(bodyErr)
+        self.assertIn("Couldn't find target MissingDict/delay 'dict-member'.", consoleErr)
