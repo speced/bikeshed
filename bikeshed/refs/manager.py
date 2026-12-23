@@ -832,15 +832,27 @@ class ReferenceManager:
             # Otherwise
 
         if failure:
-            err = errorFromFailureCategory(
-                failure,
-                oldRefs,
-                linkType=linkType,
-                text=text,
-                linkFor=linkFor,
-                spec=spec,
-                status=status,
-            )
+            if failure == LinkFailure.Export and zeroRefsError(linkType):
+                err = self._reportUnexportedRefFailure(
+                    linkType=linkType,
+                    text=text,
+                    linkFor=linkFor,
+                    linkForHint=linkForHint,
+                    explicitFor=explicitFor,
+                    spec=spec,
+                    status=status,
+                    statusHint=statusHint,
+                )
+            else:
+                err = errorFromFailureCategory(
+                    failure,
+                    oldRefs,
+                    linkType=linkType,
+                    text=text,
+                    linkFor=linkFor,
+                    spec=spec,
+                    status=status,
+                )
             return CachedRef(ref=None, error=err)
 
         if len(refs) == 1:
@@ -864,6 +876,62 @@ class ReferenceManager:
             defaultRef=defaultRef,
         )
         return CachedRef(ref=defaultRef, error=err)
+
+    def _reportUnexportedRefFailure(
+        self,
+        *,
+        linkType: str,
+        text: str,
+        linkFor: str | list[str] | None,
+        linkForHint: str | None,
+        explicitFor: bool,
+        spec: str | None,
+        status: str | None,
+        statusHint: str | None,
+    ) -> str | None:
+        unexportedRefs, unexportedFailure, _ = self.foreignRefs.queryRefs(
+            text=text,
+            linkType=linkType,
+            spec=spec,
+            status=status,
+            statusHint=statusHint,
+            linkFor=linkFor,
+            linkForHint=linkForHint,
+            explicitFor=explicitFor,
+            export=None,
+            ignoreObsoletes=True,
+            latestOnly=False,
+            exact=False,
+        )
+        if unexportedFailure is not None:
+            return errorFromFailureCategory(
+                unexportedFailure,
+                [],
+                linkType=linkType,
+                text=text,
+                linkFor=linkFor,
+                spec=spec,
+                status=status,
+            )
+        hasCurrentSpecRef = self.vshortname is not None and any(r.spec == self.vshortname for r in unexportedRefs)
+        candidates = [r for r in unexportedRefs if r.spec != self.vshortname]
+        if not candidates:
+            return reportUnexportedRefs(
+                [],
+                linkType=linkType,
+                text=text,
+                linkFor=linkFor,
+                onlyCurrentSpec=hasCurrentSpecRef,
+            )
+        candidates = utils.filterOldVersions(candidates, status=status or statusHint)
+        sameSpecFamilyOnly = self.shortname is not None and all(r.shortname == self.shortname for r in candidates)
+        return reportUnexportedRefs(
+            simplifyPossibleRefs(candidates),
+            linkType=linkType,
+            text=text,
+            linkFor=linkFor,
+            sameSpecFamilyOnly=sameSpecFamilyOnly,
+        )
 
     def getBiblioRef(
         self,
@@ -1129,6 +1197,43 @@ def reportAmbiguousForlessLink(
     forlessRefText = "\n".join([refToText(ref) for ref in simplifyPossibleRefs(forlessRefs, alwaysShowFor=True)])
     msg = f"Ambiguous for-less link for '{text}', please see <https://speced.github.io/bikeshed/#ambi-for> for instructions:\nLocal references:\n{localRefText}\nfor-less references:\n{forlessRefText}"
     return msg
+
+
+def reportUnexportedRefs(
+    possibleRefs: t.Sequence[SimplifiedRef],
+    *,
+    linkType: str,
+    text: str,
+    linkFor: str | list[str] | None,
+    onlyCurrentSpec: bool = False,
+    sameSpecFamilyOnly: bool = False,
+) -> str:
+    forSuffix = f" with for='{linkFor}'" if linkFor else ""
+    if not possibleRefs:
+        if onlyCurrentSpec:
+            return (
+                f"No '{linkType}' refs found for '{text}'{forSuffix}.\n"
+                + "(A previously published version of this spec defined it, so it may have been renamed or removed locally.)"
+            )
+        return f"No '{linkType}' refs found for '{text}'{forSuffix} that are marked for export."
+
+    lines = sorted({refToText(r) for r in possibleRefs})
+    if sameSpecFamilyOnly:
+        return (
+            f"No '{linkType}' refs found for '{text}'{forSuffix} in this spec.\n"
+            + "Bikeshed doesn't automatically link to other levels of the same spec; "
+            + 'if you intended to link to one, add a spec="" attribute or insert one of these lines '
+            + "into a <pre class=link-defaults> block:\n"
+            + "\n".join(lines)
+        )
+    return (
+        f"No '{linkType}' refs found for '{text}'{forSuffix} that are marked for export.\n"
+        + "If this is meant to be a local term, define it in this spec (or check for a typo).\n"
+        + "If you want to link to one of these unexported definitions, ask the defining spec to export it, "
+        + 'or force-link to it via a spec="" attribute or by inserting one of these lines into a '
+        + "<pre class=link-defaults> block (see <https://speced.github.io/bikeshed/#link-unexported>):\n"
+        + "\n".join(lines)
+    )
 
 
 def zeroRefsError(linkType: str) -> bool:

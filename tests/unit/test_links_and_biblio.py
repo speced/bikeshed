@@ -269,6 +269,92 @@ spec:web-bluetooth
             self.assertEqual(a.get("data-link-type"), "permission")
             self.assertEqual(a.get("href"), "https://webbluetoothcg.github.io/web-bluetooth/#permissiondef-bluetooth")
 
+    def test_export_link_failure_guidance(self) -> None:
+        # Regression test for #1332: export failures diagnose the underlying cause and suggest
+        # copy-pasteable `<pre class=link-defaults>` lines instead of only naming specs.
+        # 1. Unexported foreign definitions (single target, multi-`for`, and latestOnly dedup).
+        _, console = _preprocessSpec(
+            "<p>[=process response=] [=fetch group=] [=relative length=]</p>",
+        )
+        self.assertIn("https://speced.github.io/bikeshed/#link-unexported", console)
+        self.assertIn("spec:fetch; type:dfn; text:process response", console)
+        self.assertIn("spec:fetch; type:dfn; for:/; text:fetch group", console)
+        self.assertIn("spec:fetch; type:dfn; for:environment settings object; text:fetch group", console)
+        self.assertIn("spec:css-values-4; type:dfn; text:relative length", console)
+        self.assertNotIn("spec:css-values-3; type:dfn; text:relative length", console)
+
+        # Pasting the suggested link-defaults line actually resolves the unexported ref.
+        docResolved, resolvedConsole = _preprocessSpec(
+            """
+<pre class=link-defaults>
+spec:fetch; type:dfn; text:process response
+</pre>
+<p id=ok>[=process response=]</p>
+""",
+        )
+        self.assertEqual(resolvedConsole, "")
+        with docResolved:
+            a = find("#ok a", docResolved)
+            assert a is not None
+            self.assertIn("fetch.spec.whatwg.org", a.get("href") or "")
+
+        # 2. Same spec family, different level (e.g. web-animations-2 referencing web-animations-1).
+        wa2Spec = """<pre class=metadata>
+Title: Web Animations 2 Test
+Group: test
+Shortname: web-animations
+Level: 2
+Status: ED
+ED: https://drafts.csswg.org/web-animations-2/
+Abstract: Test
+Editor: Example Editor
+Date: 1970-01-01
+</pre>
+<p>[=apply any pending playback rate=]</p>
+"""
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            docWa2 = Spec(
+                inputSource=InputSource.StringInputSource(wa2Spec, sourceName="<unit-test>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            )
+            docWa2.preprocess()
+        wa2Console = buf.getvalue()
+        self.assertIn("Bikeshed doesn't automatically link to other levels of the same spec", wa2Console)
+        self.assertIn("spec:web-animations-1; type:dfn; text:apply any pending playback rate", wa2Console)
+
+        # 3. Term only exists in a previously published copy of the current spec itself.
+        typedOmSpec = """<pre class=metadata>
+Title: Typed OM Test
+Group: test
+Shortname: css-typed-om
+Level: 1
+Status: ED
+ED: https://drafts.css-houdini.org/css-typed-om-1/
+Abstract: Test
+Editor: Example Editor
+Date: 1970-01-01
+</pre>
+<p>[=reify a color value=]</p>
+"""
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            docTypedOm = Spec(
+                inputSource=InputSource.StringInputSource(typedOmSpec, sourceName="<unit-test>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            )
+            docTypedOm.preprocess()
+        typedOmConsole = buf.getvalue()
+        self.assertIn("previously published version of this spec defined it", typedOmConsole)
+        self.assertNotIn("spec:css-typed-om-1", typedOmConsole)
+
+        # 4. Unexported refs exist for the term, but none match the requested `for`.
+        _, badForConsole = _preprocessSpec("<p>[=body/wait=]</p>")
+        self.assertIn("No 'dfn' refs found for 'wait' with for='['body']'.", badForConsole)
+        self.assertNotIn("background-sync", badForConsole)
+
     def test_remove_multiple_links_preserves_all_opaque_elements(self) -> None:
         body = """
 <dfn>widget</dfn>
