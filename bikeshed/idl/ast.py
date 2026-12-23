@@ -805,46 +805,20 @@ class Operation(Construct):
     def linkingTexts(self) -> list[str]:
         """
         Return all canonical linking texts for this operation.
-        The full linking text is "foo(bar, baz)"; beyond that, any optional
-        or variadic arguments can be omitted, constructors also include
+        The full linking text is "foo(bar, baz)"; beyond that, any trailing
+        optional or variadic arguments can be omitted, constructors also include
         the owning interface's name before each `constructor(...)` variant,
         and static operations append `static `-prefixed variants (or emit only
         those when `staticClashes` is set).
         """
-        args = self._arguments.arguments if self._arguments is not None else []
         methodName = t.cast(str, self._name)
-        isCtor = self.isConstructor
-        parentName = t.cast(str, self.parent.name) if isCtor and self.parent is not None else ""
-
-        texts: list[str]
-        if not args:
-            texts = [f"{parentName}()", "constructor()"] if isCtor else [f"{methodName}()"]
+        if self.isConstructor:
+            parentName = t.cast(str, self.parent.name) if self.parent is not None else ""
+            prefixes = [parentName, methodName]
         else:
-            # Valid WebIDL forbids required args after optional/variadic args (and anything after
-            # variadic), so truncating at every prefix `args[:i]` from `optStart` produces all valid
-            # call-arity variants, while the final full signature preserves the `...` variadic marker.
-            optStart: int | None = None
-            for i, arg in enumerate(args):
-                if arg.optional or arg.variadic:
-                    optStart = i
-                    break
-
-            fullArgStr = ", ".join(f"...{arg.name}" if arg.variadic else arg.name for arg in args if arg.name)
-            fullName = f"{methodName}({fullArgStr})"
-            if optStart is None:
-                texts = [f"{parentName}({fullArgStr})", fullName] if isCtor else [fullName]
-            else:
-                texts = []
-                prefixes = [methodName, parentName] if isCtor else [methodName]
-                for i in range(optStart, len(args)):
-                    argText = ", ".join(arg.name for arg in args[:i])
-                    for prefix in prefixes:
-                        texts.append(f"{prefix}({argText})")
-
-                texts.append(fullName)
-                if isCtor:
-                    texts.append(f"{parentName}({fullArgStr})")
-                texts.reverse()
+            prefixes = [methodName]
+        argTexts = self._arguments.argumentNames if self._arguments is not None else [""]
+        texts = [f"{prefix}({argText})" for argText in argTexts for prefix in prefixes]
 
         if self.isStatic:
             staticTexts = [f"static {text}" for text in texts]
