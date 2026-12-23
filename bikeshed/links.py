@@ -57,7 +57,7 @@ def fixIntraDocumentReferences(doc: t.SpecT) -> None:
     headingIDs = {
         el.attrs["id"]
         for el in h.findByClass(doc, "heading", ordered=False)
-        if el.attrs is not None and "id" in el.attrs
+        if el.attrs is not None and "id" in el.attrs and not h.isIgnoredHeading(el)
     }
     matches: list[t.ElementT] = []
     for el in h.findByTag(doc, "a", ordered=False):

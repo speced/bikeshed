@@ -6,7 +6,7 @@ from unittest import mock
 
 import requests
 
-from bikeshed import InputSource, Spec, h, retrieve
+from bikeshed import InputSource, Spec, h, outline, retrieve
 from bikeshed import messages as m
 from bikeshed.lint.brokenLinks import brokenLinks
 from tests.unit.dom_selectors import find, findAll
@@ -732,6 +732,140 @@ Linking to {{Foo/collide}}, {{Foo/bar(x)}}, and {{Foo/bar(y)}}.
         self.assertNotIn("'issue-", console)
         # Duplicate .example DOES emit a warning
         self.assertIn("'example-", console)
+
+
+class TestBlockquoteAndIgnoredElements(unittest.TestCase):
+    """Covers issue #1211: headings inside <blockquote> and inherited `ignore`."""
+
+    def test_blockquote_excludes_headings_but_keeps_dfns_and_issues(self) -> None:
+        body = """
+<h2 id="first">First Section</h2>
+
+<blockquote>
+  <h1>QUOTED TITLE</h1>
+  <h2>Quoted Section</h2>
+  <h5>Quoted Deep Heading</h5>
+  <h3 dfn>quoted heading dfn</h3>
+  <p>A monkeypatched <dfn>quoted term</dfn> referencing [=quoted term=].</p>
+  <p class="issue">Real issue in quote.</p>
+</blockquote>
+
+<h2 id="second">Second Section</h2>
+
+<p>Outside link to [=quoted term=].</p>
+"""
+        doc, console = _preprocessSpec(body)
+        with doc:
+            # Quoted headings must not trigger missing-ID warnings or heading-level-jump errors.
+            self.assertNotIn("Quoted Section", console)
+            self.assertNotIn("Quoted Deep Heading", console)
+            self.assertNotIn("Heading level jumps", console)
+
+            # Document <h1> stays intact; quoted <h1> is not promoted and doesn't get .allcaps.
+            h1s = h.findByTag(doc, "h1")
+            self.assertEqual(len(h1s), 2)
+            self.assertNotEqual(h1s[0].textContent().strip(), "QUOTED TITLE")
+            self.assertEqual(h1s[1].textContent().strip(), "QUOTED TITLE")
+            self.assertFalse(h1s[1].hasClass("allcaps"))
+
+            # Section numbering skips quoted headings completely.
+            first = h.idMap(doc)["first"]
+            second = h.idMap(doc)["second"]
+            self.assertEqual(first.get("data-level"), "1")
+            self.assertEqual(second.get("data-level"), "2")
+
+            bq = h.findFirstByTag(doc, "blockquote")
+            assert bq is not None
+            bqH2 = h.findFirstByTag(bq, "h2")
+            assert bqH2 is not None
+            self.assertFalse(bqH2.hasClass("heading"))
+            self.assertFalse(bqH2.hasClass("settled"))
+            self.assertIsNone(bqH2.get("data-level"))
+            self.assertIsNone(bqH2.get("id"))
+            self.assertIsNone(h.findFirstByClass(bqH2, "secno"))
+            self.assertIsNone(h.findFirstByClass(bqH2, "self-link"))
+
+            # Quoted heading is absent from ToC and outline.
+            toc = h.findFirstByClass(doc, "toc")
+            assert toc is not None
+            self.assertNotIn("Quoted Section", toc.textContent())
+            self.assertNotIn("Quoted Deep Heading", toc.textContent())
+            outlineTexts = [el.textContent().strip() for el in outline.collectHeadings(doc)]
+            self.assertFalse(any("Quoted" in txt or "QUOTED" in txt for txt in outlineTexts))
+
+            # Quoted heading-dfn is not registered, while plain <dfn> inside <blockquote> still is.
+            dfnIds = {el.get("id") for el in h.findDfns(doc)}
+            self.assertIn("quoted-term", dfnIds)
+            self.assertNotIn("quoted-heading-dfn", dfnIds)
+            quotedDfn = h.idMap(doc)["quoted-term"]
+            # Quoted <h2> must not shadow the enclosing section for relevantHeadings or link section names.
+            self.assertEqual(h.headingLevelOfElement(quotedDfn), "1")
+            bqLink = h.findFirstByTag(bq, "a")
+            assert bqLink is not None
+            self.assertEqual(bqLink.get("href"), "#quoted-term")
+            linkSections = h.collectLinksWithSectionNames(doc)
+            self.assertEqual(linkSections[bqLink], "1. First Section")
+
+            # Issues inside plain <blockquote> still get processed and indexed.
+            bqIssue = h.findFirstByClass(bq, "issue")
+            assert bqIssue is not None
+            self.assertIsNotNone(bqIssue.get("id"))
+            self.assertIn("issues-index", h.idMap(doc))
+
+    def test_ignore_inherits_to_dfns_headings_issues_examples_and_vars(self) -> None:
+        body = """
+<h2 id="intro">Intro</h2>
+
+<p>Define <dfn>real term</dfn>.</p>
+
+<blockquote ignore>
+  <p>Quoted <dfn>real term</dfn> and <dfn>ignored term</dfn>, with <var>loneVar</var>, linking [=real term=].</p>
+  <p class="issue">Ignored quoted issue.</p>
+  <div class="example">Ignored quoted example without ID.</div>
+</blockquote>
+
+<div ignore>
+  <h2>Ignored Heading</h2>
+  <p>Another <dfn>div ignored term</dfn>.</p>
+</div>
+
+<div algorithm>
+  To <dfn>do thing</dfn>:
+  <blockquote ignore><p>Old <dfn>old thing</dfn>.</p></blockquote>
+</div>
+
+<h2 id="after">After</h2>
+"""
+        doc, console = _preprocessSpec(body, extraMeta="Complain About: missing-example-ids yes")
+        with doc:
+            self.assertNotIn("Ignored Heading", console)
+            self.assertNotIn("loneVar", console)
+            self.assertNotIn("Example is missing an ID", console)
+            self.assertNotIn("too many <dfn>s", console)
+
+            dfnIds = {el.get("id") for el in h.findDfns(doc)}
+            self.assertEqual(dfnIds, {"real-term", "do-thing"})
+
+            # Ignored heading outside <blockquote> does not get numbered or added to ToC.
+            self.assertEqual(h.idMap(doc)["after"].get("data-level"), "2")
+            toc = h.findFirstByClass(doc, "toc")
+            assert toc is not None
+            self.assertNotIn("Ignored Heading", toc.textContent())
+
+            # Ignored issue/example don't get auto-IDs or create an Issues Index.
+            bq = h.findFirstByTag(doc, "blockquote")
+            assert bq is not None
+            bqIssue = h.findFirstByClass(bq, "issue")
+            bqExample = h.findFirstByClass(bq, "example")
+            assert bqIssue is not None and bqExample is not None
+            self.assertIsNone(bqIssue.get("id"))
+            self.assertIsNone(bqExample.get("id"))
+            self.assertNotIn("issues-index", h.idMap(doc))
+
+            # Autolinks inside <blockquote ignore> still resolve.
+            bqLink = h.findFirstByTag(bq, "a")
+            assert bqLink is not None
+            self.assertEqual(bqLink.get("href"), "#real-term")
 
 
 if __name__ == "__main__":

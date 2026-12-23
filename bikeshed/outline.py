@@ -58,7 +58,7 @@ def collectHeadings(
 ) -> list[t.ElementT]:
     if root is None:
         root = doc.body
-    found = list(root.iterElements(*h.HEADING_ELEMENTS))
+    found = [el for el in root.iterElements(*h.HEADING_ELEMENTS) if not h.isIgnoredHeading(el)]
     if headings is not None:
         headings.extend(found)
         return headings

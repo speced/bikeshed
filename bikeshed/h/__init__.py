@@ -37,6 +37,8 @@ from .dom import (
     idMap,
     innerHTML,
     isElement,
+    isIgnored,
+    isIgnoredHeading,
     isNormative,
     linkTextsFromElement,
     outerHTML,

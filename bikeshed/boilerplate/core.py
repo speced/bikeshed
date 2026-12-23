@@ -332,7 +332,7 @@ def addDarkmodeIndicators(doc: t.SpecT) -> None:
 
 def correctFrontMatter(doc: t.SpecT) -> None:
     """Replace the boilerplate `<h1>` when the author supplied a normative `<h1>` manually."""
-    h1s = [h1 for h1 in h.findByTag(doc, "h1") if h.isNormative(doc, h1)]
+    h1s = [h1 for h1 in h.findByTag(doc, "h1") if h.isNormative(doc, h1) and not h.isIgnoredHeading(h1)]
     if len(h1s) == 2:
         h1s[0].replaceWith(h1s[1])
 

@@ -26,7 +26,10 @@ def processHeadings(doc: t.SpecT, scope: t.Literal["doc", "all"] = "doc") -> Non
     for el in headings:
         el.addClass("settled")
     if scope == "all" and doc.doctype.group and doc.doctype.group.privSec:
-        checkPrivacySecurityHeadings(doc, h.findByClass(doc, "heading"))
+        checkPrivacySecurityHeadings(
+            doc,
+            [el for el in h.findByClass(doc, "heading") if not h.isIgnoredHeading(el)],
+        )
 
 
 def resetHeadings(headings: list[t.ElementT]) -> None:

@@ -13,7 +13,7 @@ def addImplicitAlgorithms(doc: t.SpecT) -> None:
     for el in h.findByAttr(doc, "data-algorithm"):
         if el.get("data-algorithm") != "" or el.tag in h.HEADING_ELEMENTS:
             continue
-        dfns = h.findByTag(el, "dfn")
+        dfns = [d for d in h.findByTag(el, "dfn") if not h.isIgnored(d)]
         if len(dfns) == 1:
             dfnName = h.firstLinkTextFromElement(dfns[0]) or ""
             el.set("data-algorithm", dfnName)
@@ -66,7 +66,7 @@ def checkVarHygiene(doc: t.SpecT) -> None:
     varCounts: defaultdict[tuple[str, str | None], list[t.ElementT]] = defaultdict(list)
     atLeastOneAlgo = False
     for el in h.findByTag(doc, "var"):
-        if el.bsIgnore:
+        if h.isIgnored(el):
             continue
         var = h.foldWhitespace(el.textContent()).strip()
         algo = algoName(el)

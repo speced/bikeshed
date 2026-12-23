@@ -19,13 +19,17 @@ class GitHubIssue(t.NamedTuple):
 def processIssuesAndExamples(doc: t.SpecT) -> None:
     # Add an auto-genned and stable-against-changes-elsewhere id to all issues and
     # examples, and link to remote issues if possible:
-    for el in h.findByClass(doc, doc.md.issueClass):
+    issueEls = [el for el in h.findByClass(doc, doc.md.issueClass) if not h.isIgnored(el)]
+    exampleEls = [el for el in h.findByClass(doc, "example") if not h.isIgnored(el)]
+    for el in issueEls:
         if not el.hasAttr("id"):
             el.set("id", h.safeID(doc, "issue-" + h.hashContents(el)))
-    for el in h.findByClass(doc, "example"):
+    for el in exampleEls:
         if not el.hasAttr("id"):
             el.set("id", h.safeID(doc, "example-" + h.hashContents(el)))
     for el in h.findByBs(doc, "bs-remote-issue-id"):
+        if h.isIgnored(el):
+            continue
         remoteIssueID = el.get("bs-remote-issue-id", "").strip()
         # Eventually need to support a way to trigger other repo url structures,
         # but defaulting to GH is fine for now.
@@ -67,7 +71,7 @@ def processIssuesAndExamples(doc: t.SpecT) -> None:
                 el.set("href", remoteIssueURL)
             else:
                 el.appendChild(" ", h.E.a({"href": remoteIssueURL}, text))
-    h.fixupIDs(doc, h.findByClass(doc, doc.md.issueClass, "example"))
+    h.fixupIDs(doc, [el for el in h.findByClass(doc, doc.md.issueClass, "example") if not h.isIgnored(el)])
 
 
 def inlineRemoteIssues(doc: t.SpecT) -> None:

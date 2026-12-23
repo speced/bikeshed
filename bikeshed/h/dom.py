@@ -242,30 +242,60 @@ _SECTION_HEADING_SET = frozenset(_SECTION_HEADING_TAGS)
 _DFN_TAG_SET = frozenset(("dfn", *_SECTION_HEADING_TAGS))
 
 
+def isIgnored(el: Element) -> bool:
+    """Return True if `el` or any of its ancestors has `bs-ignore` (`ignore`)."""
+    cur: Element | None = el
+    while cur is not None:
+        if cur.bsIgnore:
+            return True
+        cur = cur.parent
+    return False
+
+
+def isIgnoredHeading(el: Element) -> bool:
+    """Return True if a heading is inside a `<blockquote>` or has `bs-ignore` on itself or an ancestor."""
+    if el.bsIgnore:
+        return True
+    cur = el.parent
+    while cur is not None:
+        if cur._tag == "blockquote" or cur.bsIgnore:
+            return True
+        cur = cur.parent
+    return False
+
+
 def findHeadings(doc: t.SpecT) -> list[Element]:
     idx = doc.document.index
-    if idx is not None:
-        return idx.byTagsOrdered(*_SECTION_HEADING_TAGS)
-    return list(doc.document.iterElements(*_SECTION_HEADING_TAGS))
+    headings: t.Iterable[Element] = (
+        idx.byTagsOrdered(*_SECTION_HEADING_TAGS)
+        if idx is not None
+        else doc.document.iterElements(*_SECTION_HEADING_TAGS)
+    )
+    return [el for el in headings if not isIgnoredHeading(el)]
 
 
 def findDfns(context: t.SpecT | Element) -> list[Element]:
     """
-    Matches `config.dfnElementsSelector`:
+    Matches `config.dfnElementsSelector`, excluding elements inside an `[ignore]` subtree
+    and heading-dfns inside `<blockquote>`:
     `dfn:not([bs-ignore]), h2[data-dfn-type], h3[data-dfn-type], h4[data-dfn-type], h5[data-dfn-type], h6[data-dfn-type]`.
     """
     idx = _getIndex(context)
     if idx is not None:
         dfnBucket = idx.byTag.get("dfn")
         dfnTypeBucket = idx.byAttr.get("data-dfn-type")
-        headingDfns = [el for el in dfnTypeBucket if el._tag in _SECTION_HEADING_SET] if dfnTypeBucket else []
+        headingDfns = (
+            [el for el in dfnTypeBucket if el._tag in _SECTION_HEADING_SET and not isIgnoredHeading(el)]
+            if dfnTypeBucket
+            else []
+        )
         if not headingDfns:
             if not dfnBucket:
                 return []
-            return [el for el in idx.byTagOrdered("dfn") if not el.bsIgnore]
+            return [el for el in idx.byTagOrdered("dfn") if not isIgnored(el)]
         res: list[Element] = []
         if dfnBucket:
-            res.extend(el for el in dfnBucket if not el.bsIgnore)
+            res.extend(el for el in dfnBucket if not isIgnored(el))
         res.extend(headingDfns)
         return idx.sortInDocumentOrder(res)
     root = context if isinstance(context, Element) else context.document
@@ -273,9 +303,14 @@ def findDfns(context: t.SpecT | Element) -> list[Element]:
     for el in root.iterElements():
         tag = el._tag
         if tag == "dfn":
-            if not el.bsIgnore:
+            if not isIgnored(el):
                 res.append(el)
-        elif tag in _SECTION_HEADING_SET and el.attrs is not None and "data-dfn-type" in el.attrs:
+        elif (
+            tag in _SECTION_HEADING_SET
+            and el.attrs is not None
+            and "data-dfn-type" in el.attrs
+            and not isIgnoredHeading(el)
+        ):
             res.append(el)
     return res
 
@@ -286,12 +321,12 @@ def hasDfns(doc: t.SpecT) -> bool:
         dfnBucket = idx.byTag.get("dfn")
         if dfnBucket:
             for el in dfnBucket:
-                if not el.bsIgnore:
+                if not isIgnored(el):
                     return True
         dfnTypeBucket = idx.byAttr.get("data-dfn-type")
         if dfnTypeBucket:
             for el in dfnTypeBucket:
-                if el._tag in _SECTION_HEADING_SET:
+                if el._tag in _SECTION_HEADING_SET and not isIgnoredHeading(el):
                     return True
         return False
     return bool(findDfns(doc))
@@ -648,6 +683,8 @@ def relevantHeadings(startEl: t.ElementT, levels: list[int] | None = None) -> t.
     tagNames = ["h" + str(level) for level in levels]
     currentHeadingLevel = float("inf")
     for el in _scopingElements(startEl, tagNames):
+        if isIgnoredHeading(el):
+            continue
         tagLevel = int(el._tag[1])
         if tagLevel < currentHeadingLevel:
             yield el
@@ -683,7 +720,7 @@ def collectLinksWithSectionNames(
                 if not includeNestedLinks:
                     cur = cur._nextEl
                     continue
-            elif ctag in headingEls:
+            elif ctag in headingEls and not isIgnoredHeading(cur):
                 if cur.classes is not None and "no-ref" in cur.classes:
                     curName = None
                 elif collapseWhitespace:

@@ -113,6 +113,8 @@ def cleanupHTML(doc: t.SpecT) -> None:
 
     # If the <h1> contains only capital letters, add a class=allcaps for styling hook.
     for el in h.findByTag(doc, "h1", ordered=False):
+        if h.isIgnoredHeading(el):
+            continue
         for letter in el.textContent():
             if letter.isalpha() and letter.islower():
                 break
