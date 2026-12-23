@@ -615,6 +615,45 @@ class TestSectionLinks(unittest.TestCase):
         self.assertEqual(consoleObs.count("Obsolete biblio ref: [OLD-DOM] is replaced by [DOM]."), 1)
         self.assertEqual(consoleObs.count("Obsolete biblio ref: [OLD-RFC] is replaced by [rfc2119]."), 1)
 
+    def test_section_link_accepts_bang_prefix(self) -> None:
+        # Regression test for #1165: `[[!spec#section]]` (and multipage forms) silently accept
+        # the leading `!` prefix just like `[[spec#section]]`.
+        body = """
+<h2 id="local-sec">Local Section</h2>
+<p id=norm>[[!css-flexbox-1#intro]] and [[!css-flexbox-1#intro|custom text]]</p>
+<p id=multi>[[!html/browsers#browsers]]</p>
+<div class=note><p id=inform>[[!css-flexbox-1#intro]]</p></div>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertEqual(console, "")
+        with doc:
+            normLinks = findAll("#norm a", doc)
+            self.assertEqual(
+                [a.get("href") for a in normLinks],
+                ["https://drafts.csswg.org/css-flexbox-1/#intro"] * 2,
+            )
+            self.assertIn("Introduction", normLinks[0].textContent())
+            self.assertEqual(normLinks[1].textContent(), "custom text")
+
+            multiLink = find("#multi a", doc)
+            assert multiLink is not None
+            self.assertTrue((multiLink.get("href") or "").endswith("/browsers.html#browsers"))
+
+            informLink = find("#inform a", doc)
+            assert informLink is not None
+            self.assertEqual(informLink.get("href"), "https://drafts.csswg.org/css-flexbox-1/#intro")
+
+        # Page-only multipage form `[[!spec/page]]` also parses with the `!` prefix stripped.
+        pageEl = h.buildFragment(h.initialDocumentParse("[[!html/browsers]]", h.ParseConfig(biblio=True)))
+        span = h.findFirstByTag(pageEl, "span")
+        assert span is not None
+        self.assertEqual(span.get("bs-link-spec"), "html")
+        self.assertEqual(span.get("bs-spec-section"), "/browsers#")
+
+        # `!` without a spec name (`[[!#local-sec]]`) is not a valid section link.
+        _, badConsole = _preprocessSpec("<h2 id=local-sec>Local</h2>\n<p>[[!#local-sec]]</p>")
+        self.assertIn("Saw a [[ opening a biblio or section autolink", badConsole)
+
 
 if __name__ == "__main__":
     unittest.main()

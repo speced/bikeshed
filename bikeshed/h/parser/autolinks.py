@@ -30,7 +30,7 @@ _LINK_HTML_ESCAPE_RE = re.compile(r"&[\w\d#]+;")
 AUTOLINK_BIBLIO_RE = re.compile(r"(!?)([\w.+-]+)((?:\s+\w+)*)")
 AUTOLINK_SECTION_RE = re.compile(
     r"""
-    ([\w.+-]+)?                           # optional spec name
+    (?:!?([\w.+-]+))?                     # optional spec name (silently accepting a ! prefix)
     (?:
         ((?:\/[\w.+-]*)?(?:\#[\w.+-]+)) | # /page#heading
         (\/[\w.+-]+)                      # /page only
