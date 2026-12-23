@@ -372,6 +372,10 @@ def parseCommaSeparated(key: str, val: str, lineNum: str | int | None, *, report
     return [term.strip().lower() for term in val.split(",")]
 
 
+def parseIgnoredIdlCase(key: str, val: str, lineNum: str | int | None, *, reporter: m.MessagesState) -> list[str]:
+    return [term.lower() for term in config.splitForValues(val)]
+
+
 def parseIdList(key: str, val: str, lineNum: str | int | None, *, reporter: m.MessagesState) -> list[str]:
     terms = [term.strip() for term in val.split(",")]
     if terms and terms[-1] == "":

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .. import config, h, t
+from .. import messages as m
 from ..refs.ref import Ref
 
 
@@ -133,6 +134,52 @@ def resolveWebIDLBuiltin(
     return ref
 
 
+def _hasExactIdlOwner(doc: t.SpecT, ownerName: str) -> bool:
+    """Return True if `ownerName` matches an actual parsed IDL construct or member path in `doc.widl`."""
+    if not doc.hasWidl:
+        return False
+    if "/" not in ownerName:
+        return ownerName in doc.widl.symbolTable
+    return doc.widl.find(ownerName) is not None
+
+
+def _warnCaseMismatchedFor(
+    doc: t.SpecT,
+    linkTypes: t.AbstractSet[str],
+    unmatchedCandidates: list[tuple[str, list[Ref]]],
+    linkFors: t.Sequence[str],
+) -> None:
+    """Warn if an unmatched IDL construct had a prose `<dfn>` whose `for` differed only in capitalization."""
+    ignored = set(doc.md.ignoredIdlCase)
+    loweredFors = [(lf, lf.lower()) for lf in linkFors]
+    warnedEls: set[t.ElementT | None] = set()
+    for idlText, candidates in unmatchedCandidates:
+        idlTextLower = idlText.lower()
+        idlTextUnquotedLower = idlTextLower.strip('"')
+        for ref in candidates:
+            if ref.type not in linkTypes or not ref.for_ or ref.el in warnedEls:
+                continue
+            for linkFor, linkForLower in loweredFors:
+                if ignored and (
+                    linkForLower in ignored
+                    or f"{linkForLower}/{idlTextLower}" in ignored
+                    or f"{linkForLower}/{idlTextUnquotedLower}" in ignored
+                ):
+                    continue
+                for badFor in ref.for_:
+                    if badFor != linkFor and badFor.lower() == linkForLower and not _hasExactIdlOwner(doc, badFor):
+                        m.warn(
+                            f"The prose <dfn> for '{idlText}' uses for='{badFor}', which differs only in capitalization from the IDL definition's '{linkFor}'. "
+                            + "Because IDL names are case-sensitive, the IDL block defined a separate <dfn> instead of linking to this one. "
+                            + f"If this is intentional, silence this warning with `Ignored IDL Case: {linkFor}/{idlText}`.",
+                            el=ref.el,
+                        )
+                        warnedEls.add(ref.el)
+                        break
+                if ref.el in warnedEls:
+                    break
+
+
 def findLocalManualDfn(
     doc: t.SpecT,
     idlType: str,
@@ -198,18 +245,23 @@ def findLocalManualDfn(
         return bool(forlessRefs)
 
     lastText = ""
+    unmatchedCandidates: list[tuple[str, list[Ref]]] | None = None
     for idlText in linkingTexts:
         lastText = idlText
+        queryText = idlText if idlText.isascii() else h.unfixTypography(idlText)
+        if isLowercase:
+            queryText = queryText.lower()
+
         if idlType == "dfn":
             for linkFor in forsToCheck:
                 ref = fallbackGetRef(idlText, linkFor)
                 if ref:
                     return ref, idlText
+            if linkFors and (dfnCands := refsDict.get(queryText)):
+                if unmatchedCandidates is None:
+                    unmatchedCandidates = []
+                unmatchedCandidates.append((idlText, dfnCands))
             continue
-
-        queryText = idlText if idlText.isascii() else h.unfixTypography(idlText)
-        if isLowercase:
-            queryText = queryText.lower()
 
         directCandidates = refsDict.get(queryText)
         varCandidates: list[Ref] | None = None
@@ -244,6 +296,19 @@ def findLocalManualDfn(
                     if linkFor is None and matched[0].for_ and hasAmbiguousForlessForeign(queryText):
                         continue
                     return matched[0], idlText
+
+        if linkFors:
+            if directCandidates:
+                if unmatchedCandidates is None:
+                    unmatchedCandidates = []
+                unmatchedCandidates.append((idlText, directCandidates))
+            if varCandidates:
+                if unmatchedCandidates is None:
+                    unmatchedCandidates = []
+                unmatchedCandidates.append((idlText, varCandidates))
+
+    if unmatchedCandidates is not None:
+        _warnCaseMismatchedFor(doc, linkTypes, unmatchedCandidates, linkFors)
     return None, lastText
 
 

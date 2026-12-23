@@ -65,6 +65,7 @@ _KNOWN_METADATA: tuple[Metadata, ...] = (
     Metadata("Highlight Theme", "highlightTheme", MergeStrategy.VALUE, parsers.parseHighlightTheme),
     Metadata("Ignore Can I Use URL Failure", "ignoreCanIUseUrlFailure", MergeStrategy.LIST, parsers.parseLiteralList),
     Metadata("Ignore MDN Failure", "ignoreMDNFailure", MergeStrategy.LIST, parsers.parseIgnoreMdnFailure),
+    Metadata("Ignored IDL Case", "ignoredIdlCase", MergeStrategy.LIST, parsers.parseIgnoredIdlCase),
     Metadata("Ignored Terms", "ignoredTerms", MergeStrategy.LIST, parsers.parseCommaSeparated),
     Metadata("Ignored Vars", "ignoredVars", MergeStrategy.LIST, parsers.parseCommaSeparated),
     Metadata("Image Auto Size", "imgAutoSize", MergeStrategy.VALUE, parsers.parseBoolean),

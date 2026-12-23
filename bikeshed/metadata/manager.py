@@ -154,6 +154,7 @@ class MetadataManager:
         self.highlightTheme: str = "monokai"
         self.ignoreCanIUseUrlFailure: list[str] = []
         self.ignoreMDNFailure: list[str] = []
+        self.ignoredIdlCase: list[str] = []
         self.ignoredTerms: list[str] = []
         self.ignoredVars: list[str] = []
         self.implementationReport: str | None = None

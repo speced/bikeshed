@@ -763,6 +763,144 @@ dictionary SeqDict {
         ):
             self.assertNotIn(okName, out)
 
+    def test_idl_prose_dfn_case_mismatched_for_warns(self) -> None:
+        # Regression test for #2199: a prose `<dfn>` whose `for` differs only in capitalization
+        # from the IDL construct's `for` prevents IDL->prose hookup and must emit a warning.
+        bsText = """<pre class=metadata>
+Title: Case Mismatched For Test
+Group: test
+Shortname: case-for-test
+Level: 1
+Status: LS
+ED: http://example.com/case-for-test
+Abstract: Testing prose `for` capitalization mismatch warnings during IDL hookup.
+Editor: Example Editor
+Date: 1970-01-01
+</pre>
+
+<xmp class=idl>
+[Exposed=Window]
+interface StylePropertyMapReadOnly {
+  readonly attribute unsigned long size;
+  undefined getAll(DOMString prop);
+  stringifier attribute DOMString label;
+};
+
+enum SampleMode { "fast" };
+
+[Exposed=Window]
+interface DualCase {
+  readonly attribute long item;
+};
+[Exposed=Window]
+interface dualcase {
+  readonly attribute long item;
+};
+</xmp>
+
+<pre class=idl>
+[Exposed=Window]
+interface MergedBlock {
+  <b>readonly</b> attribute long mergedAttr;
+};
+</pre>
+
+The <dfn attribute for="StylePropertyMapReadonly">size</dfn> attribute.
+The <dfn method for="StylePropertyMapReadonly">getAll(prop)</dfn> method.
+The <dfn argument for="StylePropertyMapReadOnly/getall(prop)">prop</dfn> argument.
+The <dfn for="StylePropertyMapReadonly">stringification behavior</dfn> steps.
+The <dfn enum-value for="Samplemode">fast</dfn> mode.
+The <dfn attribute for="Mergedblock">mergedAttr</dfn> attribute.
+The <dfn attribute for="dualcase">item</dfn> attribute on the lowercase interface.
+"""
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="warning"):
+            doc = Spec(
+                inputSource=InputSource.StringInputSource(bsText, sourceName="<case-for-test>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            )
+            with doc:
+                doc.preprocess()
+                warnCount = m.getState().categoryCounts["warning"]
+                fatalCount = m.getState().categoryCounts["fatal"]
+        out = buf.getvalue()
+
+        # Exactly 6 case-mismatch warnings (plus dedup-ID warnings for the colliding IDs), 0 fatals.
+        self.assertEqual(fatalCount, 0)
+        self.assertGreaterEqual(warnCount, 6)
+        self.assertEqual(
+            out.count(
+                "The prose <dfn> for 'size' uses for='StylePropertyMapReadonly', "
+                + "which differs only in capitalization from the IDL definition's 'StylePropertyMapReadOnly'.",
+            ),
+            1,
+        )
+        self.assertEqual(
+            out.count(
+                "The prose <dfn> for 'getAll(prop)' uses for='StylePropertyMapReadonly', "
+                + "which differs only in capitalization from the IDL definition's 'StylePropertyMapReadOnly'.",
+            ),
+            1,
+        )
+        self.assertEqual(
+            out.count(
+                "The prose <dfn> for 'prop' uses for='StylePropertyMapReadOnly/getall(prop)', "
+                + "which differs only in capitalization from the IDL definition's 'StylePropertyMapReadOnly/getAll(prop)'.",
+            ),
+            1,
+        )
+        self.assertEqual(
+            out.count(
+                "The prose <dfn> for 'stringification behavior' uses for='StylePropertyMapReadonly', "
+                + "which differs only in capitalization from the IDL definition's 'StylePropertyMapReadOnly'.",
+            ),
+            1,
+        )
+        self.assertEqual(
+            out.count(
+                "The prose <dfn> for '\"fast\"' uses for='Samplemode', "
+                + "which differs only in capitalization from the IDL definition's 'SampleMode'.",
+            ),
+            1,
+        )
+        self.assertEqual(
+            out.count(
+                "The prose <dfn> for 'mergedAttr' uses for='Mergedblock', "
+                + "which differs only in capitalization from the IDL definition's 'MergedBlock'.",
+            ),
+            1,
+        )
+        # Distinct real lowercase interface `dualcase` must NOT trigger a false-positive warning for `DualCase`.
+        self.assertNotIn("uses for='dualcase'", out)
+
+        # `Ignored IDL Case` suppresses matching warnings (exact `for/member`, unquoted enum value,
+        # paren-containing method/arg `for`, or whole `for` construct) without hiding others.
+        suppressedText = bsText.replace(
+            "Date: 1970-01-01\n</pre>",
+            "Date: 1970-01-01\n"
+            + "Ignored IDL Case: StylePropertyMapReadOnly/size, StylePropertyMapReadOnly/getAll(prop)/prop, SampleMode/fast\n"
+            + "Ignored IDL Case: MergedBlock\n"
+            + "</pre>",
+        )
+        bufSup = io.StringIO()
+        with m.newMessageState(fh=bufSup, printMode="plain", dieOn="nothing", printOn="warning"):
+            docSup = Spec(
+                inputSource=InputSource.StringInputSource(suppressedText, sourceName="<case-for-suppressed>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            )
+            with docSup:
+                docSup.preprocess()
+        outSup = bufSup.getvalue()
+        self.assertNotIn("The prose <dfn> for 'size'", outSup)
+        self.assertNotIn("The prose <dfn> for 'prop'", outSup)
+        self.assertNotIn("The prose <dfn> for '\"fast\"'", outSup)
+        self.assertNotIn("The prose <dfn> for 'mergedAttr'", outSup)
+        # Unsuppressed entries still warn.
+        self.assertIn("The prose <dfn> for 'getAll(prop)'", outSup)
+        self.assertIn("The prose <dfn> for 'stringification behavior'", outSup)
+
 
 class TestIdlBuildersAndProductions(unittest.TestCase):
     def test_idl_builder_putforwards_legacywindowalias_deprecated_ctor_and_comments(self) -> None:
