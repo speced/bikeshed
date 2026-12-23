@@ -95,7 +95,7 @@ def fixIntraDocumentReferences(doc: t.SpecT) -> None:
                 )
                 continue
             text = content.textContent().strip()
-            if target.get("data-level") is not None:
+            if el.get("bs-section-display") != "title" and target.get("data-level") is not None:
                 text = f"§\u202f{target.get('data-level')} {text}"
             el.appendChild(text)
 
@@ -183,8 +183,17 @@ def fillInterDocumentReferenceFromWebRef(
     el.tag = "a"
     el.set("href", heading["url"])
     if el.isEmpty():
-        el.appendChild(h.E.cite("{spec}".format(**heading)))
-        el.appendChild(" §\u202f{number} {text}".format(**heading))
+        sectionDisplay = el.get("bs-section-display")
+        if sectionDisplay == "title":
+            el.appendChild(heading["text"])
+        elif sectionDisplay == "section":
+            if heading["number"]:
+                el.appendChild("§\u202f{number} {text}".format(**heading))
+            else:
+                el.appendChild("§\u202f{text}".format(**heading))
+        else:
+            el.appendChild(h.E.cite("{spec}".format(**heading)))
+            el.appendChild(" §\u202f{number} {text}".format(**heading))
     # Mark this as a used biblio ref
     if biblioRef is None:
         biblioRef = doc.refs.getBiblioRef(
@@ -223,7 +232,10 @@ def fillInterDocumentReferenceFromSpecref(
     el.set("href", biblioRef.url + section)
     if el.isEmpty():
         el.clearContents()
-        el.appendText(biblioRef.title + " §\u202f" + section[1:])
+        if el.get("bs-section-display") in ("section", "title"):
+            el.appendText("§\u202f" + section[1:])
+        else:
+            el.appendText(biblioRef.title + " §\u202f" + section[1:])
     # Mark this as a used biblio ref
     biblio.registerBiblioUsage(doc, biblioRef, el=el)
 

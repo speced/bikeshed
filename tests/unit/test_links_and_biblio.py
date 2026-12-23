@@ -654,6 +654,121 @@ class TestSectionLinks(unittest.TestCase):
         _, badConsole = _preprocessSpec("<h2 id=local-sec>Local</h2>\n<p>[[!#local-sec]]</p>")
         self.assertIn("Saw a [[ opening a biblio or section autolink", badConsole)
 
+    def test_section_link_display_modifiers(self) -> None:
+        # Regression test for #2570: `section` and `title` modifiers on local and cross-spec section links.
+        body = """
+<h2 id="local-sec">Local Section</h2>
+<h2 id="unnum" class="no-num">Unnumbered Heading</h2>
+
+<p id=local>
+[[#local-sec]]
+[[#local-sec section]]
+[[#local-sec title]]
+<a section data-section-display="title" href="#local-sec"></a>
+[[#local-sec title|custom local]]
+</p>
+<p id=local-unnum>[[#unnum]] [[#unnum section]] [[#unnum title]]</p>
+<p id=webref>
+[[css-flexbox-1#intro]]
+[[css-flexbox-1#intro section]]
+[[css-flexbox-1#intro title]]
+[[!css-flexbox-1#intro title]]
+[[css-flexbox-1#intro title|custom text]]
+</p>
+<p id=webref-unnum>[[css-flexbox-1#contents section]] [[css-flexbox-1#contents title]]</p>
+<p id=specref>
+[[SELECTORS4-20130502#data-model]]
+[[SELECTORS4-20130502#data-model section]]
+[[SELECTORS4-20130502#data-model title]]
+</p>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertEqual(console, "")
+        with doc:
+            localLinks = findAll("#local a", doc)
+            self.assertEqual(
+                [a.textContent() for a in localLinks],
+                [
+                    "§\u202f1 Local Section",
+                    "§\u202f1 Local Section",
+                    "Local Section",
+                    "Local Section",
+                    "custom local",
+                ],
+            )
+            self.assertEqual(
+                [a.textContent() for a in findAll("#local-unnum a", doc)],
+                ["Unnumbered Heading"] * 3,
+            )
+
+            webrefLinks = findAll("#webref a", doc)
+            self.assertEqual(
+                [a.get("href") for a in webrefLinks],
+                ["https://drafts.csswg.org/css-flexbox-1/#intro"] * 5,
+            )
+            self.assertEqual(
+                [a.textContent() for a in webrefLinks],
+                [
+                    "CSS Flexbox 1 §\u202f1 Introduction",
+                    "§\u202f1 Introduction",
+                    "Introduction",
+                    "Introduction",
+                    "custom text",
+                ],
+            )
+            self.assertIsNotNone(h.findFirstByTag(webrefLinks[0], "cite"))
+            self.assertIsNone(h.findFirstByTag(webrefLinks[1], "cite"))
+            self.assertIsNone(h.findFirstByTag(webrefLinks[2], "cite"))
+
+            webrefUnnumLinks = findAll("#webref-unnum a", doc)
+            self.assertEqual(
+                [a.textContent() for a in webrefUnnumLinks],
+                ["§\u202fTable of Contents", "Table of Contents"],
+            )
+
+            specrefLinks = findAll("#specref a", doc)
+            self.assertEqual(
+                [a.get("href") for a in specrefLinks],
+                ["https://www.w3.org/TR/2013/WD-selectors4-20130502/#data-model"] * 3,
+            )
+            self.assertEqual(
+                [a.textContent() for a in specrefLinks],
+                [
+                    "Selectors Level 4 §\u202fdata-model",
+                    "§\u202fdata-model",
+                    "§\u202fdata-model",
+                ],
+            )
+
+        # Page-only multipage form preserves the display modifier.
+        pageEl = h.buildFragment(h.initialDocumentParse("[[html/browsers title]]", h.ParseConfig(biblio=True)))
+        span = h.findFirstByTag(pageEl, "span")
+        assert span is not None
+        self.assertEqual(span.get("bs-link-spec"), "html")
+        self.assertEqual(span.get("bs-spec-section"), "/browsers#")
+        self.assertEqual(span.get("bs-section-display"), "title")
+
+        # Duplicate modifiers fail cleanly without a duplicate generic parse error.
+        _, dupConsole = _preprocessSpec(
+            "<h2 id=local-sec>Local</h2>\n<p>[[css-flexbox-1#intro section title]] [[#local-sec title title]]</p>",
+        )
+        self.assertIn("contains multiple section/title keywords", dupConsole)
+        self.assertNotIn("Saw a [[ opening a biblio or section autolink", dupConsole)
+
+        # Unknown modifiers emit a specific fatal error without a duplicate generic parse error.
+        _, unknownConsole = _preprocessSpec(
+            "<h2 id=local-sec>Local</h2>\n<p>[[css-flexbox-1#intro bogus]] [[#local-sec no-spec]]</p>",
+        )
+        self.assertIn(
+            "Section shorthand [[css-flexbox-1#intro bogus]] contains unknown modifier 'bogus'.",
+            unknownConsole,
+        )
+        self.assertIn(
+            "Section shorthand [[#local-sec no-spec]] contains unknown modifier 'no-spec'.",
+            unknownConsole,
+        )
+        self.assertNotIn("Saw a [[ opening a biblio or section autolink", unknownConsole)
+
 
 if __name__ == "__main__":
     unittest.main()

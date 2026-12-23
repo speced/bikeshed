@@ -35,6 +35,7 @@ AUTOLINK_SECTION_RE = re.compile(
         ((?:\/[\w.+-]*)?(?:\#[\w.+-]+)) | # /page#heading
         (\/[\w.+-]+)                      # /page only
     )
+    ((?:\s+[\w-]+)*)                      # optional modifiers
     """,
     re.X,
 )
@@ -641,26 +642,48 @@ def parseSectionInner(s: Stream, innerStart: int) -> ResultT[_BiblioSectionTarge
     if not match or not (s.chars.startswith("|", innerEnd) or s.chars.startswith("]]", innerEnd)):
         return Err(innerStart)
 
-    spec, section, justPage = match.groups()
+    def _failResult() -> OkT[_BiblioSectionTarget]:
+        failureStart = StartTag.fromElement(Element.newEmpty("span"), s, nodeStart, innerStart)
+        return Ok(_BiblioSectionTarget(failureStart, f"[[{match[0]}]]"), innerEnd)
+
+    spec, section, justPage, modifierSequence = match.groups()
+    sectionDisplay: str | None = None
+    if modifierSequence:
+        for modifier in modifierSequence.split():
+            if modifier in ("section", "title"):
+                if sectionDisplay is None:
+                    sectionDisplay = modifier
+                else:
+                    m.die(
+                        f"Section shorthand [[{match[0]}]] contains multiple section/title keywords. Please use only one.",
+                        lineNum=s.loc(nodeStart),
+                    )
+                    return _failResult()
+            else:
+                m.die(
+                    f"Section shorthand [[{match[0]}]] contains unknown modifier '{modifier}'. Valid modifiers are 'section' and 'title'.",
+                    lineNum=s.loc(nodeStart),
+                )
+                return _failResult()
+
     if spec is None:
         # local section link
         el = Element.newEmpty("a")
         el.attrs = {"href": section}
-        el.rareBs = {"bs-section": ""}
-        el.bsAutolinkSyntax = f"[[{match[0]}]]"
-        startTag = StartTag.fromElement(el, s, nodeStart, innerStart)
+        rareBs: dict[str, str] = {"bs-section": ""}
     elif justPage is not None:
         # foreign link, to an actual page from a multipage spec
         el = Element.newEmpty("span")
-        el.rareBs = {"bs-spec-section": justPage + "#", "bs-link-spec": spec}
-        el.bsAutolinkSyntax = f"[[{match[0]}]]"
-        startTag = StartTag.fromElement(el, s, nodeStart, innerStart)
+        rareBs = {"bs-spec-section": justPage + "#", "bs-link-spec": spec}
     else:
         # foreign link
         el = Element.newEmpty("span")
-        el.rareBs = {"bs-spec-section": section, "bs-link-spec": spec}
-        el.bsAutolinkSyntax = f"[[{match[0]}]]"
-        startTag = StartTag.fromElement(el, s, nodeStart, innerStart)
+        rareBs = {"bs-spec-section": section, "bs-link-spec": spec}
+    if sectionDisplay is not None:
+        rareBs["bs-section-display"] = sectionDisplay
+    el.rareBs = rareBs
+    el.bsAutolinkSyntax = f"[[{match[0]}]]"
+    startTag = StartTag.fromElement(el, s, nodeStart, innerStart)
     return Ok(_BiblioSectionTarget(startTag, ""), innerEnd)
 
 

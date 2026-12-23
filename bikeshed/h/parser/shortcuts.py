@@ -48,6 +48,7 @@ ATTR_SHORTCUTS = {
     "force": "bs-dfn-force",
     "section": "bs-section",
     "data-section": "bs-section",
+    "data-section-display": "bs-section-display",
     "attribute-info": "bs-attribute-info",
     "data-attribute-info": "bs-attribute-info",
     "dict-member-info": "bs-dict-member-info",
