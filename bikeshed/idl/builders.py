@@ -783,40 +783,14 @@ class IDLBuilder:
     def methodLinkingTexts(self, method: ast.Operation) -> list[str]:
         """
         Given a method-ish Construct, finds all possible linking texts.
-        The full linking text is "foo(bar, baz)"; beyond that, any optional
-        or variadic arguments can be omitted.
+        The full linking text is "foo(bar, baz)"; beyond that, any trailing
+        optional or variadic arguments can be omitted.
         """
-        args = method.arguments.arguments if method.arguments is not None else []
         methodName = t.cast(str, method.name)
-        isCtor = method.isConstructor
-        parentName = t.cast(str, method.parent.name) if isCtor and method.parent is not None else ""
-
-        if not args:
-            return [f"{parentName}()", "constructor()"] if isCtor else [f"{methodName}()"]
-
-        # Valid WebIDL forbids required args after optional/variadic args (and anything after
-        # variadic), so truncating at every prefix `args[:i]` from `optStart` produces all valid
-        # call-arity variants, while the final full signature preserves the `...` variadic marker.
-        optStart: int | None = None
-        for i, arg in enumerate(args):
-            if arg.optional or arg.variadic:
-                optStart = i
-                break
-
-        fullArgStr = ", ".join(f"...{arg.name}" if arg.variadic else arg.name for arg in args if arg.name)
-        fullName = f"{methodName}({fullArgStr})"
-        if optStart is None:
-            return [f"{parentName}({fullArgStr})", fullName] if isCtor else [fullName]
-
-        texts: list[str] = []
-        prefixes = [methodName, parentName] if isCtor else [methodName]
-        for i in range(optStart, len(args)):
-            argText = ", ".join(arg.name for arg in args[:i])
-            for prefix in prefixes:
-                texts.append(f"{prefix}({argText})")
-
-        texts.append(fullName)
-        if isCtor:
-            texts.append(f"{parentName}({fullArgStr})")
-        texts.reverse()
-        return texts
+        if method.isConstructor:
+            parentName = t.cast(str, method.parent.name) if method.parent is not None else ""
+            prefixes = [parentName, methodName]
+        else:
+            prefixes = [methodName]
+        argTexts = method.arguments.argumentNames if method.arguments is not None else [""]
+        return [f"{prefix}({argText})" for argText in argTexts for prefix in prefixes]
