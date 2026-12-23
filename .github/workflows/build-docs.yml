@@ -9,6 +9,7 @@ on:
 
 # Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -45,6 +46,23 @@ jobs:
         with:
           # Upload entire repository
           path: 'docs'
+      - name: Wait for Pages artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for attempt in $(seq 1 10); do
+            if count=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=github-pages" --jq '.total_count // 0'); then
+              if [[ "$count" =~ ^[0-9]+$ ]] && [ "$count" -ge 1 ]; then
+                echo "Artifact 'github-pages' is visible (attempt ${attempt})."
+                exit 0
+              fi
+            fi
+            echo "Waiting for artifact 'github-pages' to become visible (attempt ${attempt}/10)..."
+            if [ "$attempt" -lt 10 ]; then
+              sleep 2
+            fi
+          done
+          echo "::warning::Artifact 'github-pages' still not visible after polling; proceeding to deploy anyway."
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
