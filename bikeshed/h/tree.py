@@ -8,7 +8,7 @@ from .index import INDEXED_ATTRS, INDEXED_BS_ATTRS, DocumentIndex
 # All remaining low-frequency `bs-*` attributes live in `Element.rareBs`.
 # Invariants:
 # - None of these are in `INDEXED_BS_ATTRS` (so direct slot writes never bypass `DocumentIndex`).
-# - Boolean presence flags (`bs-deco`, `bs-ignore`, `bs-nohighlight`, `bs-silently-dedup`) discard
+# - Boolean presence flags (`bs-deco`, `bs-nohighlight`, `bs-silently-dedup`) discard
 #   attribute values on set and always return `""` from `.get()`.
 # - Adding/renaming an entry requires updating: `Element` slots/`__init__`/`newEmpty`/`get`/`set`/
 #   `_deleteAttr`/`hasAttr`/`hasAttrs`/`transferAttributes`/`clone`,
@@ -17,7 +17,6 @@ PROMOTED_BS_ATTRS: frozenset[str] = frozenset(
     {
         "bs-autolink-syntax",
         "bs-deco",
-        "bs-ignore",
         "bs-line-number",
         "bs-link-for",
         "bs-lt",
@@ -111,7 +110,6 @@ class Element:
         "attrs",
         "bsAutolinkSyntax",
         "bsDeco",
-        "bsIgnore",
         "bsLinkFor",
         "bsLt",
         "bsNohighlight",
@@ -137,7 +135,6 @@ class Element:
     bsSilentlyDedup: bool
     bsNohighlight: bool
     bsDeco: bool
-    bsIgnore: bool
     children: list[Element | str]
     parent: Element | None
     _firstChildEl: Element | None
@@ -161,7 +158,6 @@ class Element:
         self.bsSilentlyDedup = False
         self.bsNohighlight = False
         self.bsDeco = False
-        self.bsIgnore = False
         self.children = []
         self.parent = None
         self._firstChildEl = None
@@ -195,8 +191,6 @@ class Element:
                             self.bsSilentlyDedup = True
                         elif k == "bs-deco":
                             self.bsDeco = True
-                        elif k == "bs-ignore":
-                            self.bsIgnore = True
                         elif k == "bs-line-number":
                             self.lineNumber = v
                         elif k == "bs-parse-context":
@@ -232,7 +226,6 @@ class Element:
         el.bsSilentlyDedup = False
         el.bsNohighlight = False
         el.bsDeco = False
-        el.bsIgnore = False
         el.children = []
         el.parent = None
         el._firstChildEl = None
@@ -289,8 +282,6 @@ class Element:
                     return "" if self.bsSilentlyDedup else default
                 if name == "bs-deco":
                     return "" if self.bsDeco else default
-                if name == "bs-ignore":
-                    return "" if self.bsIgnore else default
                 if name == "bs-parse-context":
                     return self.parseContext if self.parseContext is not None else default
                 msg = f"Unhandled promoted bs-* attr: {name}"
@@ -337,8 +328,6 @@ class Element:
                     self.bsNohighlight = True
                 elif name == "bs-deco":
                     self.bsDeco = True
-                elif name == "bs-ignore":
-                    self.bsIgnore = True
                 elif name == "bs-line-number":
                     self.lineNumber = value
                 elif name == "bs-parse-context":
@@ -403,8 +392,6 @@ class Element:
                     self.bsNohighlight = False
                 elif name == "bs-deco":
                     self.bsDeco = False
-                elif name == "bs-ignore":
-                    self.bsIgnore = False
                 elif name == "bs-line-number":
                     self.lineNumber = None
                 elif name == "bs-parse-context":
@@ -465,8 +452,6 @@ class Element:
                     return self.bsAutolinkSyntax is not None
                 if name == "bs-deco":
                     return self.bsDeco
-                if name == "bs-ignore":
-                    return self.bsIgnore
                 if name == "bs-line-number":
                     return self.lineNumber is not None
                 if name == "bs-parse-context":
@@ -494,7 +479,6 @@ class Element:
             or self.bsSilentlyDedup
             or self.bsNohighlight
             or self.bsDeco
-            or self.bsIgnore
         )
 
     def transferAttributes(self, target: Element, *, mergeClass: bool = False) -> Element:
@@ -520,8 +504,6 @@ class Element:
             target.bsNohighlight = True
         if self.bsDeco:
             target.bsDeco = True
-        if self.bsIgnore:
-            target.bsIgnore = True
         if self.classes is not None:
             if mergeClass and target.classes is not None:
                 idx = target.index
@@ -1057,7 +1039,6 @@ class Element:
         newEl.bsSilentlyDedup = self.bsSilentlyDedup
         newEl.bsNohighlight = self.bsNohighlight
         newEl.bsDeco = self.bsDeco
-        newEl.bsIgnore = self.bsIgnore
         newEl.parent = None
         newEl._firstChildEl = None
         newEl._lastChildEl = None

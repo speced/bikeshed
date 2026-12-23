@@ -867,6 +867,38 @@ class TestBlockquoteAndIgnoredElements(unittest.TestCase):
             assert bqLink is not None
             self.assertEqual(bqLink.get("href"), "#real-term")
 
+    def test_is_ignored_indexed_mutations_and_detached(self) -> None:
+        leaf = h.E.var("x")
+        nested = h.E.dfn("y")
+        heading = h.E.h2("z")
+        wrap = h.E.div(nested, heading)
+        root = h.E.div(leaf, wrap)
+
+        # Detached tree (no DocumentIndex)
+        self.assertFalse(h.isIgnored(nested))
+        self.assertFalse(h.isIgnoredHeading(heading))
+        wrap.set("bs-ignore", "")
+        self.assertTrue(h.isIgnored(nested))
+        self.assertTrue(h.isIgnoredHeading(heading))
+        self.assertEqual(h.withoutIgnored(root, [leaf, nested]), [leaf])
+        wrap.removeAttr("bs-ignore")
+
+        # Indexed tree: empty, leaf-only, container, and removal back to empty
+        h.DocumentIndex(root)
+        items = [leaf, nested]
+        self.assertIs(h.withoutIgnored(root, items), items)
+        leaf.set("bs-ignore", "")
+        self.assertEqual(h.withoutIgnored(root, items), [nested])
+        self.assertFalse(h.isIgnoredHeading(heading))
+        wrap.set("bs-ignore", "")
+        self.assertEqual(h.withoutIgnored(root, items), [])
+        self.assertTrue(h.isIgnoredHeading(heading))
+        leaf.removeAttr("bs-ignore")
+        wrap.removeAttr("bs-ignore")
+        self.assertIs(h.withoutIgnored(root, items), items)
+        self.assertFalse(h.isIgnored(nested))
+        self.assertFalse(h.isIgnoredHeading(heading))
+
 
 if __name__ == "__main__":
     unittest.main()

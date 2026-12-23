@@ -105,8 +105,6 @@ def buildElementFromRawAttrs(
                 el.bsSilentlyDedup = True
             elif k == "bs-deco":
                 el.bsDeco = True
-            elif k == "bs-ignore":
-                el.bsIgnore = True
             elif k == "bs-parse-context":
                 el.parseContext = val
             else:
@@ -167,8 +165,6 @@ def sortAttrs(node: StartTag | SelfClosedTag, *, addLineInfo: bool = True) -> t.
         other["bs-autolink-syntax"] = el.bsAutolinkSyntax
     if el.bsDeco:
         other["bs-deco"] = ""
-    if el.bsIgnore:
-        other["bs-ignore"] = ""
     if el.bsLinkFor is not None:
         other["bs-link-for"] = el.bsLinkFor
     if el.bsLt is not None:

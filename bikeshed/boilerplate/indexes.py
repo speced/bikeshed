@@ -652,7 +652,7 @@ def addReferencesSection(doc: t.SpecT) -> None:
 
 def addIssuesSection(doc: t.SpecT) -> None:
     """Generate the Issues Index by cloning all issue blocks with back-links to their sections."""
-    issues = [el for el in h.findByClass(doc, doc.md.issueClass) if not h.isIgnored(el)]
+    issues = h.withoutIgnored(doc, h.findByClass(doc, doc.md.issueClass))
     if len(issues) == 0:
         return
     container = getFillContainer("issues-index", doc=doc, default=True)

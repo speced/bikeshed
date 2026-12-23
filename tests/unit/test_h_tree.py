@@ -16,7 +16,6 @@ from bikeshed.h.tree import PROMOTED_BS_ATTRS, Element
 BOOL_PROMOTED_BS_ATTRS: frozenset[str] = frozenset(
     {
         "bs-deco",
-        "bs-ignore",
         "bs-nohighlight",
         "bs-silently-dedup",
     },

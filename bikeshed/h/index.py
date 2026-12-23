@@ -34,6 +34,7 @@ INDEXED_BS_ATTRS: frozenset[str] = frozenset(
         "bs-dict-member-info",
         "bs-exclude-if",
         "bs-heading",
+        "bs-ignore",
         "bs-include-if",
         "bs-inline-github",
         "bs-opaque",

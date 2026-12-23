@@ -242,23 +242,67 @@ _SECTION_HEADING_SET = frozenset(_SECTION_HEADING_TAGS)
 _DFN_TAG_SET = frozenset(("dfn", *_SECTION_HEADING_TAGS))
 
 
-def isIgnored(el: Element) -> bool:
-    """Return True if `el` or any of its ancestors has `bs-ignore` (`ignore`)."""
+def _inIgnoredSubtree(el: Element, ignored: dict[Element, None]) -> bool:
     cur: Element | None = el
     while cur is not None:
-        if cur.bsIgnore:
+        if cur in ignored:
             return True
         cur = cur.parent
     return False
 
 
+def isIgnored(el: Element) -> bool:
+    """Return True if `el` or any of its ancestors has `bs-ignore` (`ignore`)."""
+    idx = el.index
+    if idx is not None:
+        ignored = idx.byBs.get("bs-ignore")
+        if not ignored:
+            return False
+        return _inIgnoredSubtree(el, ignored)
+    cur: Element | None = el
+    while cur is not None:
+        if cur.rareBs is not None and "bs-ignore" in cur.rareBs:
+            return True
+        cur = cur.parent
+    return False
+
+
+def withoutIgnored(context: t.SpecT | Element, els: list[Element]) -> list[Element]:
+    """Return `els` (from `context`'s document) excluding elements with `bs-ignore` on self or an ancestor."""
+    if not els:
+        return els
+    idx = context.index if isinstance(context, Element) else context.document.index
+    if idx is None:
+        return [el for el in els if not isIgnored(el)]
+    ignored = idx.byBs.get("bs-ignore")
+    if not ignored:
+        return els
+    if not any(e._firstChildEl is not None for e in ignored):
+        return [el for el in els if el not in ignored]
+    return [el for el in els if not _inIgnoredSubtree(el, ignored)]
+
+
 def isIgnoredHeading(el: Element) -> bool:
     """Return True if a heading is inside a `<blockquote>` or has `bs-ignore` on itself or an ancestor."""
-    if el.bsIgnore:
+    idx = el.index
+    if idx is not None:
+        ignored = idx.byBs.get("bs-ignore")
+        hasBq = bool(idx.byTag.get("blockquote"))
+        if not hasBq and not ignored:
+            return False
+        if ignored and el in ignored:
+            return True
+        cur = el.parent
+        while cur is not None:
+            if (hasBq and cur._tag == "blockquote") or (ignored is not None and cur in ignored):
+                return True
+            cur = cur.parent
+        return False
+    if el.rareBs is not None and "bs-ignore" in el.rareBs:
         return True
     cur = el.parent
     while cur is not None:
-        if cur._tag == "blockquote" or cur.bsIgnore:
+        if cur._tag == "blockquote" or (cur.rareBs is not None and "bs-ignore" in cur.rareBs):
             return True
         cur = cur.parent
     return False
@@ -266,12 +310,14 @@ def isIgnoredHeading(el: Element) -> bool:
 
 def findHeadings(doc: t.SpecT) -> list[Element]:
     idx = doc.document.index
-    headings: t.Iterable[Element] = (
-        idx.byTagsOrdered(*_SECTION_HEADING_TAGS)
-        if idx is not None
-        else doc.document.iterElements(*_SECTION_HEADING_TAGS)
-    )
-    return [el for el in headings if not isIgnoredHeading(el)]
+    if idx is not None:
+        headings = idx.byTagsOrdered(*_SECTION_HEADING_TAGS)
+        if not headings:
+            return headings
+        if not idx.byTag.get("blockquote"):
+            return withoutIgnored(doc, headings)
+        return [el for el in headings if not isIgnoredHeading(el)]
+    return [el for el in doc.document.iterElements(*_SECTION_HEADING_TAGS) if not isIgnoredHeading(el)]
 
 
 def findDfns(context: t.SpecT | Element) -> list[Element]:
@@ -292,10 +338,10 @@ def findDfns(context: t.SpecT | Element) -> list[Element]:
         if not headingDfns:
             if not dfnBucket:
                 return []
-            return [el for el in idx.byTagOrdered("dfn") if not isIgnored(el)]
+            return withoutIgnored(context, idx.byTagOrdered("dfn"))
         res: list[Element] = []
         if dfnBucket:
-            res.extend(el for el in dfnBucket if not isIgnored(el))
+            res.extend(withoutIgnored(context, list(dfnBucket)))
         res.extend(headingDfns)
         return idx.sortInDocumentOrder(res)
     root = context if isinstance(context, Element) else context.document
@@ -320,6 +366,8 @@ def hasDfns(doc: t.SpecT) -> bool:
     if idx is not None:
         dfnBucket = idx.byTag.get("dfn")
         if dfnBucket:
+            if not idx.byBs.get("bs-ignore"):
+                return True
             for el in dfnBucket:
                 if not isIgnored(el):
                     return True
@@ -498,8 +546,6 @@ def _allAttrItems(node: Element, *, includeBs: bool = True) -> list[tuple[str, s
             items.append(("bs-nohighlight", ""))
         if node.bsDeco:
             items.append(("bs-deco", ""))
-        if node.bsIgnore:
-            items.append(("bs-ignore", ""))
         if node.rareBs:
             items.extend(node.rareBs.items())
     items.sort()
