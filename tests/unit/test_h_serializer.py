@@ -221,6 +221,50 @@ class TestSerializer(unittest.TestCase):
         self.assertIn("<div>\n   <span>inline first</span>\n   <p>then block</p>\n  </div>", out)
         self.assertIn("<div>\n   lead only\n   <p>mid</p>\n   trail only\n  </div>", out)
 
+    def test_ins_del_inline_vs_block(self) -> None:
+        delEl = getattr(E, "del")
+        # Inline-like <ins>/<del> (containing only text/inline elements) must not insert surrounding newlines/spaces.
+        bqInline = E.blockquote(
+            "the user",
+            delEl(" and"),
+            E.ins(","),
+            " the browsing context",
+            E.ins(", and ", E.i("flag"), " set to true"),
+            ".",
+        )
+        # Empty and nested inline-like <ins>/<del> stay inline.
+        pNestedInline = E.p("a", E.ins(delEl("b")), E.ins(), "c")
+        # Block-like <ins>/<del> (direct block child, nested transparent block child, or block <math>) format as blocks.
+        divBlock = E.div(E.ins(E.p("added paragraph")), delEl(E.p("removed paragraph")))
+        divNestedBlock = E.div(E.ins(delEl(E.p("nested block"))))
+        divMathBlock = E.div("before", E.ins(E.math({"display": "block"}, E.mi("x"))), "after")
+        pMathInline = E.p("before", E.ins(E.math(E.mi("x"))), "after")
+        # Mixed text + block inside <ins> formats as a block.
+        divMixed = E.div("lead ", E.ins("head ", E.p("body")), " trail")
+        # Explicit Block Elements override forces block formatting even for inline-only <ins>.
+        pOverride = E.p("a", E.ins("b"), "c")
+
+        out = _serialize([bqInline, pNestedInline, divBlock, divNestedBlock, divMathBlock, pMathInline, divMixed])
+        self.assertIn(
+            "<blockquote>the user<del> and</del><ins>,</ins> the browsing context<ins>, and <i>flag</i> set to true</ins>.</blockquote>",
+            out,
+        )
+        self.assertIn("<p>a<ins><del>b</del></ins><ins></ins>c</p>", out)
+        self.assertIn(
+            "<div>\n   <ins>\n    <p>added paragraph</p>\n   </ins>\n   <del>\n    <p>removed paragraph</p>\n   </del>\n  </div>",
+            out,
+        )
+        self.assertIn("<div>\n   <ins>\n    <del>\n     <p>nested block</p>\n    </del>\n   </ins>\n  </div>", out)
+        self.assertIn(
+            '<div>\n   before\n   <ins>\n    <math display="block">\n     <mi>x</mi>\n    </math>\n   </ins>\n   after\n  </div>',
+            out,
+        )
+        self.assertIn("<p>before<ins><math><mi>x</mi></math></ins>after</p>", out)
+        self.assertIn("<div>\n   lead \n   <ins>\n    head \n    <p>body</p>\n   </ins>\n    trail\n  </div>", out)
+
+        outOverride = _serialize([pOverride], blockElements=["ins"])
+        self.assertIn("<p>\n   a\n   <ins>b</ins>\n   c\n  </p>", outOverride)
+
 
 if __name__ == "__main__":
     unittest.main()

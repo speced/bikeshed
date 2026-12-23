@@ -17,6 +17,7 @@ _KIND_OPAQUE: int = 3  # pre, etc. — whitespace preserved, children serialized
 _KIND_RAW: int = 4  # xmp, script, style — text not HTML-escaped
 _KIND_TITLE: int = 5  # <title> — raw if `bs-title-contents` bs-attr is present, else normal
 _KIND_MATH: int = 6  # <math> — inline by default, block if `display=block`
+_KIND_TRANSPARENT: int = 7  # <ins>, <del> — inline by default, block if containing a block child
 
 
 class _TagInfo(t.NamedTuple):
@@ -63,6 +64,7 @@ class Serializer:
             _TAG_INFO_CACHE[cacheKey] = tagInfo
         singleClassCache: dict[str, str] = {}
         multiClassCache: dict[str, str] = {}
+        transparentBlockCache: dict[int, bool] = {}
 
         def _getTagInfo(rawTag: str) -> _TagInfo:
             # Restore SVG camelCase lowercased by the HTML parser.
@@ -79,9 +81,13 @@ class Serializer:
                 kind = _KIND_WRAPPER
             elif tag == "math":
                 kind = _KIND_MATH
+            elif tag in ("ins", "del"):
+                kind = _KIND_TRANSPARENT
             else:
                 kind = _KIND_NORMAL
-            isBlock = (tag not in elements.INLINE_ELEMENTS and "-" not in tag) or tag in blockEls
+            isBlock = (
+                tag not in elements.INLINE_ELEMENTS and kind != _KIND_TRANSPARENT and "-" not in tag
+            ) or tag in blockEls
             openTag = "" if kind == _KIND_WRAPPER else f"<{tag}>"
             if kind in (_KIND_VOID, _KIND_WRAPPER) or rawTag in elements.ALWAYS_OMIT_END_TAG_ELEMENTS:
                 closeTag: str | None = ""
@@ -97,6 +103,30 @@ class Serializer:
             if el.attrs is None:
                 return False
             return el.attrs.get("display", "inline").lower() == "block"
+
+        def _isBlockTransparent(el: Element) -> bool:
+            elId = id(el)
+            cached = transparentBlockCache.get(elId)
+            if cached is not None:
+                return cached
+            for child in el.children:
+                if isinstance(child, str):
+                    continue
+                ctag = child._tag
+                try:
+                    cinfo = tagInfo[ctag]
+                except KeyError:
+                    cinfo = _getTagInfo(ctag)
+                cKind = cinfo.kind
+                if (
+                    cinfo.isBlock
+                    or (cKind == _KIND_MATH and _isBlockMath(child))
+                    or (cKind == _KIND_TRANSPARENT and _isBlockTransparent(child))
+                ):
+                    transparentBlockCache[elId] = True
+                    return True
+            transparentBlockCache[elId] = False
+            return False
 
         def _formatClasses(classes: set[str]) -> str:
             n = len(classes)
@@ -210,7 +240,7 @@ class Serializer:
             """Serialize `el` and its descendants inline without inserting pretty-print newlines or indentation."""
             tag, kind, _, openTag, _ = info
 
-            if kind in (_KIND_NORMAL, _KIND_OPAQUE, _KIND_MATH):
+            if kind in (_KIND_NORMAL, _KIND_OPAQUE, _KIND_MATH, _KIND_TRANSPARENT):
                 attrs = el.attrs
                 classes = el.classes
                 start = _startTag(tag, openTag, attrs, classes) if (attrs or classes is not None) else openTag
@@ -241,7 +271,7 @@ class Serializer:
                     except KeyError:
                         cinfo = _getTagInfo(ctag)
                     cTag, cKind, _, cOpenTag, cCloseTag = cinfo
-                    if cKind in (_KIND_NORMAL, _KIND_MATH):
+                    if cKind in (_KIND_NORMAL, _KIND_MATH, _KIND_TRANSPARENT):
                         cchildren = child.children
                         cn = len(cchildren)
                         if cn == 0:
@@ -341,7 +371,9 @@ class Serializer:
                 write(indent_str + start)
                 return ""
             if kind == _KIND_OPAQUE or (
-                kind in (_KIND_NORMAL, _KIND_MATH) and el.rareBs is not None and "bs-opaque" in el.rareBs
+                kind in (_KIND_NORMAL, _KIND_MATH, _KIND_TRANSPARENT)
+                and el.rareBs is not None
+                and "bs-opaque" in el.rareBs
             ):
                 _writeInline(el, info)
                 return ""
@@ -411,7 +443,11 @@ class Serializer:
                 except KeyError:
                     cinfo = _getTagInfo(ctag)
                 cTag, cKind, cIsBlock, cOpenTag, cCloseTag = cinfo
-                if not cIsBlock and not (cKind == _KIND_MATH and _isBlockMath(item)):
+                if not cIsBlock and (
+                    cKind < _KIND_MATH
+                    or (cKind == _KIND_MATH and not _isBlockMath(item))
+                    or (cKind == _KIND_TRANSPARENT and not _isBlockTransparent(item))
+                ):
                     # Inline child
                     if not inInlineRun:
                         if hasBlocks:
@@ -440,7 +476,7 @@ class Serializer:
                                 pendingText = None
                         inInlineRun = True
 
-                    if cKind in (_KIND_NORMAL, _KIND_MATH):
+                    if cKind in (_KIND_NORMAL, _KIND_MATH, _KIND_TRANSPARENT):
                         cchildren = item.children
                         cn = len(cchildren)
                         if cn == 0:
