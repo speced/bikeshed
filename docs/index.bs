@@ -58,18 +58,17 @@ If you are using custom boilerplates,
 or include files,
 you'll have to run Bikeshed yourself.
 
-### Via `pipx` ### {#install-pipx-run}
+<h3 id="install-uvx" oldids="install-pipx-run">Via `uvx`</h3>
 
 If you use Bikeshed infrequently,
-but have the prereqs for a local install
-(a recent Python 3, and `pipx`; see below),
-you can run an always-up-to-date Bikeshed locally as:
+but have `uv` installed (see below),
+you can run Bikeshed locally without a permanent install:
 
 ```bash
-pipx run bikeshed update && pipx run bikeshed
+uvx bikeshed update && uvx bikeshed
 
 # on subsequent invocations, just call:
-pipx run bikeshed
+uvx bikeshed
 ```
 
 This does not have the limitations of the web version;
@@ -79,101 +78,80 @@ and include files,
 or alternate run modes
 like <a href="#cli-watch">`bikeshed watch`</a>.
 
-Note: This actually creates a *temporary* local install,
-which automatically disappears after a few days.
+Note: `uvx` (shorthand for `uv tool run`) creates a *temporary* cached environment,
+downloading a compatible Python version automatically if needed.
 It does not add the `bikeshed` command to your PATH.
-However, it generally won't require manual upgrading;
-so long as it's been long enough for `pipx` to delete the cached version,
-it'll always grab the newest version of Bikeshed.
+To force `uvx` to pull the newest version of Bikeshed,
+run `uvx --upgrade bikeshed` (or `uvx bikeshed@latest`).
 
 Prereqs {#install-prereqs}
 --------------------------
 
 Bikeshed is a Python program,
-and getting Python working well in modern systems
-has a few (pretty easy) steps.
-(These might already all work for you!)
+and `uv` handles both Python installation and isolated environments for you automatically.
 
-### `python3` ### {#install-py3}
+<h3 id="install-uv" oldids="install-pipx">`uv`</h3>
+
+Installing Python packages globally is usually a bad (and sometimes insecure!) idea.
+They should instead be isolated into "virtual environments".
+This used to be tricky to set up (especially alongside managing Python versions),
+but `uv` makes it very simple
+and will automatically download a compatible Python 3.12+ version for Bikeshed if you don't already have one.
+
+To install `uv`,
+<a href="https://docs.astral.sh/uv/getting-started/installation/">see uv's installation instructions</a>;
+on macOS and Linux it's typically:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+and on Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+### `python3` (only if not using `uv`) ### {#install-py3}
+
+If you're using `uv` (recommended above),
+you can skip this section —
+`uv` automatically installs and manages a compatible Python version for Bikeshed.
 
 Bikeshed requires Python 3.12 or later.
 (It's currently tested up to 3.14.)
 
-To tell what version you have,
-run:
+If you prefer managing Python yourself,
+check what version you have with:
 
 ```bash
 python3 --version
 ```
 
 If it reports 3.12.0 or later, you're fine.
-
-If it's earlier, you'll need to update your local Python version.
-There are several ways to do so,
-but I recommend `pyenv`
-as a safe and easy method.
-
-<a href="https://github.com/pyenv/pyenv#installation">https://github.com/pyenv/pyenv#installation</a> gives instructions for installing pyenv on various environments.
-It also links to the auto-installer, which can make things even easier.
-Windows users have slightly different instructions,
-but it links to a windows fork as well.
-
-If you know your way around pyenv already,
-feel free to do what you're used to here.
-Otherwise, it's probably easiest to just set up 3.14.1 as your "default" Python:
-
-```bash
-pyenv versions
-```
-
-will list what versions exist, and then
-
-```bash
-pyenv global 3.14.1
-```
-
-will set 3.14.1 as your "global" version, used by default.
-(Substitute in whatever the name of the version you saw in `versions` was.)
-
-### `pipx` ### {#install-pipx}
-
-Installing packages globally is usually a bad (and sometimes insecure!) idea.
-They should instead be isolated into "virtual environments".
-This used to be a little tricky to set up,
-but now `pipx` makes it very simple.
-
-To install pipx,
-your system software distribution might already have it;
-for example, distributions using `apt` can run
-
-```bash
-sudo apt-get install pipx
-```
-
-If this is not the case for you,
-<a href="https://pypa.github.io/pipx/installation/">see pipx's install instructions</a>
-and do whatever it says.
+Otherwise, install a newer Python via `uv python install 3.14`,
+your system package manager,
+or <a href="https://github.com/pyenv/pyenv#installation">pyenv</a>.
 
 Installing Bikeshed Itself {#install-final}
 -------------------------------------------
 
 ### Installing For Normal Use ### {#install-normal}
 
-Assuming the prereqs (above) are satisfied,
+Assuming `uv` (above) is installed,
 installation is trivial:
 
 ```bash
-pipx install bikeshed
+uv tool install bikeshed
 ```
 
 When this is completed, Bikeshed should be installed,
 and the `bikeshed` command should work in your shell.
 
-Note: If this is your first time running `pipx`,
-you might get a message complaining about your PATH variable,
-and Bikeshed's attempt to update its data files will fail.
-If so, follow `pipx`'s instructions,
-then run `bikeshed update` again.
+Note: If this is your first time running `uv tool`,
+you might get a message noting that `uv`'s tool directory isn't on your PATH.
+If so, run `uv tool update-shell` and restart your shell,
+then run `bikeshed update`.
 
 After this, invoking Bikeshed is just:
 
@@ -185,7 +163,7 @@ bikeshed
 Remember to update Bikeshed regularly by running:
 
 ```bash
-pipx upgrade bikeshed
+uv tool upgrade bikeshed
 ```
 
 See [[#updating-bikeshed]] for more details.
@@ -204,16 +182,14 @@ so it usually shouldn't be necessary.
 #### OpenSSL warning on Macs #### {#openssl-warning}
 
 <div class=note>
-	If you're on a Mac,
+	If you're on a Mac and running with an older system-installed Python instead of `uv`'s managed Python,
 	you might see a warning about urllib3 not supporting LibreSSL,
 	looking something like:
 
 	`/python-path-here/site-packages/urllib3/__init__.py:35: NotOpenSSLWarning: urllib3 v2 only supports OpenSSL 1.1.1+, currently the 'ssl' module is compiled with 'LibreSSL 2.8.3'. See: https://github.com/urllib3/urllib3/issues/3020`
 
-	This is a known issue with old system-installed Python version on Macs.
-	To silence this, install Python 3.12 (or higher) with [Brew](https://brew.sh/) instead.
-	(Or install OpenSSL and regen your venv,
-	or a number of other ways suggested in the urllib3 issue thread.)
+	To silence this, install Bikeshed via `uv` (which bundles an OpenSSL-backed Python),
+	or install Python 3.12 (or higher) with [Brew](https://brew.sh/) instead.
 	However, it's likely fine to leave it alone,
 	if you can ignore the warning yourself.
 </div>
@@ -234,7 +210,7 @@ Then navigate to that folder
 (by default, it'll be a folder called "bikeshed"
 in the current folder you're in).
 
-The easiest way to run it in an isolated environment is with [`uv`](https://docs.astral.sh/uv/getting-started/installation/):
+Set up the isolated development environment with [`uv`](https://docs.astral.sh/uv/getting-started/installation/):
 
 ```bash
 uv sync
@@ -249,21 +225,14 @@ or expose it globally on your PATH with:
 uv tool install --editable .
 ```
 
-Alternatively, if you prefer managing your own virtual environment with `pip`,
-you can still run:
-
-```bash
-pip3 install -e .
-```
-
 Updating Bikeshed {#updating-bikeshed}
 --------------------------------------
 
-To update bikeshed to its latest version at any time,
+To update Bikeshed to its latest version at any time,
 just run:
 
 ```bash
-pipx upgrade bikeshed && bikeshed update
+uv tool upgrade bikeshed && bikeshed update
 ```
 
 This’ll pull the latest version of Bikeshed,
@@ -271,7 +240,8 @@ and ensure that you’re looking at the latest version of the data files,
 rather than whatever stale version is currently sitting in the repo.
 
 Note: If you did an "editable" install up above,
-to update it you just run the install command again
+to update it just `git pull` in your checkout,
+re-run `uv sync` (or `uv tool install --editable .` if installed as a global tool),
 and invoke `bikeshed update` afterwards.
 
 
@@ -469,11 +439,10 @@ Using CI Tools {#commit}
 To use bikeshed on [Travis CI](https://travis-ci.org/)'s github integration, you'll need the following `.travis.yml` commands:
 
 	```yaml
-	language: python
-	python:
-	  - "3.12"
 	install:
-	  - pip install bikeshed
+	  - curl -LsSf https://astral.sh/uv/install.sh | sh
+	  - export PATH="$HOME/.local/bin:$PATH"
+	  - uv tool install bikeshed
 	  - bikeshed update
 	script:
 	  # Invoke bikeshed here, at your own leisure. E.g.:
