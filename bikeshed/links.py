@@ -4,7 +4,7 @@ import re
 from collections import defaultdict
 from urllib import parse
 
-from . import biblio, config, dfnpanels, h, t
+from . import algorithms, biblio, config, dfnpanels, h, t
 from . import messages as m
 from .translate import _t
 from .unset import UNSET
@@ -52,6 +52,276 @@ def _assignPendingRefForIds(doc: t.SpecT, pendingRefForIds: list[_PendingRefId])
             el.set("id", baseId)
 
 
+_HTML_INT_RE = re.compile(r"^[ \t\n\f\r]*([+-]?[0-9]+)")
+
+
+def _isTableFigure(el: t.ElementT) -> bool:
+    return el.tag == "figure" and el.hasClass("table")
+
+
+def _isIssuesIndexContainer(el: t.ElementT) -> bool:
+    return el.get("bs-issues-index") is not None
+
+
+class _DocCounters:
+    """Lazily computed document counters matching `stylescript/counters.css` and `default/stylesheet.include`."""
+
+    def __init__(self, doc: t.SpecT) -> None:
+        self.doc = doc
+        self.issueClass = doc.md.issueClass
+        self._examples: dict[t.ElementT, int] | None = None
+        self._issues: dict[t.ElementT, int] | None = None
+        self._figures: dict[t.ElementT, int] | None = None
+        self._tables: dict[t.ElementT, int] | None = None
+
+    def exampleNumber(self, el: t.ElementT) -> int:
+        if self._examples is None:
+            # Include `.no-marker` and `bs-ignore` elements so numbering matches CSS `counter(example)`.
+            self._examples = {ex: i for i, ex in enumerate(h.findByClass(self.doc, "example"), start=1)}
+        return self._examples[el]
+
+    def issueNumber(self, el: t.ElementT) -> int:
+        if self._issues is None:
+            # Skip cloned issues inside the Issues Index, which establishes its own `counter-reset: issue`.
+            issues = (
+                iss for iss in h.findByClass(self.doc, self.issueClass) if not iss.hasAncestor(_isIssuesIndexContainer)
+            )
+            self._issues = {iss: i for i, iss in enumerate(issues, start=1)}
+        return self._issues[el]
+
+    def captionNumber(self, cap: t.ElementT) -> tuple[bool, int]:
+        """Return `(isTable, number)` for a `<figcaption>` element."""
+        if self._figures is None or self._tables is None:
+            figures: dict[t.ElementT, int] = {}
+            tables: dict[t.ElementT, int] = {}
+            figNum = 0
+            tableNum = 0
+            # Include legacy `.caption` because `default/stylesheet.include` increments `figure` on it too.
+            for node in h.findUnion(self.doc, tags=("figcaption",), classes=("caption",)):
+                if node.tag == "figcaption" and node.hasAncestor(_isTableFigure):
+                    tableNum += 1
+                    tables[node] = tableNum
+                else:
+                    figNum += 1
+                    if node.tag == "figcaption":
+                        figures[node] = figNum
+            self._figures = figures
+            self._tables = tables
+        if cap in self._tables:
+            return True, self._tables[cap]
+        return False, self._figures[cap]
+
+
+def _parseHtmlInt(raw: str | None) -> int | None:
+    if raw is None:
+        return None
+    match = _HTML_INT_RE.match(raw)
+    return int(match.group(1)) if match is not None else None
+
+
+def _liOrdinal(li: t.ElementT, ol: t.ElementT) -> int:
+    """Compute `li`'s ordinal value in `ol`, respecting `start`, `reversed`, and `li[value]`."""
+    lis = [child for child in ol.elementChildren() if child.tag == "li"]
+    isReversed = ol.hasAttr("reversed")
+    step = -1 if isReversed else 1
+    start = _parseHtmlInt(ol.get("start"))
+    ordinal = start if start is not None else (len(lis) if isReversed else 1)
+    for child in lis:
+        val = _parseHtmlInt(child.get("value"))
+        if val is not None:
+            ordinal = val
+        if child is li:
+            return ordinal
+        ordinal += step
+    return ordinal
+
+
+def _orderedListNumber(target: t.ElementT) -> str | None:
+    """Return the dotted decimal ordinal (e.g. `'7'` or `'6.3'`) for an `<ol> > <li>`, or `None`."""
+    if target.tag != "li" or target.parent is None or target.parent.tag != "ol":
+        return None
+    parts: list[str] = []
+    cur: t.ElementT | None = target
+    while cur is not None:
+        if cur is not target and cur.attrs is not None and "data-algorithm" in cur.attrs:
+            break
+        if cur.tag == "li" and cur.parent is not None and cur.parent.tag == "ol":
+            parts.append(str(_liOrdinal(cur, cur.parent)))
+        cur = cur.parent
+    parts.reverse()
+    return ".".join(parts)
+
+
+def _directFigcaption(fig: t.ElementT) -> t.ElementT | None:
+    return next((child for child in fig.elementChildren() if child.tag == "figcaption"), None)
+
+
+def _firstContentElement(el: t.ElementT) -> t.ElementT | None:
+    """Return `el`'s first child element if no non-whitespace text precedes it, skipping injected anchors."""
+    for child in el.children:
+        if isinstance(child, str):
+            if child.strip():
+                return None
+            continue
+        if child.hasClass("self-link") or child.hasClass("bs-old-id"):
+            continue
+        return child
+    return None
+
+
+def _listItemTitle(li: t.ElementT) -> str | None:
+    """Return the title text of an `<li>` whose content starts with `<b>` or `<strong>` (optionally in a `<p>`)."""
+    first = _firstContentElement(li)
+    if first is not None and first.tag == "p":
+        first = _firstContentElement(first)
+    if first is None or first.tag not in ("b", "strong"):
+        return None
+    title = h.foldWhitespace(first.textContent()).strip()
+    if title.endswith(":") or (title.endswith(".") and not title.endswith("..")):
+        title = title[:-1].rstrip()
+    return title or None
+
+
+def _enclosingTableFigure(el: t.ElementT) -> t.ElementT | None:
+    cur = el.parent
+    while cur is not None:
+        if cur.tag == "figure":
+            return cur if cur.hasClass("table") else None
+        cur = cur.parent
+    return None
+
+
+def _isLocalSectionTarget(target: t.ElementT, issueClass: str) -> bool:
+    """Return whether a non-heading element is a valid target for a local `[[#id]]` / `<a section>` link."""
+    if h.isIgnored(target):
+        return False
+    tag = target.tag
+    if tag in ("li", "figure", "figcaption"):
+        return True
+    if tag == "table" and _enclosingTableFigure(target) is not None:
+        return True
+    return target.hasClass("example") or target.hasClass(issueClass)
+
+
+def _generateCaptionLinkText(
+    el: t.ElementT,
+    cap: t.ElementT,
+    targetID: str,
+    *,
+    display: str | None,
+    counters: _DocCounters,
+) -> str | None:
+    if display == "title":
+        title = h.foldWhitespace(cap.textContent()).strip()
+        if not title:
+            m.die(f"Section link to #{targetID} used the 'title' modifier, but its <figcaption> is empty.", el=el)
+            return None
+        return title
+    if cap.hasClass("no-marker"):
+        m.die(
+            f"Tried to generate text for a link to #{targetID}, but its <figcaption> has 'no-marker'"
+            + " and doesn't display a number. Give the link explicit text instead.",
+            el=el,
+        )
+        return None
+    isTable, num = counters.captionNumber(cap)
+    return _t("Table {num}").format(num=num) if isTable else _t("Figure {num}").format(num=num)
+
+
+def _generateLocalLinkText(
+    el: t.ElementT,
+    target: t.ElementT,
+    targetID: str,
+    *,
+    isHeading: bool,
+    counters: _DocCounters,
+) -> str | None:
+    """Generate link text for an empty local `<a href="#...">`, or emit a fatal error and return `None`."""
+    display = el.get("bs-section-display")
+    if isHeading:
+        # TODO Allow this to respect "safe" markup (<sup>, etc) in the title
+        content = h.findFirstByClass(target, "content")
+        if content is None:
+            m.die("Tried to generate text for a section link, but the target isn't a heading.", el=el)
+            return None
+        text = content.textContent().strip()
+        if display != "title" and target.get("data-level") is not None:
+            text = f"§\u202f{target.get('data-level')} {text}"
+        return text
+
+    tag = target.tag
+    if tag == "li":
+        if display == "title":
+            title = _listItemTitle(target)
+            if title is None:
+                m.die(
+                    f"Section link to #{targetID} used the 'title' modifier,"
+                    + " but the <li> doesn't start with a non-empty <b> or <strong>.",
+                    el=el,
+                )
+                return None
+            return title
+        num = _orderedListNumber(target)
+        if num is None:
+            m.die(
+                f"Tried to generate text for a link to #{targetID}, but the <li> isn't in an <ol>"
+                + " (so it isn't numbered). Give the link explicit text instead.",
+                el=el,
+            )
+            return None
+        if algorithms.nearestAlgo(target) is not None:
+            return _t("step {num}").format(num=num)
+        return _t("item {num}").format(num=num)
+
+    if tag == "figcaption":
+        return _generateCaptionLinkText(el, target, targetID, display=display, counters=counters)
+    if tag == "figure":
+        cap = _directFigcaption(target)
+        if cap is not None:
+            return _generateCaptionLinkText(el, cap, targetID, display=display, counters=counters)
+        if not (target.hasClass("example") or target.hasClass(counters.issueClass)):
+            m.die(
+                f"Tried to generate text for a link to #{targetID}, but the <figure> has no <figcaption>"
+                + " (so it isn't numbered). Give the link explicit text instead.",
+                el=el,
+            )
+            return None
+    elif tag == "table" and (tableFig := _enclosingTableFigure(target)) is not None:
+        cap = _directFigcaption(tableFig)
+        if cap is not None:
+            return _generateCaptionLinkText(el, cap, targetID, display=display, counters=counters)
+        m.die(
+            f"Tried to generate text for a link to #{targetID}, but its enclosing <figure class=table>"
+            + " has no <figcaption> (so it isn't numbered). Give the link explicit text instead.",
+            el=el,
+        )
+        return None
+
+    isExample = target.hasClass("example")
+    if isExample or target.hasClass(counters.issueClass):
+        if display == "title":
+            kind = "examples" if isExample else "issues"
+            m.die(f"Section link to #{targetID} used the 'title' modifier, but {kind} don't have a title.", el=el)
+            return None
+        if target.hasClass("no-marker"):
+            m.die(
+                f"Tried to generate text for a link to #{targetID}, but it has 'no-marker'"
+                + " and doesn't display a number. Give the link explicit text instead.",
+                el=el,
+            )
+            return None
+        if isExample:
+            return _t("Example {num}").format(num=counters.exampleNumber(target))
+        return _t("Issue {num}").format(num=counters.issueNumber(target))
+
+    m.die(
+        "Tried to generate text for a section link, but the target isn't a heading,"
+        + " ordered list item, example, issue, figure, or table.",
+        el=el,
+    )
+    return None
+
+
 def fixIntraDocumentReferences(doc: t.SpecT) -> None:
     ids = h.idMap(doc)
     headingIDs = {
@@ -74,30 +344,27 @@ def fixIntraDocumentReferences(doc: t.SpecT) -> None:
         ):
             continue
         matches.append(el)
+    counters = _DocCounters(doc)
     for el in h.sortInDocumentOrder(matches):
         assert el.attrs is not None
         href = el.attrs["href"]
         targetID = parse.unquote(href[1:])
-        if el.get("bs-section") is not None and targetID not in headingIDs:
+        target = ids.get(targetID)
+        isSectionLink = el.get("bs-section") is not None
+        if target is None:
+            if isSectionLink:
+                m.die(f"Couldn't find target document section {targetID}.", el=el)
+            else:
+                m.die(f"Couldn't find target anchor {targetID}.", el=el)
+            continue
+        isHeading = targetID in headingIDs
+        if isSectionLink and not isHeading and not _isLocalSectionTarget(target, doc.md.issueClass):
             m.die(f"Couldn't find target document section {targetID}.", el=el)
             continue
-        if targetID not in ids:
-            m.die(f"Couldn't find target anchor {targetID}.", el=el)
-            continue
         if el.isEmpty():
-            # TODO Allow this to respect "safe" markup (<sup>, etc) in the title
-            target = ids[targetID]
-            content = h.findFirstByClass(target, "content")
-            if content is None:
-                m.die(
-                    "Tried to generate text for a section link, but the target isn't a heading.",
-                    el=el,
-                )
-                continue
-            text = content.textContent().strip()
-            if el.get("bs-section-display") != "title" and target.get("data-level") is not None:
-                text = f"§\u202f{target.get('data-level')} {text}"
-            el.appendChild(text)
+            text = _generateLocalLinkText(el, target, targetID, isHeading=isHeading, counters=counters)
+            if text is not None:
+                el.appendChild(text)
 
 
 def fixInterDocumentReferences(doc: t.SpecT) -> None:

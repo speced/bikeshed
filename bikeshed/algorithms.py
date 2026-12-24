@@ -32,27 +32,27 @@ def addImplicitAlgorithms(doc: t.SpecT) -> None:
             )
 
 
+def nearestAlgo(el: t.ElementT) -> t.ElementT | None:
+    """Find the nearest algorithm container: an ancestor with `[data-algorithm]`, or the nearest heading with one."""
+    cur: t.ElementT | None = el
+    while cur is not None:
+        if cur.attrs is not None and "data-algorithm" in cur.attrs:
+            return cur
+        cur = cur.parent
+    for heading in h.relevantHeadings(el):
+        if heading.attrs is not None and "data-algorithm" in heading.attrs:
+            return heading
+        break
+    return None
+
+
 def checkVarHygiene(doc: t.SpecT) -> None:
     hasAlgorithms = bool(h.findByAttr(doc, "data-algorithm", ordered=False))
 
-    def nearestAlgo(el: t.ElementT) -> t.ElementT | None:
-        # Find the nearest "algorithm" container,
-        # either an ancestor with [algorithm] or the nearest heading with same.
-        if not hasAlgorithms:
-            return None
-        cur: t.ElementT | None = el
-        while cur is not None:
-            if cur.attrs is not None and "data-algorithm" in cur.attrs:
-                return cur
-            cur = cur.parent
-        for heading in h.relevantHeadings(el):
-            if heading.attrs is not None and "data-algorithm" in heading.attrs:
-                return heading
-            break
-        return None
-
     def algoName(el: t.ElementT) -> str | None:
         # Finds a uniquified algorithm name from an algo container
+        if not hasAlgorithms:
+            return None
         algo = nearestAlgo(el)
         if algo is None:
             return None

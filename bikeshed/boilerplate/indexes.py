@@ -665,7 +665,7 @@ def addIssuesSection(doc: t.SpecT) -> None:
             _t("Issues Index"),
         ),
     )
-    container = container.appendChild(h.E.div({"style": "counter-reset:issue"}))
+    container = container.appendChild(h.E.div({"style": "counter-reset:issue", "bs-issues-index": ""}))
     for issue in issues:
         el = issue.copy()
         if el.tag not in ("pre", "xmp"):

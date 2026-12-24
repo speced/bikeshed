@@ -889,6 +889,256 @@ class TestSectionLinks(unittest.TestCase):
         )
         self.assertNotIn("Saw a [[ opening a biblio or section autolink", unknownConsole)
 
+    def test_local_section_links_extended_targets(self) -> None:
+        # Issue #796: local section links to list items, examples, issues, figures, and figure.table tables.
+        body = """
+<div data-fill-with="issues-index"></div>
+
+<div algorithm="first-algo">
+  <ol start="5">
+    <li id="s5">five</li>
+    <li>six
+      <ol>
+        <li>a</li>
+        <li value="3" id="s6-3">b</li>
+        <li id="s6-4">c</li>
+      </ol>
+      <dl class="switch">
+        <dt>case</dt>
+        <dd><ol><li id="s6-1">d</li></ol></dd>
+      </dl>
+    </li>
+  </ol>
+  <ol reversed>
+    <li id="r3">three</li>
+    <li value="10" id="r10">ten</li>
+    <li id="r9">nine</li>
+  </ol>
+</div>
+
+<h2 id="algo-h" algorithm>Heading Algo</h2>
+<ol>
+  <li id="hs1">one</li>
+</ol>
+
+<h2 id="plain-h">Plain Section</h2>
+<ol>
+  <li id="i1">one</li>
+  <li>two
+    <ol><li id="i2-1">sub</li></ol>
+    <div algorithm="nested-div-algo"><ol><li id="nd1">inner</li></ol></div>
+    <ol algorithm="nested-ol-algo"><li id="no1">inner</li></ol>
+  </li>
+</ol>
+
+1. {#md-item} Markdown item
+
+<ul><li id="ul-li">bullet</li></ul>
+
+<div class="example" id="ex1">one</div>
+<div class="example" id="ex-heading" heading="Custom">two (no-marker)</div>
+<div class="example" id="ex-ignored" ignore>three (ignored)</div>
+<div class="invalid example" id="ex4">four</div>
+<figure class="example" id="ex5">five (no figcaption)</figure>
+
+<div class="issue" id="iss1">one</div>
+<div class="issue no-marker" id="iss-nm">two</div>
+<div class="issue" id="iss3">three</div>
+
+<figure id="fig-nocap"><p>no caption</p></figure>
+<figure id="fig1"><p>img</p><figcaption>First
+  figure   caption</figcaption></figure>
+<div class="figure"><p class="caption">legacy</p></div>
+<figure class="table" id="tbl-fig1">
+  <table id="tbl1"><tr><td>a</td></tr></table>
+  <figcaption id="tbl-cap1">First table</figcaption>
+</figure>
+<figure><p>img</p><figcaption id="fig-cap3">Third figure</figcaption></figure>
+<figure id="fig-nm"><figcaption class="no-marker">Unmarked caption</figcaption></figure>
+<figure id="fig5"><figcaption>Fifth figure</figcaption></figure>
+
+<p id="steps">
+[[#s5]] [[#s6-3]] [[#s6-4]] [[#s6-1]] [[#r3]] [[#r10]] [[#r9]]
+[[#hs1]] [[#i1]] [[#i2-1]] [[#nd1]] [[#no1]] [[#md-item]] [[#s5 section]]
+</p>
+<p id="boxes">
+[[#ex1]] <a section href="#ex4"></a> <a href="#ex5"></a>
+[[#iss1]] [[#iss3]]
+</p>
+<p id="figs">
+[[#fig1]] [[#fig1 title]] [[#tbl-fig1]] [[#tbl1]] [[#tbl-cap1]] [[#tbl1 title]]
+[[#fig-cap3]] [[#fig-nm title]] [[#fig5]]
+</p>
+<p id="custom">
+[[#ul-li|that bullet]] [[#fig-nocap|that picture]] [[#ex-heading|custom ex]] [[#iss-nm|custom issue]]
+</p>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertEqual(console, "")
+        with doc:
+            self.assertEqual(
+                [a.textContent() for a in findAll("#steps a", doc)],
+                [
+                    "step 5",
+                    "step 6.3",
+                    "step 6.4",
+                    "step 6.1",
+                    "step 3",
+                    "step 10",
+                    "step 9",
+                    "step 1",
+                    "item 1",
+                    "item 2.1",
+                    "step 1",
+                    "step 1",
+                    "item 1",
+                    "step 5",
+                ],
+            )
+            self.assertEqual(
+                [a.textContent() for a in findAll("#boxes a", doc)],
+                ["Example 1", "Example 4", "Example 5", "Issue 1", "Issue 3"],
+            )
+            self.assertEqual(
+                [a.textContent() for a in findAll("#figs a", doc)],
+                [
+                    "Figure 1",
+                    "First figure caption",
+                    "Table 1",
+                    "Table 1",
+                    "Table 1",
+                    "First table",
+                    "Figure 3",
+                    "Unmarked caption",
+                    "Figure 5",
+                ],
+            )
+            self.assertEqual(
+                [a.textContent() for a in findAll("#custom a", doc)],
+                ["that bullet", "that picture", "custom ex", "custom issue"],
+            )
+            self.assertNotIn("bs-issues-index", h.outerHTML(doc.body, literal=True))
+
+        # Custom Issue Class is respected.
+        customDoc, customConsole = _preprocessSpec(
+            '<div class="todo" id="t1">x</div>\n<p id="r">[[#t1]]</p>',
+            extraMeta="Issue Class: todo",
+        )
+        self.assertEqual(customConsole, "")
+        with customDoc:
+            self.assertEqual([a.textContent() for a in findAll("#r a", customDoc)], ["Issue 1"])
+
+        # List items starting with <b> or <strong> (directly or in a leading <p>) support `title`.
+        titledBody = """
+<div algorithm="flex-like">
+  <ol>
+    <li id="t-b"><b>Remove irrelevant boxes:</b> details</li>
+    <li id="t-strong">
+      <strong>Determine the <dfn export>available
+        space</dfn>.</strong> For each dimension...
+    </li>
+    <li id="t-plain"><strong>Determine the used flex factor</strong>.</li>
+    <li id="t-ellipsis"><b>Wait...</b> more</li>
+    <li id="t-p"><p><b>In paragraph :</b> body</p></li>
+  </ol>
+</div>
+
+1. {#t-md} **Markdown title.** body
+
+<ul><li id="t-ul"><b>Bullet title:</b> body</li></ul>
+
+<p id="titles">
+[[#t-b]] [[#t-b title]] [[#t-strong title]] [[#t-plain title]]
+[[#t-ellipsis title]] [[#t-p title]] [[#t-md title]] [[#t-ul title]]
+</p>
+"""
+        titledDoc, titledConsole = _preprocessSpec(titledBody, extraMeta="Markup Shorthands: markdown yes")
+        self.assertEqual(titledConsole, "")
+        with titledDoc:
+            self.assertEqual(
+                [a.textContent() for a in findAll("#titles a", titledDoc)],
+                [
+                    "step 1",
+                    "Remove irrelevant boxes",
+                    "Determine the available space",
+                    "Determine the used flex factor",
+                    "Wait...",
+                    "In paragraph",
+                    "Markdown title",
+                    "Bullet title",
+                ],
+            )
+
+    def test_local_section_links_extended_errors(self) -> None:
+        body = """
+<ol>
+  <li id="li1">one</li>
+  <li id="li-late">intro <b>late</b></li>
+  <li id="li-p-late"><p>intro <b>late</b></p></li>
+  <li id="li-span"><span>x</span><b>late</b></li>
+  <li id="li-empty-b"><b>:</b></li>
+</ol>
+<ul><li id="ul-li">bullet</li></ul>
+<div class="example" id="ex1">one</div>
+<div class="example" id="ex-heading" heading="Custom">two</div>
+<div class="example" id="ex-ignored" ignore>three</div>
+<div class="issue" id="iss1">one</div>
+<div class="issue no-marker" id="iss-nm">two</div>
+<div class="note" id="note1">note</div>
+<div id="plain">plain</div>
+<table id="bare-tbl"><tr><td>a</td></tr></table>
+<figure id="fig-nocap"><figure><figcaption>inner</figcaption></figure></figure>
+<figure class="table"><table id="tbl-nocap"><tr><td>a</td></tr></table></figure>
+<figure id="fig-nm"><figcaption class="no-marker">cap</figcaption></figure>
+<figure id="fig-empty"><figcaption>   </figcaption></figure>
+
+<p>
+[[#ul-li]]
+[[#fig-nocap]]
+[[#tbl-nocap]]
+[[#fig-nm]]
+[[#fig-empty title]]
+[[#ex-heading]]
+[[#iss-nm]]
+[[#li1 title]]
+[[#li-late title]]
+[[#li-p-late title]]
+[[#li-span title]]
+[[#li-empty-b title]]
+[[#ex1 title]]
+[[#iss1 title]]
+[[#note1]]
+[[#bare-tbl]]
+[[#plain]]
+[[#ex-ignored]]
+<a href="#plain"></a>
+</p>
+"""
+        _, console = _preprocessSpec(body)
+        for expected in (
+            "#ul-li, but the <li> isn't in an <ol>",
+            "#fig-nocap, but the <figure> has no <figcaption>",
+            "#tbl-nocap, but its enclosing <figure class=table> has no <figcaption>",
+            "#fig-nm, but its <figcaption> has 'no-marker'",
+            "#fig-empty used the 'title' modifier, but its <figcaption> is empty",
+            "#ex-heading, but it has 'no-marker'",
+            "#iss-nm, but it has 'no-marker'",
+            "#li1 used the 'title' modifier, but the <li> doesn't start with a non-empty <b> or <strong>.",
+            "#li-late used the 'title' modifier, but the <li> doesn't start with a non-empty <b> or <strong>.",
+            "#li-p-late used the 'title' modifier, but the <li> doesn't start with a non-empty <b> or <strong>.",
+            "#li-span used the 'title' modifier, but the <li> doesn't start with a non-empty <b> or <strong>.",
+            "#li-empty-b used the 'title' modifier, but the <li> doesn't start with a non-empty <b> or <strong>.",
+            "#ex1 used the 'title' modifier, but examples don't have a title",
+            "#iss1 used the 'title' modifier, but issues don't have a title",
+            "Couldn't find target document section note1.",
+            "Couldn't find target document section bare-tbl.",
+            "Couldn't find target document section plain.",
+            "Couldn't find target document section ex-ignored.",
+            "target isn't a heading, ordered list item, example, issue, figure, or table.",
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, console)
+
 
 if __name__ == "__main__":
     unittest.main()
