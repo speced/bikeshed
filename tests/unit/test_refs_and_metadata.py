@@ -1012,6 +1012,71 @@ class TestMetadataParsersJoinsAndIndent(unittest.TestCase):
         self.assertEqual(infoTab.char, "\t")
         self.assertIsNone(infoTab.size)
 
+        # 1-space indentation (WHATWG style), even alongside a larger 2-space <pre>, fence, comment, and blank lines
+        oneSpaceDoc = (
+            "<ol>\n"
+            + (" <li><p>step\n  <ol>\n   <li><p>sub\n  </ol>\n" * 8)
+            + "</ol>\n"
+            + "<pre class=idl>\n"
+            + ("  attribute long x;\n" * 60)
+            + "</pre>\n"
+            + "```js\n"
+            + ("  const x = 1;\n" * 40)
+            + "```\n"
+            + "<!--\n"
+            + ("    comment\n" * 40)
+            + "-->\n"
+            + ("   \n" * 50)
+        )
+        info1 = metadata.inferIndent(oneSpaceDoc)
+        self.assertEqual(info1.char, " ")
+        self.assertEqual(info1.size, 1)
+
+        # Opaque blocks (and single-line <pre> / inline `<pre>`) don't override tab-indented prose
+        tabWithOpaque = (
+            "<pre>inline</pre>\n"
+            + "Use a `<pre>` element.\n"
+            + "<xmp>\n"
+            + ("  code\n" * 60)
+            + "</xmp>\n"
+            + "~~~\n"
+            + ("  code\n" * 40)
+            + "~~~\n"
+            + ("\t<p>prose\n" * 25)
+        )
+        infoTabOpaque = metadata.inferIndent(tabWithOpaque)
+        self.assertEqual(infoTabOpaque.char, "\t")
+        self.assertIsNone(infoTabOpaque.size)
+
+        # Deeply nested 4-space doc with a few 2-space lines still infers 4 (not 2)
+        deepFour = (
+            "<div>\n"
+            + ("    <div>\n" * 5)
+            + ("        <p>deep\n" * 30)
+            + ("            <span>deeper\n" * 10)
+            + "</div>\n"
+            + ("  <p>two\n" * 15)
+        )
+        self.assertEqual(metadata.inferIndent(deepFour).size, 4)
+
+        # 3-space hanging continuations under `1. ` and `:: ` don't skew a 2-space doc to 3,
+        # while a genuine 3-space doc (or pure hanging-continuation doc) still infers 3,
+        # and `1.  ` padded to 4 spaces still counts as 4.
+        twoWithHang = ("1. Step\n   cont 1\n   cont 2\n  1. Sub\n" * 15) + (": Term\n:: Def\n   cont\n" * 10)
+        self.assertEqual(metadata.inferIndent(twoWithHang).size, 2)
+        self.assertEqual(metadata.inferIndent("<div>\n" + ("   <p>x\n" * 25)).size, 3)
+        self.assertEqual(metadata.inferIndent("1. Step\n   cont\n" * 25).size, 3)
+        fourPadded = ("1.  Step\n    cont\n" * 20) + ("  <p>two\n" * 5)
+        self.assertEqual(metadata.inferIndent(fourPadded).size, 4)
+
+        # Non-list line at the same indent clears the hanging-marker expectation.
+        clearedHang = "1. Step\n  1. Sub\n  plain\n" + ("     three\n" * 25)
+        self.assertEqual(metadata.inferIndent(clearedHang).size, 3)
+
+        # Exact ties break toward the smaller step.
+        tied = "a\n" + ("  x\n" * 15) + "b\n" + ("    y\n" * 15)
+        self.assertEqual(metadata.inferIndent(tied).size, 2)
+
 
 class TestDoctypesManager(unittest.TestCase):
     def setUp(self) -> None:

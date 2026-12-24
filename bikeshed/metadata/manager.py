@@ -697,6 +697,31 @@ def parse(text: str, *, extracted: h.ExtractedMetadata | None = None) -> Metadat
     return md
 
 
+_MIN_INDENT_LINES = 20
+_MAX_INDENT_STEP = 8
+_OPAQUE_OPEN_RE = re.compile(
+    r"<(" + "|".join(sorted(h.DEFAULT_OPAQUE_ELEMENTS)) + r")(?=[\s>/]|$)",
+    re.I,
+)
+_OPAQUE_CLOSE_RES: dict[str, re.Pattern[str]] = {
+    tag: re.compile(rf"</{tag}(?=[\s>]|$)", re.I) for tag in h.DEFAULT_OPAQUE_ELEMENTS
+}
+_FENCE_OPEN_RE = re.compile(r"(`{3,}|~{3,})(.*)$")
+_FENCE_CLOSE_RE = re.compile(r"(`{3,}|~{3,})[ \t]*$")
+_LIST_MARKER_START_CHARS = frozenset("*+-:0123456789")
+_LIST_MARKER_RE = re.compile(r"(?:(?:-?[0-9]+)\.|[*+-]|:{1,2})(?:[ \t]+|$)")
+# Single-space-separated ordered/dd markers (e.g. `1. `, `:: `) whose wrapped prose often aligns
+# to the marker width (3 spaces) rather than the document's indent unit. Markers padded with extra
+# spaces (like `1.  `) are intentionally excluded so they still count as 4-space indentation.
+_HANG_MARKER_RE = re.compile(r"(?:(?:-?[0-9]+)\.|::) (?=\S)")
+
+
+class _IndentFrame(t.NamedTuple):
+    indent: int
+    hangLen: int
+    isHang: bool
+
+
 @dataclasses.dataclass
 class IndentInfo:
     size: int | None = None
@@ -706,16 +731,63 @@ class IndentInfo:
     neitherLines: int = 0
 
     def tooShort(self) -> bool:
-        return (self.spaceLines + self.tabLines) < 20
+        return (self.spaceLines + self.tabLines) < _MIN_INDENT_LINES
+
+
+def _iterIndentLines(text: str) -> t.Iterator[tuple[str, str]]:
+    """Yield `(line, lstripped)` for non-blank lines outside opaque elements, fenced blocks, and HTML comments.
+
+    Opening `<pre>`/`<xmp>`/`<script>`/`<style>` and fence lines are still yielded because their own
+    leading whitespace belongs to the surrounding document; only their bodies and closing lines are skipped.
+    """
+    inOpaqueClose: re.Pattern[str] | None = None
+    inFenceChar = ""
+    inFenceLen = 0
+    inComment = False
+    for line in text.splitlines():
+        if inOpaqueClose is not None:
+            if "</" in line and inOpaqueClose.search(line):
+                inOpaqueClose = None
+            continue
+        if inFenceChar:
+            stripped = line.lstrip(" \t")
+            if stripped and stripped[0] == inFenceChar:
+                if (fm := _FENCE_CLOSE_RE.match(stripped)) and len(fm.group(1)) >= inFenceLen:
+                    inFenceChar = ""
+            continue
+        if inComment:
+            if "-->" in line:
+                inComment = False
+            continue
+        stripped = line.lstrip(" \t")
+        if not stripped:
+            continue
+        firstCh = stripped[0]
+        if firstCh == "<" and stripped.startswith("<!--"):
+            if "-->" not in stripped[4:]:
+                inComment = True
+            continue
+        yield line, stripped
+        if firstCh == "<":
+            if rm := _OPAQUE_OPEN_RE.match(stripped):
+                closeRe = _OPAQUE_CLOSE_RES[rm.group(1).lower()]
+                if not closeRe.search(stripped, rm.end()):
+                    inOpaqueClose = closeRe
+        elif firstCh in ("`", "~"):
+            if (fm := _FENCE_OPEN_RE.match(stripped)) and not (firstCh == "`" and "`" in fm.group(2)):
+                inFenceChar = firstCh
+                inFenceLen = len(fm.group(1))
 
 
 def inferIndent(text: str, excludeSpans: dict[int, int] | None = None) -> IndentInfo:
-    # Infer what indent character the document is using.
-    # If the document uses space indentation,
-    # infer what the indent size is by seeing what % of indents
-    # are divisible by various values.
-    # A sufficiently short document, or one with too few indented lines,
-    # will fail to infer anything.
+    """Infer the document's indentation character (`" "` or `"\\t"`) and space indent width (1-8).
+
+    Skips blank lines, HTML comments, and the bodies of opaque elements and fenced code blocks
+    (which often use a different style from the surrounding spec, e.g. 2-space IDL in a 1-space or
+    4-space spec). For space-indented documents, maintains a stack of enclosing indent levels and
+    counts each line's step above its nearest shallower enclosing line, so 1-space indentation and
+    deeply nested 4-space indentation are both measured directly instead of by divisibility.
+    """
     if excludeSpans:
         nonMetadataParts: list[str] = []
         pos = 0
@@ -726,58 +798,65 @@ def inferIndent(text: str, excludeSpans: dict[int, int] | None = None) -> Indent
         indentText = "".join(nonMetadataParts)
     else:
         indentText = text
-    indentSizes: Counter[int] = Counter()
-    info = IndentInfo()
-    for line in indentText.splitlines():
-        # Purposely require at least two spaces; I don't
-        # auto-detect single-space indents. Get help.
 
-        spaceCount = spaceIndentFromLine(line)
-        if spaceCount >= 2:
-            indentSizes[spaceCount] += 1
-            info.spaceLines += 1
-        elif line[0:1] == "\t":
+    info = IndentInfo()
+    steps: Counter[int] = Counter()
+    allSteps: Counter[int] = Counter()
+    stack: list[_IndentFrame] = [_IndentFrame(0, 0, False)]
+
+    for line, stripped in _iterIndentLines(indentText):
+        lead = line[0]
+        if lead == "\t":
             info.tabLines += 1
+            stack = [_IndentFrame(0, 0, False)]
+            continue
+        if lead == " ":
+            info.spaceLines += 1
+            spaceCount = len(line) - len(stripped)
+            if "\t" in line[:spaceCount]:
+                continue
         else:
             info.neitherLines += 1
-    # If very few lines are indented at all, just bail
+            spaceCount = 0
+
+        while stack[-1].indent > spaceCount:
+            stack.pop()
+
+        firstCh = stripped[0]
+        isList = firstCh in _LIST_MARKER_START_CHARS and _LIST_MARKER_RE.match(stripped) is not None
+        hangLen = 0
+        if isList and firstCh not in ("*", "+"):
+            if hm := _HANG_MARKER_RE.match(stripped):
+                hangLen = len(hm.group(0))
+
+        if spaceCount == 0:
+            stack = [_IndentFrame(0, hangLen, False)]
+            continue
+
+        top = stack[-1]
+        if top.indent == spaceCount:
+            step = spaceCount - stack[-2].indent
+            isHang = top.isHang and not isList
+            stack[-1] = _IndentFrame(spaceCount, hangLen, isHang)
+        else:
+            step = spaceCount - top.indent
+            isHang = step == top.hangLen and not isList
+            stack.append(_IndentFrame(spaceCount, hangLen, isHang))
+
+        if 1 <= step <= _MAX_INDENT_STEP:
+            allSteps[step] += 1
+            if not isHang:
+                steps[step] += 1
+
     if info.tooShort():
         return info
-    # If tab indents predominate, assume tab-indent.
-    if info.spaceLines < info.tabLines:
-        info.char = "\t"
-    else:
-        info.char = " "
-    # If we have more than a handful of indented lines,
-    # do a pretend Fourier analysis
-    # (see how many lines' indents are evenly divided).
-    # This allows *some* lines to be indented incorrectly
-    # (or space indent + space alignment on code samples).
-    # Add some extra weight for being *exactly* the desired indent,
-    # to counterbalance the fact that every 4-indent line
-    # looks like a 2-indent line as well, etc.
-    if info.char == " " and info.spaceLines >= 50:
-        evenDivisions: Counter[int] = Counter()
-        for candidateIndent in range(8, 1, -1):
-            for spaceCount, lineCount in indentSizes.items():
-                if spaceCount % candidateIndent == 0:
-                    evenDivisions[candidateIndent] += lineCount
-                if spaceCount == candidateIndent:
-                    evenDivisions[candidateIndent] += lineCount
-        if evenDivisions:
-            info.size = evenDivisions.most_common(1)[0][0]
+    info.char = "\t" if info.spaceLines < info.tabLines else " "
+    if info.char == " " and info.spaceLines >= _MIN_INDENT_LINES:
+        chosen = steps or allSteps
+        if chosen:
+            # Break exact ties toward the smaller step so valid narrower indents aren't rejected.
+            info.size = max(chosen, key=lambda k: (chosen[k], -k))
     return info
-
-
-def spaceIndentFromLine(line: str) -> int:
-    # Returns just the whitespace prefix of a line
-    if not line or line[0] != " ":
-        return 0
-    for i, ch in enumerate(line):
-        if ch == " ":
-            continue
-        return i
-    return len(line)
 
 
 def fromCommandLine(overrides: list[str]) -> MetadataLayer:
