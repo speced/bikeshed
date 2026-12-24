@@ -141,8 +141,8 @@ class MetadataManager:
         self.defaultHighlight: str | None = None
         self.defaultBiblioDisplay: str = "index"
         self.defaultRefStatus: str | None = None
-        self.dieOn: str | None = None
-        self.dieWhen: str | None = None
+        self.dieOn: m.MessageLevel | None = None
+        self.dieWhen: m.DeathTiming | None = None
         self.editors: list[parsers.Editor] = []
         self.editorTerm: parsers.EditorTerm = parsers.EditorTerm(singular=_tMark("Editor"), plural=_tMark("Editors"))
         self.expires: date | None = None

@@ -64,17 +64,18 @@ def parseLiteralList(key: str, val: str, lineNum: str | int | None, *, reporter:
     return [val]
 
 
-def parseFixedList(
+def parseFixedList[ValT: str](
     key: str,
     val: str,
-    validValues: list[str],
+    validValues: t.Sequence[ValT],
     lineNum: str | int | None,
     *,
     reporter: m.MessagesState,
-) -> str | t.UnsetT:
+) -> ValT | t.UnsetT:
     val = val.lower()
-    if val in validValues:
-        return val
+    for valid in validValues:
+        if val == valid:
+            return valid
     printableValues = config.englishFromList(f"'{x}'" for x in validValues)
     reporter.die(
         f"{key} metadata only accepts the values {printableValues}. Got '{val}'.",
@@ -777,11 +778,23 @@ def parsePreviousVersion(
     return [PreviousVersionUrl(val)]
 
 
-def parseDieOn(key: str, val: str, lineNum: str | int | None, *, reporter: m.MessagesState) -> str | t.UnsetT:
+def parseDieOn(
+    key: str,
+    val: str,
+    lineNum: str | int | None,
+    *,
+    reporter: m.MessagesState,
+) -> m.MessageLevel | t.UnsetT:
     return parseFixedList(key, val, list(m.MESSAGE_LEVELS.keys()), lineNum, reporter=reporter)
 
 
-def parseDieWhen(key: str, val: str, lineNum: str | int | None, *, reporter: m.MessagesState) -> str | t.UnsetT:
+def parseDieWhen(
+    key: str,
+    val: str,
+    lineNum: str | int | None,
+    *,
+    reporter: m.MessagesState,
+) -> m.DeathTiming | t.UnsetT:
     return parseFixedList(key, val, m.DEATH_TIMING, lineNum, reporter=reporter)
 
 

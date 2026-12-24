@@ -523,7 +523,7 @@ class TestTestRunnerHelpers(unittest.TestCase):
             with (
                 mock.patch.object(sys, "stdout", cp1252Out),
                 mock.patch.object(test, "processTest", side_effect=fakeProcessTest),
-                m.newMessageState(fh=io.StringIO(), printMode="plain", silent="infinity"),
+                m.newMessageState(fh=io.StringIO(), printMode="plain", silent=True),
             ):
                 ok = test.run(filters)
             cp1252Out.flush()
@@ -539,7 +539,7 @@ class TestTestRunnerHelpers(unittest.TestCase):
             with (
                 mock.patch.object(sys, "stdout", io.StringIO()),
                 mock.patch.object(test, "processTest", side_effect=raisingProcessTest),
-                m.newMessageState(fh=io.StringIO(), printMode="plain", silent="infinity"),
+                m.newMessageState(fh=io.StringIO(), printMode="plain", silent=True),
                 self.assertRaises(UnicodeEncodeError),
             ):
                 test.run(filters)

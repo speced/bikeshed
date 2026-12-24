@@ -766,6 +766,50 @@ class TestFatalBuildError(unittest.TestCase):
         self.assertIn("from copy", innerBuf.getvalue())
         self.assertNotIn("from outer", innerBuf.getvalue())
 
+    def test_newMessageState_kwargs_only_and_optional_fh(self) -> None:
+        outerBuf = io.StringIO()
+        with m.newMessageState(fh=outerBuf, printMode="plain", dieOn="fatal", printOn="everything"):
+            outerState = m.getState()
+            # Omitting fh inherits the active stream without closing it, and overrides only given fields.
+            with m.newMessageState(dieOn="nothing", printOn="warning") as prev:
+                self.assertIs(prev, outerState)
+                self.assertIs(m.getState().fh, outerBuf)
+                self.assertEqual(m.getState().dieOn, "nothing")
+                self.assertEqual(m.getState().printMode, "plain")
+                m.lint("hidden lint")
+                m.warn("visible warning")
+                self.assertEqual(m.getState().categoryCounts["warning"], 1)
+            self.assertIs(m.getState(), outerState)
+            self.assertFalse(outerBuf.closed)
+            self.assertEqual(outerState.categoryCounts["warning"], 0)
+
+            # Explicitly passing categoryCounts/warnedUnicode overrides the default reset.
+            with m.newMessageState(dieOn="nothing", categoryCounts=outerState.categoryCounts, warnedUnicode=True):
+                self.assertTrue(m.getState().warnedUnicode)
+                m.warn("shared warning")
+            self.assertEqual(outerState.categoryCounts["warning"], 1)
+            self.assertFalse(outerState.warnedUnicode)
+
+            # Passing a file path still opens it for the block and closes it on exit.
+            with tempfile.TemporaryDirectory() as tmpdir:
+                logPath = os.path.join(tmpdir, "out.txt")
+                with m.newMessageState(fh=logPath, dieOn="nothing"):
+                    openedFh = m.getState().fh
+                    m.warn("in file")
+                self.assertTrue(openedFh.closed)
+                self.assertIs(m.getState(), outerState)
+                with open(logPath, encoding="utf-8") as fh:
+                    self.assertIn("in file", fh.read())
+
+        self.assertFalse(outerBuf.closed)
+        self.assertIn("visible warning", outerBuf.getvalue())
+        self.assertNotIn("hidden lint", outerBuf.getvalue())
+        self.assertNotIn("in file", outerBuf.getvalue())
+
+        # Positional arguments are rejected.
+        with self.assertRaises(TypeError):
+            t.cast("t.Any", m.newMessageState)(io.StringIO())  # pylint: disable=too-many-function-args
+
     def test_spec_context_isolates_dieOn_and_propagates_closed(self) -> None:
         from bikeshed import InputSource  # noqa: PLC0415
         from bikeshed.Spec import Spec  # noqa: PLC0415

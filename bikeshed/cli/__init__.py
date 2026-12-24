@@ -57,8 +57,9 @@ def main() -> None:
     options, extras = argparser.parse_known_args()
 
     currentState = m.getState()
-    printOn = "nothing" if options.silent else m.MessagesState.categoryName(options.quiet)
-    dieOn = options.errorLevel if options.errorLevel is not None else currentState.dieOn
+    printOn: m.MessageLevel = "nothing" if options.silent else m.MessagesState.categoryName(options.quiet)
+    dieOn: m.MessageLevel = options.errorLevel if options.errorLevel is not None else currentState.dieOn
+    printMode: m.PrintMode
     if options.printMode is None:
         if "NO_COLOR" in os.environ or os.environ.get("TERM") == "dumb":
             printMode = "plain"

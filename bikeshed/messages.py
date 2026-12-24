@@ -11,7 +11,13 @@ from contextvars import ContextVar
 
 from . import t
 
-MESSAGE_LEVELS = {
+if t.TYPE_CHECKING:
+    type MessageLevel = t.Literal["everything", "message", "lint", "warning", "link-error", "fatal", "nothing"]
+    type MessageCategory = MessageLevel | t.Literal["success", "failure"]
+    type DeathTiming = t.Literal["early", "late"]
+    type PrintMode = t.Literal["plain", "console", "markup", "json"]
+
+MESSAGE_LEVELS: dict[MessageLevel, int] = {
     "everything": 0,
     "message": 1,
     "lint": 2,
@@ -21,12 +27,12 @@ MESSAGE_LEVELS = {
     "nothing": 6,
 }
 
-DEATH_TIMING = [
+DEATH_TIMING: list[DeathTiming] = [
     "early",  # die as soon as the first disallowed error occurs
     "late",  # die at the end of processing
 ]
 
-PRINT_MODES = [
+PRINT_MODES: list[PrintMode] = [
     "plain",
     "console",
     "markup",
@@ -59,17 +65,17 @@ class MessageOptions:
 @dataclasses.dataclass()
 class MessagesState:
     # What message category (or higher) to stop processing on
-    dieOn: str = "fatal"
+    dieOn: MessageLevel = "fatal"
     # When to stop processing when an error that trips failure happens
-    dieWhen: str = "late"
+    dieWhen: DeathTiming = "late"
     # What message category (or higher) to print
-    printOn: str = "everything"
+    printOn: MessageLevel = "everything"
     # Suppress *all* categories, *plus* the final success/fail message
     silent: bool = False
-    printMode: str = "console"
+    printMode: PrintMode = "console"
     asciiOnly: bool = False
     fh: t.TextIO = sys.stdout
-    categoryCounts: Counter[str] = dataclasses.field(default_factory=Counter)
+    categoryCounts: Counter[MessageCategory] = dataclasses.field(default_factory=Counter)
     closed: bool = False
     warnedUnicode: bool = False
 
@@ -77,11 +83,37 @@ class MessagesState:
         if isinstance(self.fh, io.TextIOWrapper):
             self.fh.reconfigure(encoding="utf-8")
 
-    def record(self, category: str) -> None:
+    def record(self, category: MessageCategory) -> None:
         self.categoryCounts[category] += 1
 
-    def replace(self, **kwargs: t.Any) -> MessagesState:
-        return dataclasses.replace(self, categoryCounts=Counter(), warnedUnicode=False, **kwargs)
+    def replace(
+        self,
+        *,
+        dieOn: MessageLevel | None = None,
+        dieWhen: DeathTiming | None = None,
+        printOn: MessageLevel | None = None,
+        silent: bool | None = None,
+        printMode: PrintMode | None = None,
+        asciiOnly: bool | None = None,
+        fh: t.TextIO | None = None,
+        categoryCounts: Counter[MessageCategory] | None = None,
+        closed: bool | None = None,
+        warnedUnicode: bool = False,
+    ) -> MessagesState:
+        """Return a copy with the given overrides; `categoryCounts` and `warnedUnicode` reset unless passed."""
+        return dataclasses.replace(
+            self,
+            dieOn=self.dieOn if dieOn is None else dieOn,
+            dieWhen=self.dieWhen if dieWhen is None else dieWhen,
+            printOn=self.printOn if printOn is None else printOn,
+            silent=self.silent if silent is None else silent,
+            printMode=self.printMode if printMode is None else printMode,
+            asciiOnly=self.asciiOnly if asciiOnly is None else asciiOnly,
+            fh=self.fh if fh is None else fh,
+            categoryCounts=Counter() if categoryCounts is None else categoryCounts,
+            closed=self.closed if closed is None else closed,
+            warnedUnicode=warnedUnicode,
+        )
 
     @contextlib.contextmanager
     def buffered(self) -> t.Iterator[BufferedMessages]:
@@ -90,16 +122,14 @@ class MessagesState:
         with usingMessageState(buf):
             yield buf
 
-    def shouldDie(self, category: str, timing: str = "early") -> bool:
-        if self.dieWhen == "never":
-            return False
+    def shouldDie(self, category: MessageLevel, timing: DeathTiming = "early") -> bool:
         if self.dieWhen == "late" and timing == "early":
             return False
         deathLevel = MESSAGE_LEVELS[self.dieOn]
         queriedLevel = MESSAGE_LEVELS[category]
         return queriedLevel >= deathLevel
 
-    def shouldPrint(self, category: str) -> bool:
+    def shouldPrint(self, category: MessageCategory) -> bool:
         if self.silent:
             return False
         if category in ("success", "failure"):
@@ -109,7 +139,7 @@ class MessagesState:
         return queriedLevel >= printLevel
 
     @staticmethod
-    def categoryName(categoryNum: int) -> str:
+    def categoryName(categoryNum: int) -> MessageLevel:
         assert categoryNum >= 0
         if categoryNum >= len(MESSAGE_LEVELS):
             return "nothing"
@@ -182,7 +212,7 @@ class MessagesState:
 
     def _emit(
         self,
-        category: str,
+        category: MessageLevel,
         msgType: str,
         msg: str,
         el: t.ElementT | None = None,
@@ -226,9 +256,9 @@ class MessagesState:
             self.record("failure")
             self.printCloser()
 
-    def retroactivelyCheckErrorLevel(self, timing: str = "early") -> bool:
-        for levelName, msgCount in self.categoryCounts.items():
-            if msgCount > 0 and self.shouldDie(levelName, timing):
+    def retroactivelyCheckErrorLevel(self, timing: DeathTiming = "early") -> bool:
+        for levelName in MESSAGE_LEVELS:
+            if self.categoryCounts[levelName] > 0 and self.shouldDie(levelName, timing):
                 self.errorAndExit()
         return True
 
@@ -348,11 +378,11 @@ class BufferedMessages(MessagesState):
             fh=_NULL_STREAM,
         )
         self._target = target
-        self._pending: list[tuple[str, str, str, str | None] | tuple[str]] = []
+        self._pending: list[tuple[MessageLevel, str, str, str | None] | tuple[str]] = []
 
     def _emit(
         self,
-        category: str,
+        category: MessageLevel,
         msgType: str,
         msg: str,
         el: t.ElementT | None = None,
@@ -466,7 +496,7 @@ def failure(msg: str) -> None:
     _currentState.get().failure(msg)
 
 
-def retroactivelyCheckErrorLevel(timing: str = "early") -> bool:
+def retroactivelyCheckErrorLevel(timing: DeathTiming = "early") -> bool:
     return _currentState.get().retroactivelyCheckErrorLevel(timing=timing)
 
 
@@ -503,21 +533,44 @@ def usingMessageState(newState: MessagesState) -> t.Iterator[MessagesState]:
 
 @contextlib.contextmanager
 def newMessageState(
-    fh: str | t.TextIO,
-    **kwargs: t.Any,
+    *,
+    dieOn: MessageLevel | None = None,
+    dieWhen: DeathTiming | None = None,
+    printOn: MessageLevel | None = None,
+    silent: bool | None = None,
+    printMode: PrintMode | None = None,
+    asciiOnly: bool | None = None,
+    fh: str | t.TextIO | None = None,
+    categoryCounts: Counter[MessageCategory] | None = None,
+    closed: bool | None = None,
+    warnedUnicode: bool = False,
 ) -> t.Iterator[MessagesState]:
     """
-    Temporarily activate a copy of the active `MessagesState` writing to `fh` (opening/closing it if
-    `fh` is a file path), restoring the previous state on exit. Yields the previous `MessagesState`.
+    Temporarily activate a copy of the active `MessagesState` with the given field overrides,
+    restoring the previous state on exit. If `fh` is given, writes to it (opening/closing it if
+    `fh` is a file path); otherwise keeps the active state's `fh`. Like `MessagesState.replace()`,
+    `categoryCounts` and `warnedUnicode` reset unless passed. Yields the previous `MessagesState`.
     """
-    fhIsTemporary = isinstance(fh, str)
-    openedFh: t.TextIO = open(fh, "w", encoding="utf-8") if isinstance(fh, str) else fh
-    try:
-        with usingMessageState(_currentState.get().replace(fh=openedFh, **kwargs)) as oldState:
+    fhCtx: contextlib.AbstractContextManager[t.TextIO | None]
+    if isinstance(fh, str):
+        fhCtx = open(fh, "w", encoding="utf-8")
+    else:
+        fhCtx = contextlib.nullcontext(fh)
+    with fhCtx as resolvedFh:
+        newState = _currentState.get().replace(
+            dieOn=dieOn,
+            dieWhen=dieWhen,
+            printOn=printOn,
+            silent=silent,
+            printMode=printMode,
+            asciiOnly=asciiOnly,
+            fh=resolvedFh,
+            categoryCounts=categoryCounts,
+            closed=closed,
+            warnedUnicode=warnedUnicode,
+        )
+        with usingMessageState(newState) as oldState:
             yield oldState
-    finally:
-        if fhIsTemporary:
-            openedFh.close()
 
 
 @contextlib.contextmanager

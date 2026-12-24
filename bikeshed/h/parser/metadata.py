@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import io
 import re
 
 from ... import messages as m
@@ -94,7 +93,7 @@ def extractMetadata(text: str, config: ParseConfig | None = None) -> ExtractedMe
 
     # Silence errors from non-metadata scanning (those will be reported during the main parse),
     # restoring the caller's message state only when parsing an extracted metadata block (which is skipped later).
-    with m.newMessageState(io.StringIO(), dieOn="nothing", silent=True) as savedState:
+    with m.newMessageState(dieOn="nothing", silent=True) as savedState:
         while i < length and i < limit:
             match = _METADATA_SCAN_RE.search(chars, i)
             if match is None or match.start() >= limit:
