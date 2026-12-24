@@ -478,6 +478,33 @@ interface IndirectCtor {
             assert optXyDfn is not None
             self.assertEqual(optXyDfn.get("data-lt"), "OptOverload(x, y)|constructor(x, y)")
 
+    def test_idl_required_argument_after_optional(self) -> None:
+        # Only trailing optional arguments can be omitted from the linking texts.
+        body = """
+<pre class=idl>
+[Exposed=Window]
+interface Foo {
+  constructor(optional DOMString a, long b, optional long c);
+  constructor(optional DOMString a, optional boolean c);
+  undefined bar(optional DOMString a, long b);
+};
+</pre>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertEqual(console, "")
+        self.assertEqual(
+            [
+                dfn.get("data-lt")
+                for dfn in findAll("pre.idl dfn", doc)
+                if dfn.get("data-dfn-type") in ("constructor", "method")
+            ],
+            [
+                "Foo(a, b, c)|constructor(a, b, c)|Foo(a, b)|constructor(a, b)",
+                "Foo(a, c)|constructor(a, c)|Foo(a)|constructor(a)|Foo()|constructor()",
+                "bar(a, b)",
+            ],
+        )
+
     def test_idl_constructor_new_syntax_and_inferred_for(self) -> None:
         # Regression test for issue #1667: `<dfn constructor>` supports WebIDL's
         # `new Example(arg)` syntax (with or without explicit `<code>`, `for`, or `lt`).
