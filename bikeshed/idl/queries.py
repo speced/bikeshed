@@ -3,7 +3,7 @@ from __future__ import annotations
 import itertools
 import re
 
-from .. import t
+from .. import config, t
 from . import ast
 from .parser import parseArgumentListText, parseConstructs
 from .tokenizer import stripLeadingUnderscore
@@ -12,7 +12,7 @@ if t.TYPE_CHECKING:
     from .tokenizer import IDLUIProtocol
 
 _STRIP_PARENS_RE = re.compile(r"(.*)\(.*\)(.*)")
-_METHOD_SIG_RE = re.compile(r"(.*)\((.*)\)(.*)")
+_METHOD_SIG_RE = re.compile(r"(.*)\((.*)\)(.*)", re.DOTALL)
 _FIND_METHOD_RE = re.compile(r"(?:([^./(]+)[./])?([^./(]+)(?:\((.*)\))?$", re.DOTALL)
 
 
@@ -39,7 +39,35 @@ def _findContainerMethods(
     container: ast.Construct,
     name: str,
     argumentNames: t.Sequence[str] | None,
+    *,
+    dfnType: str | None = None,
 ) -> list[ast.Construct]:
+    if dfnType == "constructor":
+        methods: list[ast.Construct] = []
+        if name in ("constructor", container.name):
+            methods.extend(_findContainerConstructors(container, argumentNames))
+        methods.extend(
+            ea
+            for ea in container.constructors
+            if ea.kind == ast.EXT_NAMED_ARG_LIST
+            and ea.name == name
+            and (argumentNames is None or ea.matchesArgumentNames(argumentNames))
+        )
+        return methods
+    if dfnType == "method":
+        return [
+            member
+            for member in container.findMethods(name, argumentNames)
+            if not (isinstance(member, ast.Operation) and member.isConstructor)
+        ]
+    if dfnType == "stringifier":
+        return [
+            member
+            for member in container
+            if member.idlType == "stringifier"
+            and member.name == name
+            and (argumentNames is None or member.matchesArgumentNames(argumentNames))
+        ]
     methods = container.findMethods(name, argumentNames)
     if name == container.name and name != "constructor":
         methods.extend(_findContainerConstructors(container, argumentNames))
@@ -367,50 +395,155 @@ class IDLParser:
     def normalizedMethodNames(
         self,
         methodText: str,
-        interfaceName: str | None = None,
+        interfaceName: str | t.Sequence[str] | None = None,
         ui: IDLUIProtocol | None = None,
+        *,
+        dfnType: str | None = None,
     ) -> list[str]:
-        """Return all possible normalized linking names for a WebIDL method signature."""
+        """
+        Return all canonical linking names for a WebIDL method, constructor, or stringifier signature.
+
+        Matches across `partial` blocks, maps `Foo(...)` to constructors (when `dfnType` allows it),
+        strips a leading `_` escape on fallback, and expands an empty `()` arglist when no 0-arg or
+        all-optional overload matches and only one argful overload signature exists.
+        """
+        activeUi = ui if ui is not None else self.ui
+        stripped = methodText.strip()
+        emptyArgs = False
+        typedFallback: list[str] | None = None
         argumentNames: list[str] | None
-        match = _METHOD_SIG_RE.match(methodText)
+        match = _METHOD_SIG_RE.match(stripped)
         if match:
-            parsedArgs = parseArgumentListText(match.group(2), ui=ui if ui is not None else self.ui)
-            if parsedArgs is not None:
-                prefix = match.group(1).strip()
-                return [f"{prefix}({argName})" for argName in parsedArgs.argumentNames]
-            name = match.group(1).strip() + match.group(3)
-            argumentNames = [arg.strip() for arg in match.group(2).split(",") if arg.strip() != ""]
+            prefix = match.group(1).strip()
+            rawArgs = match.group(2)
+            name = prefix + match.group(3).strip()
+            if not rawArgs.strip():
+                argumentNames = []
+                emptyArgs = True
+            else:
+                parsedArgs = parseArgumentListText(rawArgs, ui=activeUi)
+                if parsedArgs is not None:
+                    typedFallback = [f"{prefix}({argName})" for argName in parsedArgs.argumentNames]
+                    rawArgs = parsedArgs.argumentNames[0]
+                argumentNames = [arg.strip() for arg in rawArgs.split(",") if arg.strip() != ""]
         else:
-            name = methodText
+            name = stripped
             argumentNames = None
 
+        fallback = typedFallback if typedFallback is not None else [f"{name}({', '.join(argumentNames or [])})"]
+        namesToTry = _candidateMethodNames(name)
+
         if interfaceName:
-            topMatches = self._constructsByName.get(interfaceName)
-            if topMatches:
-                for iface in reversed(topMatches):
-                    methods = iface.findMethods(name, argumentNames)
-                    if methods:
-                        return list(itertools.chain.from_iterable(m.methodNames for m in methods))
-            return [f"{name}({', '.join(argumentNames or [])})"]
+            ifaceNames = (interfaceName,) if isinstance(interfaceName, str) else interfaceName
+            containers = [c for iface in ifaceNames for c in self._constructsByName.get(iface, ())]
+            if not containers:
+                return fallback
+            ownerLabel = ", ".join(ifaceNames)
+            for candName in namesToTry:
+                resolved = _normalizeOnContainers(
+                    containers,
+                    candName,
+                    argumentNames,
+                    emptyArgs=emptyArgs,
+                    dfnType=dfnType,
+                    fallback=fallback,
+                    methodText=stripped,
+                    ownerLabel=ownerLabel,
+                    ui=activeUi,
+                )
+                if resolved is not None:
+                    return resolved
+            return fallback
 
-        candidates = self._getMethodsByName().get(name)
-        if candidates:
-            # Relies on `_getMethodsByName()` keeping each container's methods contiguous so
-            # we return all overloads from the first matching container object.
-            if argumentNames is None:
-                firstParent = candidates[0].parent
-                matched = [m for m in candidates if m.parent is firstParent]
-                return list(itertools.chain.from_iterable(m.methodNames for m in matched))
-            matchedParent: ast.Construct | None = None
-            matched = []
-            for cand in candidates:
-                if matchedParent is not None and cand.parent is not matchedParent:
-                    break
-                if cand.matchesArgumentNames(argumentNames):
-                    matchedParent = cand.parent
-                    matched.append(cand)
-            if matched:
-                return list(itertools.chain.from_iterable(m.methodNames for m in matched))
-            return candidates[-1].methodNames
+        for candName in namesToTry:
+            resolved = self._normalizeUnqualified(candName, argumentNames, emptyArgs=emptyArgs, dfnType=dfnType)
+            if resolved is not None:
+                return resolved
+        return fallback
 
-        return [f"{name}({', '.join(argumentNames or [])})"]
+    def _normalizeUnqualified(
+        self,
+        name: str,
+        argumentNames: list[str] | None,
+        *,
+        emptyArgs: bool,
+        dfnType: str | None,
+    ) -> list[str] | None:
+        candidates: list[ast.Construct]
+        if dfnType == "stringifier":
+            candidates = [
+                member
+                for construct in self.constructs
+                for member in construct
+                if member.idlType == "stringifier" and member.name == name
+            ]
+        else:
+            raw = self._getMethodsByName().get(name, ())
+            if dfnType == "constructor":
+                candidates = [meth for meth in raw if isinstance(meth, ast.Operation) and meth.isConstructor]
+            elif dfnType == "method":
+                candidates = [meth for meth in raw if not (isinstance(meth, ast.Operation) and meth.isConstructor)]
+            else:
+                candidates = list(raw)
+            if argumentNames is not None and name != "constructor" and dfnType in (None, "constructor"):
+                for container in self._constructsByName.get(name, ()):
+                    candidates.extend(_findContainerConstructors(container))
+        if not candidates:
+            return None
+        # Relies on `_getMethodsByName()` keeping each container's methods contiguous so
+        # we return all overloads from the first matching container object.
+        if argumentNames is None:
+            firstParent = candidates[0].parent
+            matched = [meth for meth in candidates if meth.parent is firstParent]
+            return config.uniqueList(itertools.chain.from_iterable(meth.linkingTexts for meth in matched))
+        matchedParent: ast.Construct | None = None
+        matched = []
+        for cand in candidates:
+            if matchedParent is not None and cand.parent is not matchedParent:
+                break
+            if cand.matchesArgumentNames(argumentNames):
+                matchedParent = cand.parent
+                matched.append(cand)
+        if matched:
+            return config.uniqueList(itertools.chain.from_iterable(meth.linkingTexts for meth in matched))
+        if emptyArgs:
+            uniqueOverloads = config.uniqueList(tuple(meth.linkingTexts) for meth in candidates if meth.linkingTexts)
+            if len(uniqueOverloads) == 1:
+                return list(uniqueOverloads[0])
+        return None
+
+
+def _normalizeOnContainers(
+    containers: t.Sequence[ast.Construct],
+    name: str,
+    argumentNames: list[str] | None,
+    *,
+    emptyArgs: bool,
+    dfnType: str | None,
+    fallback: list[str],
+    methodText: str,
+    ownerLabel: str,
+    ui: IDLUIProtocol | None,
+) -> list[str] | None:
+    matched: list[ast.Construct] = []
+    for iface in containers:
+        matched.extend(_findContainerMethods(iface, name, argumentNames, dfnType=dfnType))
+    if matched:
+        return config.uniqueList(itertools.chain.from_iterable(meth.linkingTexts for meth in matched))
+    if emptyArgs:
+        overloads: list[ast.Construct] = []
+        for iface in containers:
+            overloads.extend(_findContainerMethods(iface, name, None, dfnType=dfnType))
+        uniqueOverloads = config.uniqueList(tuple(meth.linkingTexts) for meth in overloads if meth.linkingTexts)
+        if len(uniqueOverloads) == 1:
+            return list(uniqueOverloads[0])
+        if len(uniqueOverloads) > 1:
+            if ui is not None:
+                options = "\n".join("  " + sigs[0] for sigs in uniqueOverloads)
+                ui.error(
+                    f"Multiple methods on '{ownerLabel}' match '{methodText}'. "
+                    + f"Switch to one of the following to disambiguate:\n{options}",
+                    lineNum=1,
+                )
+            return fallback
+    return None

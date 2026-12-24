@@ -366,6 +366,25 @@ class TestIdlQueriesAndNormalization(unittest.TestCase):
             parser.findMethods("Foo/Foo()")[0].argumentForValues,
             ["Foo/Foo(a, b)", "Foo/constructor(a, b)", "Foo/Foo(a)", "Foo/constructor(a)"],
         )
+        # normalizedMethodNames expands constructor aliases unless restricted to dfnType="method"
+        self.assertEqual(
+            parser.normalizedMethodNames("Foo(a)", "Foo"),
+            ["Foo(a, b)", "constructor(a, b)", "Foo(a)", "constructor(a)"],
+        )
+        self.assertEqual(
+            parser.normalizedMethodNames("Foo()", "Foo", dfnType="constructor"),
+            ["Foo(a, b)", "constructor(a, b)", "Foo(a)", "constructor(a)"],
+        )
+        self.assertEqual(parser.normalizedMethodNames("Foo(a)", "Foo", dfnType="method"), ["Foo(a)"])
+        # Unambiguous argless fallback, leading `_`, and ambiguous overload reporting
+        self.assertEqual(parser.normalizedMethodNames("unique()", "Foo", dfnType="method"), ["unique(x, y)"])
+        self.assertEqual(parser.normalizedMethodNames("_or()", "Foo", dfnType="method"), ["or(flag)"])
+        self.assertEqual(parser.normalizedMethodNames("zero()", "Part", dfnType="method"), ["zero()"])
+        self.assertEqual(parser.normalizedMethodNames("unique(wrong)"), ["unique(wrong)"])
+        ui = _CaptureUI()
+        self.assertEqual(parser.normalizedMethodNames("split()", "Part", ui=ui, dfnType="method"), ["split()"])
+        self.assertEqual(len(ui.errors), 1)
+        self.assertIn("Multiple methods on 'Part' match 'split()'", ui.errors[0][1])
 
         # Overloaded constructors
         self.assertEqual(len(parser.findMethods("Multi/Multi()")), 2)

@@ -1054,6 +1054,130 @@ interface Over {
             self.assertEqual(len(h.findByClass(overP, "link-error")), 1)
         self.assertIn("too many possible overloads to disambiguate", olConsole)
 
+    def test_manual_method_and_constructor_dfn_normalization(self) -> None:
+        body = """
+<xmp class=idl>
+[Exposed=Window, LegacyFactoryFunction=MakeBox(long size)]
+interface Box {
+\tconstructor(long w, optional long h);
+\tundefined reqArgs(long x, long y);
+\tundefined reqArgs2(long k);
+\tundefined withOpt(long a, optional long b);
+\tundefined spaced(long p, long q);
+\tundefined typed(long n, optional DOMString s);
+\tundefined variadic(long first, DOMString... rest);
+\tundefined aliased(long v);
+\tundefined _or(boolean flag);
+\tundefined multi(long m);
+};
+[Exposed=Window]
+interface EmptySub : Box {};
+[Exposed=Window]
+interface ArglessCtor {
+\tconstructor(long v);
+};
+[Exposed=Window]
+interface KeepCtor {
+\tconstructor(long v, optional long extra);
+};
+[Exposed=Window]
+interface DualCtor {
+\tconstructor(DOMString x);
+\tconstructor(long a, optional long b);
+};
+</xmp>
+
+<dfn constructor for=Box>Box()</dfn>
+<dfn constructor for=Box>MakeBox()</dfn>
+<dfn method for=Box>reqArgs()</dfn>
+<dfn method for=Box lt="reqArgs2(k)|reqArgs2()">reqArgs2(k)</dfn>
+<dfn method for=Box>withOpt()</dfn>
+<dfn method for=Box lt="spaced(p,q)">spaced</dfn>
+<dfn method for=Box lt="typed(long n, DOMString s)">typed</dfn>
+<dfn method for=Box lt="variadic(first, rest)">variadic</dfn>
+<dfn method for=Box lt="aliased(v)|aliased">aliased(v)</dfn>
+<dfn method for=Box>_or()</dfn>
+<dfn method for="EmptySub, Box">multi()</dfn>
+<dfn constructor for=ArglessCtor>constructor()</dfn>
+<dfn constructor for=KeepCtor>constructor(v)</dfn>
+<dfn constructor for=DualCtor>DualCtor(x)</dfn>
+<dfn constructor for=DualCtor>DualCtor(a)</dfn>
+
+<p id=links>
+{{Box()}} {{Box(w, h)}} {{MakeBox()}} {{Box/reqArgs()}} {{Box/reqArgs(x, y)}}
+{{Box/reqArgs2()}} {{Box/withOpt()}} {{Box/spaced(p, q)}} {{Box/typed(n)}}
+{{Box/variadic(first, ...rest)}} {{Box/aliased}} {{Box/or()}} {{Box/multi()}}
+{{ArglessCtor()}} {{KeepCtor()}} {{DualCtor(a, b)}}
+</p>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertEqual(console, "")
+        with doc:
+            idlPre = find("pre.idl", doc)
+            assert idlPre is not None
+            self.assertEqual(
+                [d for d in h.findByTag(idlPre, "dfn") if d.get("data-dfn-type") in ("method", "constructor")],
+                [],
+            )
+            self.assertEqual(h.findByClass(doc, "link-error"), [])
+
+            expectedLts = {
+                "dom-box-box": ["Box(w, h)", "constructor(w, h)", "Box(w)", "constructor(w)"],
+                "dom-box-makebox": ["MakeBox(size)"],
+                "dom-box-reqargs": ["reqArgs(x, y)"],
+                "dom-box-reqargs2": ["reqArgs2(k)"],
+                "dom-box-withopt": ["withOpt(a, b)", "withOpt(a)"],
+                "dom-box-spaced": ["spaced(p, q)"],
+                "dom-box-typed": ["typed(n, s)", "typed(n)"],
+                "dom-box-variadic": ["variadic(first, ...rest)", "variadic(first)"],
+                "dom-box-aliased": ["aliased(v)", "aliased"],
+                "dom-box-or": ["or(flag)"],
+                "dom-emptysub-multi": ["multi(m)"],
+                "dom-arglessctor-arglessctor": ["ArglessCtor(v)", "constructor(v)"],
+                "dom-keepctor-constructor": [
+                    "KeepCtor(v, extra)",
+                    "constructor(v, extra)",
+                    "KeepCtor(v)",
+                    "constructor(v)",
+                ],
+                "dom-dualctor-dualctor": ["DualCtor(x)", "constructor(x)"],
+                "dom-dualctor-dualctor-a-b": [
+                    "DualCtor(a, b)",
+                    "constructor(a, b)",
+                    "DualCtor(a)",
+                    "constructor(a)",
+                ],
+            }
+            for dfnId, lts in expectedLts.items():
+                dfn = find(f"#{dfnId}", doc)
+                self.assertIsNotNone(dfn, dfnId)
+                assert dfn is not None
+                self.assertEqual(h.linkTextsFromElement(dfn), lts, dfnId)
+
+        badBody = """
+<xmp class=idl>
+[Exposed=Window]
+interface Split {
+\tundefined dup(long a);
+};
+partial interface Split {
+\tundefined dup(DOMString b);
+};
+[Exposed=Window]
+interface Mistyped {
+\tconstructor(long x);
+};
+</xmp>
+<dfn method for=Split>dup()</dfn>
+<dfn method for=Mistyped>Mistyped(x)</dfn>
+"""
+        badDoc, badConsole = _preprocessSpec(badBody)
+        with badDoc:
+            mistyped = find("#dom-mistyped-mistyped-x", badDoc)
+            assert mistyped is not None
+            self.assertEqual(h.linkTextsFromElement(mistyped), ["Mistyped(x)"])
+        self.assertIn("Multiple methods on 'Split' match 'dup()'", badConsole)
+
 
 class TestCddlProcessing(unittest.TestCase):
     """Covers cddl002, cddl003, cddl004, cddl005."""

@@ -4739,7 +4739,8 @@ and will mark up the IDL with a <{dfn}> as well.
 In particular, method and attribute definitions need to have their `for` value set to the interface they're a part of
 (and similar with dictionary members).
 Methods have some further complexity -
-they should have their definition text set to contain the names of all their arguments.
+they must end with a `()` argument list,
+and their canonical linking texts include the names of their arguments.
 
 For example, take the following example IDL:
 
@@ -4750,17 +4751,23 @@ interface Foo {
 ```
 
 To have Bikeshed recognize a definition for the `bar()` method placed elsewhere,
-it must look something like `<dfn method for=Foo lt="bar(baz, qux)">bar(DOMString baz, optional long qux)</dfn>`.
+you can write `<dfn method for=Foo>bar(baz, qux)</dfn>`,
+`<dfn method for=Foo>bar(DOMString baz, optional long qux)</dfn>`,
+or set an explicit `lt` like `<dfn method for=Foo lt="bar(baz, qux)">...</dfn>`.
 
-Additionally, it *should* define alternate linking texts for omittable arguments,
-like `<dfn method for=Foo lt="bar(baz, qux)|bar(baz)">bar(DOMString baz, optional long qux)</dfn>`.
+Bikeshed normalizes both implicit linking text and explicit `lt` entries
+(stripping parameter types, normalizing whitespace, and adding `...` on variadic arguments),
+and automatically fills in alternate linking texts for all omittable trailing arguments
+(here, `bar(baz, qux)|bar(baz)`),
+plus both `Foo(...)` and `constructor(...)` forms for constructors.
 This way any valid call signature can be used to autolink.
+You can also omit trailing optional arguments (like `bar(baz)`),
+or write empty parens (`bar()`) when there is only one overload to match;
+Bikeshed expands it to the method's valid call signatures.
 Note that arguments are omittable if they're marked with `optional`, or are variadic (like `long... qux`), or have a default value.
 Nullable arguments (like `long? qux`) are not omittable.
-(If you are fine with the <{dfn}> being in the IDL block,
-Bikeshed will do all of this for you.)
 
-Unless all arguments can be omitted, the definition text *should not* have an alternative with empty args.
+Unless all arguments can be omitted, the exported linking text does not include an alternative with empty args.
 For convenience, however, Bikeshed will allow *autolinks* with empty argument lists to work,
 as long as it can resolve the link unambiguously.
 For example, `{{Foo/bar()}}` will autolink to the method defined above,

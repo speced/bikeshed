@@ -81,6 +81,7 @@ _IDL_FUNCTIONISH_TYPES: frozenset[str] = config.functionishTypes & config.idlTyp
 _IDL_TYPES_USING_FOR: frozenset[str] = config.idlTypes & config.typesUsingFor
 _CONSTRUCTOR_NEW_RE = re.compile(r"^new\s+([\w\[\]-]+\s*\(.*\))$")
 _CONSTRUCTOR_NAME_RE = re.compile(r"^([\w-]+)\s*\(.*\)$")
+_METHOD_LT_RE = re.compile(r"^[\w\[\]-]+\s*\(.*\)$", re.DOTALL)
 
 
 def _inferConstructorFor(doc: t.SpecT, primaryDfnText: str) -> str | None:
@@ -121,26 +122,47 @@ def _normalizeFunctionishDfn(
             el=el,
         )
         return None
-    if el.get("data-lt") is not None:
-        return primaryDfnText
-    match = re.match(r"^([\w\[\]-]+)\(.*\)$", primaryDfnText)
-    if dfnType == "function" and match:
-        # CSS function, define it with no args in the text
-        primaryDfnText = match.group(1) + "()"
-        el.set("data-lt", primaryDfnText)
-        return primaryDfnText
-    if dfnType in config.idlTypes:
+    rawLt = el.get("data-lt")
+    if dfnType == "function":
+        if rawLt is not None:
+            return primaryDfnText
+        match = re.match(r"^([\w\[\]-]+)\(.*\)$", primaryDfnText)
+        if match:
+            # CSS function, define it with no args in the text
+            primaryDfnText = match.group(1) + "()"
+            el.set("data-lt", primaryDfnText)
+            return primaryDfnText
+    elif dfnType in config.idlTypes:
+        if rawLt == "" or el.hasAttr("bs-idl-type"):
+            return primaryDfnText
         # IDL methodish construct, ask the WebIDL parser what it should have.
         # If the method isn't in any IDL, this tries its best to normalize it anyway.
-        names = list(
-            doc.widl.normalizedMethodNames(
-                primaryDfnText,
-                el.get("data-dfn-for"),
-                ui=idl.IDLUI.fromEl(el),
-            ),
-        )
-        primaryDfnText = names[0]
+        rawLts = [part for x in rawLt.split("|") if (part := x.strip())] if rawLt is not None else [primaryDfnText]
+        forVals = config.splitForValues(el.get("data-dfn-for")) or None
+        ui = idl.IDLUI.fromEl(el)
+        names: list[str] = []
+        seen: set[str] = set()
+        for part in rawLts:
+            if part in seen:
+                continue
+            if _METHOD_LT_RE.match(part):
+                expanded = doc.widl.normalizedMethodNames(part, forVals, ui=ui, dfnType=dfnType)
+            else:
+                expanded = [part]
+            for name in expanded:
+                if name not in seen:
+                    seen.add(name)
+                    names.append(name)
+        if not names:
+            return primaryDfnText
         el.set("data-lt", "|".join(names))
+        if dfnType == "constructor":
+            # Keep `dom-foo-constructor` IDs stable when the author already wrote a valid `constructor(...)` signature.
+            normalizedPrimary = idl.normalizeIdlWhitespace(rawLts[0])
+            if normalizedPrimary.startswith("constructor(") and normalizedPrimary in names:
+                return next(name for name in names if name.startswith("constructor("))
+        return names[0]
+    elif rawLt is not None:
         return primaryDfnText
     m.die(
         f"BIKESHED ERROR: Unhandled functionish type '{dfnType}' in classifyDfns. Please report this to Bikeshed's maintainer.",
