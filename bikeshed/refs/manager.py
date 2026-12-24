@@ -59,6 +59,56 @@ def _parseLocalDfnFors(dfnForAttr: str | None) -> tuple[list[str], list[str]]:
     return checkFors, sorted(dfnFor)
 
 
+def _expandArglessMethodFors(
+    refSource: source.RefSource,
+    linkFor: str | list[str] | None,
+) -> list[str]:
+    """Expand argless `Foo/bar()` (or `bar()`) `for` values to known argful method signatures."""
+    if not linkFor:
+        return []
+    linkFors = [linkFor] if isinstance(linkFor, str) else linkFor
+    expanded: list[str] = []
+    for lf in linkFors:
+        if not lf.endswith("()"):
+            continue
+        if "/" in lf:
+            interfaceName, _, methodName = lf.partition("/")
+            if not interfaceName:
+                continue
+        else:
+            interfaceName = None
+            methodName = lf
+        mv = refSource.fetchMethod(methodName)
+        if mv is None and methodName.startswith("_") and len(methodName) > 3:
+            mv = refSource.fetchMethod(methodName[1:])
+        if mv is None:
+            continue
+        for variant in mv.variants.values():
+            if variant.signature == methodName:
+                continue
+            if interfaceName is not None:
+                if interfaceName in variant.for_:
+                    expanded.append(f"{interfaceName}/{variant.signature}")
+            else:
+                for iface in variant.for_:
+                    expanded.append(f"{iface}/{variant.signature}")
+                expanded.append(variant.signature)
+    return config.uniqueList(expanded)
+
+
+def _arglessOverloadError(
+    text: str,
+    linkFor: str | list[str] | None,
+    linkType: str,
+) -> str | None:
+    if not zeroRefsError(linkType):
+        return None
+    return (
+        f"The argument autolink '{text}' for '{linkFor}' has too many possible overloads to disambiguate. "
+        + "Please specify the full method signature this argument is for."
+    )
+
+
 @dataclasses.dataclass(slots=True)
 class CachedRef:
     ref: Ref | None
@@ -625,6 +675,19 @@ class ReferenceManager:
                 linkForHint=linkForHint,
                 explicitFor=explicitFor,
             )
+            if (
+                not localRefs
+                and linkType in ("argument", "idl")
+                and (expandedFors := _expandArglessMethodFors(self.localRefs, linkFor))
+            ):
+                localRefs, _, _ = self.localRefs.queryRefs(
+                    linkType="argument",
+                    text=text,
+                    linkFor=expandedFors,
+                    explicitFor=explicitFor,
+                )
+                if len(localRefs) > 1:
+                    return CachedRef(ref=None, error=_arglessOverloadError(text, linkFor, linkType))
             # If the autolink was for-less, it found a for-full local link,
             # but there was a for-less version in a foreign spec,
             # emit a warning (unless it was supressed).
@@ -690,6 +753,20 @@ class ReferenceManager:
             linkForHint=linkForHint,
             explicitFor=explicitFor,
         )
+        if (
+            not blockRefs
+            and linkType in ("argument", "idl")
+            and (expandedFors := _expandArglessMethodFors(self.anchorBlockRefs, linkFor))
+        ):
+            blockRefs, _, _ = self.anchorBlockRefs.queryRefs(
+                linkType="argument",
+                text=text,
+                spec=spec,
+                linkFor=expandedFors,
+                explicitFor=explicitFor,
+            )
+            if len(blockRefs) > 1 and len({r.spec for r in blockRefs}) == 1:
+                return CachedRef(ref=None, error=_arglessOverloadError(text, linkFor, linkType))
         if blockRefs and linkFor is None and any(x.for_ for x in blockRefs):
             forlessRefs, _, _ = self.foreignRefs.queryRefs(
                 linkType=linkType,
@@ -734,102 +811,25 @@ class ReferenceManager:
         if (
             failure
             and linkType in ("argument", "idl")
-            and linkFor is not None
-            and any(x.endswith("()") for x in linkFor)
+            and (expandedFors := _expandArglessMethodFors(self.foreignRefs, linkFor))
         ):
-            # foo()/bar failed, because foo() is technically the wrong signature
-            # let's see if we can find the right signature, and it's unambiguous
-            for lf in linkFor:
-                if not lf.endswith("()"):
-                    continue
-                if "/" in lf:
-                    interfaceName, _, methodName = lf.partition("/")
-                else:
-                    methodName = lf
-                    interfaceName = None
-                methodSignatures = self.foreignRefs.fetchMethod(methodName)
-                if methodSignatures is None:
-                    # Nope, foo() is just wrong entirely.
-                    # Jump out and fail in a normal way
-                    break
-                # Find all method signatures that contain the arg in question
-                # and, if interface is specified, are for that interface.
-                # Dedup/collect by url, so I'll get all the signatures for a given dfn.
-                possibleMethodsDict: defaultdict[str, list[str]] = defaultdict(list)
-                for variant in methodSignatures.variants.values():
-                    if (
-                        text in variant.args
-                        and (interfaceName in variant.for_ or interfaceName is None)
-                        and variant.shortname != self.shortname
-                    ):
-                        possibleMethodsDict[variant.shortname or ""].append(variant.signature)
-                possibleMethods = list(possibleMethodsDict.values())
-                if not possibleMethods:
-                    # No method signatures with this argument/interface.
-                    # Jump out and fail in a normal way.
-                    break
-                if len(possibleMethods) > 1:
-                    # Too many to disambiguate.
-                    err = (
-                        f"The argument autolink '{text}' for '{linkFor}' has too many possible overloads to disambiguate. Please specify the full method signature this argument is for."
-                        if zeroRefsError(linkType)
-                        else None
-                    )
-                    return CachedRef(ref=None, error=err)
-                # Try out all the combinations of interface/status/signature
-                linkForPatterns = ["{interface}/{method}", "{method}"]
-                statuses = ["local", status]
-                for p in linkForPatterns:
-                    for s in statuses:
-                        for method in possibleMethods[0]:
-                            refs, _, _ = self.foreignRefs.queryRefs(
-                                text=text,
-                                linkType=linkType,
-                                spec=spec,
-                                status=s,
-                                linkFor=p.format(interface=interfaceName, method=method),
-                                ignoreObsoletes=True,
-                            )
-                            if refs:
-                                break
-                        if refs:
-                            break
-                    if refs:
-                        break
-                # Now we can break out and just let the normal error-handling machinery take over.
-                break
-
-            # Allow foo(bar) to be for'd to with just foo() if it's completely unambiguous.
-            methodPrefix = methodName[:-1]
-            candidates, _, _ = self.localRefs.queryRefs(linkType="functionish", linkFor=interfaceName)
-            methodRefs = list({c.url: c for c in candidates if c.text.startswith(methodPrefix)}.values())
-            if not methodRefs:
-                # Look for non-locals, then
-                c1, _, _ = self.anchorBlockRefs.queryRefs(
-                    linkType="functionish",
-                    spec=spec,
-                    status=status,
-                    statusHint=statusHint,
-                    linkFor=interfaceName,
-                    export=export,
-                    ignoreObsoletes=True,
-                )
-                c2, _, _ = self.foreignRefs.queryRefs(
-                    linkType="functionish",
-                    spec=spec,
-                    status=status,
-                    statusHint=statusHint,
-                    linkFor=interfaceName,
-                    export=export,
-                    ignoreObsoletes=True,
-                )
-                candidates = c1 + c2
-                methodRefs = list({c.url: c for c in candidates if c.text.startswith(methodPrefix)}.values())
-            if zeroRefsError(linkType) and len(methodRefs) > 1:
-                # More than one possible foo() overload, can't tell which to link to
-                err = f"Too many possible method targets to disambiguate '{linkFor}/{text}'. Please specify the names of the required args, like 'foo(bar, baz)', in the 'for' attribute."
-                return CachedRef(ref=None, error=err)
-            # Otherwise
+            # foo()/bar failed because foo() omits required args; retry against known argful signatures.
+            argRefs, _, _ = self.foreignRefs.queryRefs(
+                text=text,
+                linkType="argument",
+                spec=spec,
+                status=status,
+                statusHint=statusHint,
+                linkFor=expandedFors,
+                explicitFor=explicitFor,
+                export=export,
+                ignoreObsoletes=True,
+            )
+            if argRefs:
+                if len(argRefs) > 1 and len({r.spec for r in argRefs}) == 1:
+                    return CachedRef(ref=None, error=_arglessOverloadError(text, linkFor, linkType))
+                refs = argRefs
+                failure = None
 
         if failure:
             if failure == LinkFailure.Export and zeroRefsError(linkType):

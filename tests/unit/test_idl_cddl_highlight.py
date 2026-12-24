@@ -301,7 +301,7 @@ interface Foo {
 </pre>
 
 <p id=ctors>{{Foo()}}, {{Foo/Foo()}}, {{constructor()}}, {{Foo/constructor()}}</p>
-<p id=badarg>{{Foo()/baz}}</p>
+<p id=ctorarg>{{Foo()/baz}}</p>
 <p id=ambig>{{baz}}</p>
 """
         doc, console = _preprocessSpec(body)
@@ -310,10 +310,10 @@ interface Foo {
             assert pCtors is not None
             ctorLinks = h.findByTag(pCtors, "a")
             self.assertEqual([a.get("href") for a in ctorLinks], ["#dom-foo-foo"] * 4)
-            pBad = find("#badarg", doc)
-            assert pBad is not None
-            self.assertEqual(len(h.findByClass(pBad, "link-error")), 1)
-        self.assertIn("No 'idl' refs found for 'baz'.", console)
+            pCtorArg = find("#ctorarg", doc)
+            assert pCtorArg is not None
+            self.assertEqual([a.get("href") for a in h.findByTag(pCtorArg, "a")], ["#dom-foo-foo-bar-baz-baz"])
+        self.assertNotIn("No 'idl' refs found for 'baz'.", console)
         self.assertIn("Multiple possible 'idl' local refs for 'baz'.", console)
 
     def test_idl_multiple_constructors_and_overloads_with_manual_dfns(self) -> None:
