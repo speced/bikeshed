@@ -452,6 +452,8 @@ class Spec:
         with self.timer.phase("processDocument: biblio links"):
             biblio.processBiblioLinks(self)
         with self.timer.phase("processDocument: dfns"):
+            # Resolve argumentdef tables before processDfns so their <dfn>s get canonical for-values and match IDL.
+            datablocks.formatArgumentdefTables(self)
             dfns.processDfns(self)
             idl.processIDL(self)
             if self.idlCddl.pendingCddlEls:
@@ -460,7 +462,6 @@ class Spec:
                 cddl.processCDDL(self)
             dfns.annotateDfns(self)
         with self.timer.phase("processDocument: def tables"):
-            datablocks.formatArgumentdefTables(self)
             datablocks.formatElementdefTables(self)
         with self.timer.phase("processDocument: links.processAutolinks (pass 1)"):
             links.processAutolinks(self)

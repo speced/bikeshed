@@ -678,6 +678,14 @@ interface Foo {
             assert argTable is not None
             rows = findAll("tbody tr", argTable)
             self.assertEqual(len(rows), 3)
+            # Argless for="Foo/foo()" matches the IDL block instead of creating duplicate <dfn>s
+            idlPre = find("pre.idl", doc)
+            assert idlPre is not None
+            self.assertEqual([d for d in h.findByTag(idlPre, "dfn") if d.get("data-dfn-type") == "argument"], [])
+            self.assertEqual(
+                [d.get("data-dfn-for") for d in h.findByTag(argTable, "dfn")],
+                ["Foo/foo(a, b, c)"] * 3,
+            )
             # Argument `c` linked Clamp, unsigned long, sequence, record, DOMString, Exposed, Window, Worker, short
             cLinks = [a.textContent() for a in h.findByTag(rows[2], "a")]
             for expected in (
@@ -819,6 +827,232 @@ The <dfn method for=FooNamed>item(index)</dfn> uses |index|.
             self.assertEqual(argDfn.get("data-dfn-type"), "argument")
         self.assertNotIn("LINK ERROR", console)
         self.assertNotIn("Can't find method", console)
+
+    def test_argumentdef_and_argument_dfn_flexible_for_matching(self) -> None:
+        # Covers issue #1121 (and argless Foo/bar()/arg autolink fallback)
+        body = """
+<xmp class=idl>
+[Exposed=Window]
+interface Widget {
+\tconstructor(DOMString opts);
+\tundefined reqArgs(long x, long y);
+\tundefined withOpt(long a, optional long b);
+\tundefined keepPartial(long a, optional long b);
+\tundefined noParens(long v);
+\tundefined solo(long s);
+\tundefined _or(boolean flag);
+\tundefined typed(long n, DOMString s);
+\tundefined spaced(long p, long q);
+\tundefined variadic(long first, DOMString... rest);
+\tundefined standalone(long k, optional long extra);
+\tundefined standaloneNoParens(long m);
+\tundefined standaloneSolo(long z);
+};
+[Exposed=Window]
+interface CtorKeep {
+\tconstructor(optional DOMString opts);
+};
+[Exposed=Window]
+interface SoloCtor {
+\tconstructor(long init);
+};
+</xmp>
+
+<pre class=argumentdef for="Widget/Widget()">
+\topts: ctor opts
+</pre>
+<pre class=argumentdef for="Widget/reqArgs()">
+\tx: first
+\ty: second
+</pre>
+<pre class=argumentdef for="Widget/withOpt()">
+\ta: req
+\tb: opt
+</pre>
+<pre class=argumentdef for="Widget/keepPartial(a)">
+\ta: req
+\tb: opt
+</pre>
+<pre class=argumentdef for="Widget/noParens">
+\tv: val
+</pre>
+<pre class=argumentdef for="solo()">
+\ts: solo arg
+</pre>
+<pre class=argumentdef for="Widget/_or">
+\tflag: escaped
+</pre>
+<pre class=argumentdef for="Widget/typed(long n, DOMString s)">
+\tn: num
+\ts: str
+</pre>
+<pre class=argumentdef for="Widget / spaced(p,q)">
+\tp: p
+\tq: q
+</pre>
+<pre class=argumentdef for="Widget/variadic(first, rest)">
+\tfirst: first
+\trest: rest
+</pre>
+<pre class=argumentdef for="CtorKeep/constructor(opts)">
+\topts: kept ctor id
+</pre>
+<pre class=argumentdef for="SoloCtor()">
+\tinit: init val
+</pre>
+
+Standalone:
+<dfn argument for="Widget/standalone()">k</dfn>,
+<dfn argument for="Widget/standalone()">extra</dfn>,
+<dfn argument for="Widget/standaloneNoParens">m</dfn>,
+<dfn argument for="standaloneSolo()">z</dfn>,
+<dfn argument for="Widget/[[Internal]](arg)">arg</dfn>.
+
+<p id=arg-links>
+{{Widget/reqArgs()/x}}
+{{Widget/reqArgs(x, y)/x}}
+{{Widget/withOpt()/b}}
+{{Widget/constructor()/opts}}
+{{Widget/Widget()/opts}}
+{{Widget/variadic()/rest}}
+{{Widget/_or()/flag}}
+{{solo()/s}}
+{{Widget/standalone()/k}}
+{{FontFaceSet/load()/font}}
+</p>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertEqual(console, "")
+        with doc:
+            idlPre = find("pre.idl", doc)
+            assert idlPre is not None
+            # Every single IDL argument matched its prose/argumentdef <dfn>
+            self.assertEqual([d for d in h.findByTag(idlPre, "dfn") if d.get("data-dfn-type") == "argument"], [])
+            self.assertEqual(h.findByClass(doc, "link-error"), [])
+
+            expectedDfns = {
+                "dom-widget-widget-opts-opts": "Widget/Widget(opts), Widget/constructor(opts)",
+                "dom-widget-reqargs-x-y-x": "Widget/reqArgs(x, y)",
+                "dom-widget-withopt-a-b-a": "Widget/withOpt(a, b), Widget/withOpt(a)",
+                "dom-widget-keeppartial-a-a": "Widget/keepPartial(a), Widget/keepPartial(a, b)",
+                "dom-widget-noparens-v-v": "Widget/noParens(v)",
+                "dom-widget-solo-s-s": "Widget/solo(s)",
+                "dom-widget-or-flag-flag": "Widget/or(flag)",
+                "dom-widget-typed-n-s-n": "Widget/typed(n, s)",
+                "dom-widget-spaced-p-q-p": "Widget/spaced(p, q)",
+                "dom-widget-variadic-first-rest-rest": "Widget/variadic(first, ...rest), Widget/variadic(first)",
+                "dom-ctorkeep-constructor-opts-opts": (
+                    "CtorKeep/constructor(opts), CtorKeep/CtorKeep(opts), CtorKeep/CtorKeep(), CtorKeep/constructor()"
+                ),
+                "dom-soloctor-soloctor-init-init": "SoloCtor/SoloCtor(init), SoloCtor/constructor(init)",
+                "dom-widget-standalone-k-extra-k": "Widget/standalone(k, extra), Widget/standalone(k)",
+                "dom-widget-standalonenoparens-m-m": "Widget/standaloneNoParens(m)",
+                "dom-widget-standalonesolo-z-z": "Widget/standaloneSolo(z)",
+                "dom-widget-internal-arg-arg": "Widget/[[Internal]](arg)",
+            }
+            for dfnId, expectedFor in expectedDfns.items():
+                dfn = find(f"#{dfnId}", doc)
+                self.assertIsNotNone(dfn, dfnId)
+                assert dfn is not None
+                self.assertEqual(dfn.get("data-dfn-for"), expectedFor, dfnId)
+
+            captions = [a.textContent() for a in findAll("table.argumentdef caption a", doc)]
+            self.assertIn("Widget.solo()", captions)
+            self.assertIn("SoloCtor()", captions)
+
+            linksP = find("#arg-links", doc)
+            assert linksP is not None
+            hrefs = [a.get("href") for a in h.findByTag(linksP, "a")]
+            self.assertEqual(
+                hrefs[:9],
+                [
+                    "#dom-widget-reqargs-x-y-x",
+                    "#dom-widget-reqargs-x-y-x",
+                    "#dom-widget-withopt-a-b-b",
+                    "#dom-widget-widget-opts-opts",
+                    "#dom-widget-widget-opts-opts",
+                    "#dom-widget-variadic-first-rest-rest",
+                    "#dom-widget-or-flag-flag",
+                    "#dom-widget-solo-s-s",
+                    "#dom-widget-standalone-k-extra-k",
+                ],
+            )
+            self.assertEqual(len(hrefs), 10)
+            assert hrefs[9] is not None
+            self.assertIn("dom-fontfaceset-load-font-text-font", hrefs[9])
+
+        badBody = """
+<xmp class=idl>
+[Exposed=Window]
+interface Over {
+\tconstructor(long c);
+\tundefined dup(long a);
+\tundefined dup(long a, long onlySecond);
+\tundefined shared(long x);
+\tundefined solo(long s);
+};
+[Exposed=Window]
+interface Other {
+\tundefined shared(long x);
+};
+</xmp>
+
+<pre class=argumentdef for="Over/dup()">
+\ta: one
+\tonlySecond: two
+</pre>
+<pre class=argumentdef for="shared()">
+\tx: shared
+</pre>
+<pre class=argumentdef for="solo(wrong)">
+\ts: wrong
+</pre>
+<pre class=argumentdef for="Over">
+\tc: bare interface
+</pre>
+<pre class=argumentdef for="">
+\ta: empty
+</pre>
+<pre class=argumentdef for="Over/">
+\ta: missing method
+</pre>
+<pre class=argumentdef for="/dup()">
+\ta: missing interface
+</pre>
+<dfn argument for="shared()">x</dfn>
+"""
+        badDoc, badConsole = _preprocessSpec(badBody)
+        badDoc.close()
+        # Ambiguous argumentdef reports once for the table, not once per row
+        self.assertEqual(badConsole.count("Multiple methods matching the argument signature 'Over/dup()'"), 1)
+        # Once for the argumentdef table, once for the standalone <dfn argument>
+        self.assertEqual(badConsole.count("Multiple methods matching the argument signature 'shared()'"), 2)
+        self.assertIn("Can't find method 'solo(wrong)'.", badConsole)
+        self.assertIn("Can't find method 'Over'.", badConsole)
+        self.assertIn("Argumentdef blocks need a non-empty for='interface/method()' attribute.", badConsole)
+        self.assertIn("Got 'Over/'.", badConsole)
+        self.assertIn("Got '/dup()'.", badConsole)
+
+        overloadLinkBody = """
+<xmp class=idl>
+[Exposed=Window]
+interface Over {
+\tundefined dup(long a);
+\tundefined dup(long a, long onlySecond);
+};
+</xmp>
+<p id=over-links>{{Over/dup()/a}} {{Over/dup()/onlySecond}}</p>
+"""
+        olDoc, olConsole = _preprocessSpec(overloadLinkBody)
+        with olDoc:
+            overP = find("#over-links", olDoc)
+            assert overP is not None
+            self.assertEqual(
+                [a.get("href") for a in h.findByTag(overP, "a")],
+                ["#dom-over-dup-a-onlysecond-onlysecond"],
+            )
+            self.assertEqual(len(h.findByClass(overP, "link-error")), 1)
+        self.assertIn("too many possible overloads to disambiguate", olConsole)
 
 
 class TestCddlProcessing(unittest.TestCase):

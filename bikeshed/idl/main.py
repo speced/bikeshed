@@ -188,6 +188,44 @@ def getParser() -> IDLParser:
     return IDLParser(ui=IDLSilent())
 
 
+def resolveArgumentMethod(
+    doc: t.SpecT,
+    forMethod: str,
+    *,
+    el: t.ElementT,
+    requireMatch: bool = False,
+) -> tuple[ast.Construct, list[str]] | None:
+    """
+    Resolve an argument definition's `for` specifier to `(method, forValues)`.
+
+    Returns the method's canonical `Interface/method(...)` `for` values, keeping the
+    author's specifier first when it is already a valid canonical signature so its
+    generated `<dfn>` ID stays stable.
+    """
+    if not doc.hasWidl:
+        if requireMatch:
+            m.die(f"Can't find method '{forMethod}'.", el=el)
+        return None
+    methods = doc.widl.findMethods(forMethod, ui=IDLUI.fromEl(el))
+    if len(methods) > 1:
+        methodOptions = "\n".join("  " + method.fullName for method in methods if method.fullName)
+        m.die(
+            f"Multiple methods matching the argument signature '{forMethod}'. Switch to one of the following to disambiguate:\n{methodOptions}",
+            el=el,
+        )
+        return None
+    if not methods:
+        if requireMatch:
+            m.die(f"Can't find method '{forMethod}'.", el=el)
+        return None
+    method = methods[0]
+    forList = method.argumentForValues
+    normalized = normalizeIdlWhitespace(forMethod)
+    if normalized in forList and forList[0] != normalized:
+        forList = config.uniqueList([normalized, *forList])
+    return method, forList
+
+
 def processIDL(doc: t.SpecT) -> None:
     idlCddl = doc.idlCddl
     if not idlCddl.pendingIdlBlocks and not idlCddl.pendingParsedIdlBlocks:

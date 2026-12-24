@@ -763,7 +763,7 @@ class IDLBuilder:
     def _getMethodLinkingTexts(self, method: ast.Operation) -> list[str]:
         if self._cachedMethod is not method:
             self._cachedMethod = method
-            self._cachedMethodTexts = self.methodLinkingTexts(method)
+            self._cachedMethodTexts = method.linkingTexts
             self._cachedMethodFor = None
             self._cachedMethodForList = []
         return self._cachedMethodTexts
@@ -779,44 +779,3 @@ class IDLBuilder:
         self._cachedMethodFor = result
         self._cachedMethodForList = forList
         return result, forList
-
-    def methodLinkingTexts(self, method: ast.Operation) -> list[str]:
-        """
-        Given a method-ish Construct, finds all possible linking texts.
-        The full linking text is "foo(bar, baz)"; beyond that, any optional
-        or variadic arguments can be omitted.
-        """
-        args = method.arguments.arguments if method.arguments is not None else []
-        methodName = t.cast(str, method.name)
-        isCtor = method.isConstructor
-        parentName = t.cast(str, method.parent.name) if isCtor and method.parent is not None else ""
-
-        if not args:
-            return [f"{parentName}()", "constructor()"] if isCtor else [f"{methodName}()"]
-
-        # Valid WebIDL forbids required args after optional/variadic args (and anything after
-        # variadic), so truncating at every prefix `args[:i]` from `optStart` produces all valid
-        # call-arity variants, while the final full signature preserves the `...` variadic marker.
-        optStart: int | None = None
-        for i, arg in enumerate(args):
-            if arg.optional or arg.variadic:
-                optStart = i
-                break
-
-        fullArgStr = ", ".join(f"...{arg.name}" if arg.variadic else arg.name for arg in args if arg.name)
-        fullName = f"{methodName}({fullArgStr})"
-        if optStart is None:
-            return [f"{parentName}({fullArgStr})", fullName] if isCtor else [fullName]
-
-        texts: list[str] = []
-        prefixes = [methodName, parentName] if isCtor else [methodName]
-        for i in range(optStart, len(args)):
-            argText = ", ".join(arg.name for arg in args[:i])
-            for prefix in prefixes:
-                texts.append(f"{prefix}({argText})")
-
-        texts.append(fullName)
-        if isCtor:
-            texts.append(f"{parentName}({fullArgStr})")
-        texts.reverse()
-        return texts

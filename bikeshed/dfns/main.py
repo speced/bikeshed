@@ -149,6 +149,40 @@ def _normalizeFunctionishDfn(
     return primaryDfnText
 
 
+def _inheritsArgumentdefFor(el: t.ElementT) -> bool:
+    """Return True if `el` inherits `data-dfn-for` from an already-resolved `table.argumentdef`."""
+    if el.get("data-dfn-for") is not None:
+        return False
+    for anc in el.iterAncestors():
+        if anc.get("data-dfn-for") is not None:
+            return anc.tag == "table" and anc.hasClass("argumentdef")
+    return False
+
+
+def _normalizeArgumentDfnFor(doc: t.SpecT, el: t.ElementT, dfnFor: str) -> str:
+    """Expand each `for` entry of a standalone `<dfn argument>` to canonical IDL method signatures."""
+    if not doc.hasWidl or el.hasAttr("bs-idl-for") or _inheritsArgumentdefFor(el):
+        return dfnFor
+    rawFors = config.splitForValues(dfnFor)
+    if not rawFors:
+        return dfnFor
+    expanded: list[str] = []
+    seen: set[str] = set()
+    for singleFor in rawFors:
+        if singleFor in seen:
+            continue
+        resolved = idl.resolveArgumentMethod(doc, singleFor, el=el)
+        if resolved is not None and resolved[1]:
+            for forVal in resolved[1]:
+                if forVal not in seen:
+                    seen.add(forVal)
+                    expanded.append(forVal)
+        else:
+            seen.add(singleFor)
+            expanded.append(singleFor)
+    return ", ".join(expanded) if expanded != rawFors else dfnFor
+
+
 def _assignDfnId(
     doc: t.SpecT,
     el: t.ElementT,
@@ -220,6 +254,8 @@ def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
                 primaryDfnText = newMatch.group(1)
             if not dfnFor:
                 dfnFor = _inferConstructorFor(doc, primaryDfnText)
+        elif dfnType == "argument" and dfnFor:
+            dfnFor = _normalizeArgumentDfnFor(doc, el, dfnFor)
         # Push the for value too.
         if dfnFor:
             el.set("data-dfn-for", dfnFor)

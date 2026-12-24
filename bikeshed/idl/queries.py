@@ -6,13 +6,44 @@ import re
 from .. import t
 from . import ast
 from .parser import parseArgumentListText, parseConstructs
+from .tokenizer import stripLeadingUnderscore
 
 if t.TYPE_CHECKING:
     from .tokenizer import IDLUIProtocol
 
 _STRIP_PARENS_RE = re.compile(r"(.*)\(.*\)(.*)")
 _METHOD_SIG_RE = re.compile(r"(.*)\((.*)\)(.*)")
-_FIND_METHOD_RE = re.compile(r"(?:([^./(]+)[./])?([^./(]+)(?:\((.*)\))?")
+_FIND_METHOD_RE = re.compile(r"(?:([^./(]+)[./])?([^./(]+)(?:\((.*)\))?$", re.DOTALL)
+
+
+def _candidateMethodNames(name: str) -> tuple[str, ...]:
+    # Try the exact name first so synthetic names like `__getter__` stay intact,
+    # then fall back to stripping a single WebIDL escape underscore (e.g. `_or` -> `or`).
+    if name.startswith("_") and len(name) > 1:
+        return (name, stripLeadingUnderscore(name))
+    return (name,)
+
+
+def _findContainerConstructors(
+    container: ast.Construct,
+    argumentNames: t.Sequence[str] | None = None,
+) -> list[ast.Construct]:
+    return [
+        member
+        for member in container.findMethods("constructor", argumentNames)
+        if isinstance(member, ast.Operation) and member.isConstructor
+    ]
+
+
+def _findContainerMethods(
+    container: ast.Construct,
+    name: str,
+    argumentNames: t.Sequence[str] | None,
+) -> list[ast.Construct]:
+    methods = container.findMethods(name, argumentNames)
+    if name == container.name and name != "constructor":
+        methods.extend(_findContainerConstructors(container, argumentNames))
+    return methods
 
 
 class IDLParser:
@@ -250,63 +281,88 @@ class IDLParser:
         return result
 
     def findMethods(self, methodText: str, ui: IDLUIProtocol | None = None) -> list[ast.Construct]:
-        """Find all methods matching a WebIDL method specifier such as `Foo/bar(a, b)` or `bar()`."""
-        match = _FIND_METHOD_RE.match(methodText)
+        """
+        Find all methods matching a WebIDL method specifier with IDL-autolink flexibility.
+
+        Supports `Foo/bar(a, b)`, omitted optional/variadic args, typed args, argless `Foo/bar()`,
+        parenless `Foo/bar`, constructor aliases (`Foo/Foo(...)`, `Foo/Foo`, and unqualified
+        `Foo(...)`), leading `_` escapes, overloads across `partial` blocks, and unqualified names.
+        """
+        match = _FIND_METHOD_RE.match(methodText.strip())
         if not match:
             return []
-        interfaceName, name, argText = match.groups()
+        rawInterface, rawName, argText = match.groups()
+        interfaceName = rawInterface.strip() if rawInterface is not None else None
+        name = rawName.strip()
+        if not name or interfaceName == "":
+            return []
 
         emptyArgs = False
         argumentNames: list[str] | None
         if argText is not None:
-            parsedArgs = parseArgumentListText(argText, ui=ui if ui is not None else self.ui)
-            if parsedArgs is not None:
-                argText = parsedArgs.argumentNames[0]
-            argumentNames = [arg.strip() for arg in argText.split(",") if arg.strip() != ""]
-            if not argumentNames:
+            if not argText.strip():
+                argumentNames = []
                 emptyArgs = True
+            else:
+                parsedArgs = parseArgumentListText(argText, ui=ui if ui is not None else self.ui)
+                if parsedArgs is not None:
+                    argText = parsedArgs.argumentNames[0]
+                argumentNames = [arg.strip() for arg in argText.split(",") if arg.strip() != ""]
         else:
             argumentNames = None
 
-        if interfaceName:
-            for interface in self._constructsByName.get(interfaceName, ()):
-                methods = interface.findMethods(name, argumentNames)
-                if not methods and emptyArgs:
-                    methods = interface.findMethods(name)
-                if methods:
-                    methods.reverse()
-                    return methods
-            return []
+        for candName in _candidateMethodNames(name):
+            if interfaceName is not None:
+                methods = self._findMethodsOnInterface(interfaceName, candName, argumentNames, emptyArgs=emptyArgs)
+            else:
+                methods = self._findUnqualifiedMethods(candName, argumentNames, emptyArgs=emptyArgs)
+            if methods:
+                return methods
+        return []
 
-        candidates = self._getMethodsByName().get(name)
+    def _findMethodsOnInterface(
+        self,
+        interfaceName: str,
+        name: str,
+        argumentNames: list[str] | None,
+        *,
+        emptyArgs: bool,
+    ) -> list[ast.Construct]:
+        containers = self._constructsByName.get(interfaceName, ())
+        if not containers:
+            return []
+        methods: list[ast.Construct] = []
+        for container in containers:
+            methods.extend(_findContainerMethods(container, name, argumentNames))
+        if not methods and emptyArgs:
+            for container in containers:
+                methods.extend(_findContainerMethods(container, name, None))
+        methods.reverse()
+        return methods
+
+    def _findUnqualifiedMethods(
+        self,
+        name: str,
+        argumentNames: list[str] | None,
+        *,
+        emptyArgs: bool,
+    ) -> list[ast.Construct]:
+        candidates = list(self._getMethodsByName().get(name, ()))
+        # Match `Foo()` / `Foo(a)` to `Foo`'s constructor, but not bare `Foo`
+        # (which refers to the interface itself in autolinks).
+        if argumentNames is not None and name != "constructor":
+            for container in self._constructsByName.get(name, ()):
+                candidates.extend(_findContainerConstructors(container))
         if not candidates:
             return []
         if argumentNames is None:
-            return list(reversed(candidates))
-        if not emptyArgs:
-            result = [m for m in candidates if m.matchesArgumentNames(argumentNames)]
+            result = candidates
         else:
-            # `_getMethodsByName()` walks `self.constructs` in order, so all methods belonging
-            # to the same container object are contiguous in `candidates` (distinct `partial
-            # interface` blocks are separate container objects and intentionally form separate groups).
-            result = []
-            i = 0
-            n = len(candidates)
-            while i < n:
-                parent = candidates[i].parent
-                j = i + 1
-                while j < n and candidates[j].parent is parent:
-                    j += 1
-                group = candidates[i:j]
-                matched = [m for m in group if m.matchesArgumentNames(argumentNames)]
-                result.extend(matched or group)
-                i = j
-        if result:
-            result.reverse()
-            return result
-
-        # Fallback: matches widlparser behavior when `name` exists as a method even with mismatched args.
-        return [candidates[-1]]
+            result = [member for member in candidates if member.matchesArgumentNames(argumentNames)]
+            if not result and emptyArgs:
+                result = candidates
+        result.reverse()
+        return result
 
     def normalizedMethodNames(
         self,

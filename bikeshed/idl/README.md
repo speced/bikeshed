@@ -16,7 +16,7 @@ All internal submodules are lazy-loaded behind [`__init__.py`](__init__.py) so s
 - [`builders.py`](builders.py) — Direct and indirect AST-to-DOM builder (`IDLBuilder`, with monotonic exact line-number tracking and shared semantic rules) and `NewIdlDfn`.
 - [`merge.py`](merge.py) — Conservative markup merger (`mergeMarkup`) that interleaves author-written HTML inside `<pre class=idl>` blocks with parser-generated `<a>`/`<idl>` elements when valid, or drops misnested author markup with errors.
 - [`productions.py`](productions.py) — `nodesFromType()` renderer turning an `ast.IdlType` into a linked `<code class="idl">` element for `argumentdef` tables.
-- [`main.py`](main.py) — Spec-level passes (`markupIDL`, `processIDL`, `markupIDLBlock`), `checkForExtraneousXmp()`, and `getParser()`.
+- [`main.py`](main.py) — Spec-level passes (`markupIDL`, `processIDL`, `markupIDLBlock`), `resolveArgumentMethod()`, `checkForExtraneousXmp()`, and `getParser()`.
 
 ### Module Dependency Order
 
@@ -26,7 +26,7 @@ The package forms a strict acyclic DAG (enforced by `pylint` and `ruff`'s `TID25
 tokenizer
   └─> ast
         ├─> parser (also imports tokenizer)
-        │     └─> queries (also imports ast, parser)
+        │     └─> queries (also imports tokenizer, ast, parser)
         ├─> validation (imports ast)
         ├─> builtins (standalone: config, h, refs.ref)
         │     └─> builders (imports tokenizer, ast, validation, builtins)
@@ -69,7 +69,7 @@ Every node uses `__slots__` and carries `(stream, startTok, endTok)` token spans
   - Top-level containers: `Interface` (covers both `interface` and `interface mixin` via `isMixin`; seeds `members` with any constructor extended attributes before body members), `Namespace`, `Dictionary` (with cycle-safe `hasRequiredMembers(symbolTable)`), `Callback` (either callback function with `returnType`/`arguments`, or `callback interface` wrapping an `Interface`).
   - Top-level definitions/statements: `Enum`, `Typedef`, `Const` (also valid as a member), `IncludesStatement`, `ImplementsStatement` (legacy), `SyntaxErrorConstruct`.
   - Members: `Attribute` (regular, mixin, `readonly`, `inherit`, `static`, `stringifier`), `Operation` (regular, special with `specialToks`, `static`, `stringifier`, and `constructor` with `isConstructor=True`), `IterableMember` (`iterable`, `legacyiterable`, `async_iterable`), `MaplikeMember`, `SetlikeMember`, `DictionaryMember`.
-  - Shared query interface on `Construct` / `_ContainerConstruct`: `idlType`, `name`, `methodName`, `methodNames`, `normalName`, `fullName`, `findMember(s)`, `findMethod(s)`, `findArgument(s)`, `matchesArgumentNames()`. Leading `_` escapes are stripped in `.name` while preserved in `stream.texts[nameTok]`.
+  - Shared query interface on `Construct` / `_ContainerConstruct`: `idlType`, `name`, `methodName`, `methodNames`, `linkingTexts`, `argumentForValues`, `normalName`, `fullName`, `findMember(s)`, `findMethod(s)`, `findArgument(s)`, `matchesArgumentNames()`. Leading `_` escapes are stripped in `.name` while preserved in `stream.texts[nameTok]`.
 
 ### Parser & Queries (`parser.py`, `queries.py`)
 
@@ -84,7 +84,7 @@ Every node uses `__slots__` and carries `(stream, startTok, endTok)` token spans
 - **Query & normalization methods**:
   - `parse(text, ui=None) -> list[ast.Construct]` — Appends parsed constructs to `self.constructs`, updates `self.symbolTable` and `_constructsByName`, invalidates lazy member/method indices, and returns the newly parsed slice.
   - `find(name)` / `findAll(name)` — O(1)-indexed construct lookups plus member/argument search (supports bare names, `Interface/member`, `Interface.member`, `Interface/method/arg`, stripping `(...)`).
-  - `findMethods(methodText)` — Indexed method resolution (such as `Foo/bar(a, b)`, `Foo/bar(long a, DOMString b)`, or `bar()`) with bare-arg-list short-circuiting and empty-parens fallback to all overloads. Used by `argumentdef` tables in [`datablocks/defs.py`](../datablocks/defs.py).
+  - `findMethods(methodText)` — Indexed method resolution with IDL-autolink flexibility (`Foo/bar(a, b)`, omitted optional/variadic args, typed args, argless `Foo/bar()`, parenless `Foo/bar`, constructor aliases `Foo/Foo(...)`/`Foo/Foo`/`Foo(...)`, leading `_` escapes, overloads across `partial` blocks, and unqualified `bar()`). Used via `resolveArgumentMethod()` by [`datablocks/defs.py`](../datablocks/defs.py) and [`dfns/main.py`](../dfns/main.py).
   - `normalizedMethodNames(methodText, interfaceName=None)` — Normalizes typed or untyped method signatures (and optional-arg subsets) for `<dfn method>` and `<dfn argument>` inference in [`dfns/main.py`](../dfns/main.py).
   - `findTypedMembers(refType, memberName, containerName=None)` — Lazy-indexed lookup of `Attribute` / `DictionaryMember` AST nodes used directly by `attribute-info` / `dict-member-info` in [`dfns/attributeInfo.py`](../dfns/attributeInfo.py).
 
@@ -120,8 +120,8 @@ Called from `Spec.processDocument()` right after manual `<dfn>` elements are ind
 - [`Spec.py`](../Spec.py) — Lazily instantiates `doc.widl` via `idl.getParser()`, holds IDL/CDDL pass state in `doc.idlCddl` (`IdlCddlState`), and invokes `idl.markupIDL(self)` and `idl.processIDL(self)`.
 - [`links.py`](../links.py) (`processAutolinks`) — Consumes `doc.idlCddl.preResolvedRefs` to skip `classifyLink` / `getRef` for pre-resolved manual-dfn and WebIDL built-in links while preserving document-order `ref-for-*` numbering and `refsJSON` ref-hints.
 - [`dfns/attributeInfo.py`](../dfns/attributeInfo.py) (`fillAttributeInfoSpans`) — Queries `doc.widl.findTypedMembers()` directly for `attribute-info` and `dict-member-info` spans.
-- [`datablocks/defs.py`](../datablocks/defs.py) (`formatArgumentdefTables`) — Resolves methods via `doc.widl.findMethods()`, checks `arg.type.nullable`, and renders parameter types via `idl.nodesFromType(arg.type)`.
-- [`dfns/main.py`](../dfns/main.py) (`classifyDfns`) — Calls `doc.widl.normalizedMethodNames()` for `<dfn method>` and inferred `<dfn argument>` linking texts.
+- [`datablocks/defs.py`](../datablocks/defs.py) (`formatArgumentdefTables`) — Runs before `dfns.processDfns()`, resolves methods and canonical `data-dfn-for` values via `idl.resolveArgumentMethod()`, checks `arg.type.nullable`, and renders parameter types via `idl.nodesFromType(arg.type)`.
+- [`dfns/main.py`](../dfns/main.py) (`classifyDfns`) — Calls `doc.widl.normalizedMethodNames()` for `<dfn method>` linking texts and `idl.resolveArgumentMethod()` to expand standalone `<dfn argument>` `data-dfn-for` values.
 - [`boilerplate/indexes.py`](../boilerplate/indexes.py) (`addIDLSection`) — Reuses `doc.idlCddl.normativeIdlBlocks` and builds a detached `<pre>` via `_buildIndexPre()` (shared with `addCDDLSection`) before attaching once.
 - [`lint/missingExposed.py`](../lint/missingExposed.py) — Inspects `doc.widl.constructs` for `[Exposed]` / `[NoInterfaceObject]` / `[LegacyNoInterfaceObject]` on non-partial namespaces, non-mixin interfaces, and callback interfaces with constants, emitting exact line numbers via `construct.nameLineNum`.
 

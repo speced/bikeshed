@@ -9,6 +9,9 @@ from .. import config, h, idl, t
 from .. import messages as m
 from ..translate import _t, _tMark
 
+if t.TYPE_CHECKING:
+    from ..idl.ast import Construct
+
 CANONICAL_DEF_KEYS: tuple[str, ...] = (
     _tMark("Name"),
     _tMark("Value"),
@@ -300,25 +303,37 @@ def transformArgumentdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT 
     if table.hasAttr("for"):
         table.renameAttr("for", "data-dfn-for")
     if table.hasAttr("data-dfn-for"):
-        forValue = table.get("data-dfn-for", "")
-        interface, _, method = forValue.partition("/")
-        interface = interface.strip()
-        method = method.strip()
-        if not interface or not method:
-            m.die(f"Argumentdef for='' values need to specify 'interface/method()'. Got '{forValue}'.", el=el)
-            return None
+        forValue = table.get("data-dfn-for", "").strip()
+        if "/" in forValue:
+            interface, _, method = forValue.partition("/")
+            interface = interface.strip()
+            method = method.strip()
+            if not interface or not method:
+                m.die(
+                    f"Argumentdef for='' values need to specify 'interface/method()' or 'method()'. Got '{forValue}'.",
+                    el=el,
+                )
+                return None
+        else:
+            interface = ""
+            method = forValue
+            if not method:
+                m.die("Argumentdef blocks need a non-empty for='interface/method()' attribute.", el=el)
+                return None
     else:
         m.die("Argumentdef blocks need a for='interface/method()' attribute.", el=el)
         return None
+
+    captionAttrs = {"data-link-type": "idl", "bs-lt": method, "bs-argumentdef-caption": ""}
+    if interface:
+        captionAttrs["bs-link-for"] = interface
+    captionText = f"{interface}.{method}" if interface else method
 
     table.appendChild(
         h.E.caption(
             {},
             _t("Arguments for the "),
-            h.E.a(
-                {"data-link-type": "idl", "bs-lt": method, "bs-link-for": interface},
-                f"{interface}.{method}",
-            ),
+            h.E.a(captionAttrs, captionText),
             _t(" method."),
         ),
         h.E.thead(
@@ -566,27 +581,47 @@ def formatElementdefTables(doc: t.SpecT) -> None:
                 )
 
 
+def _updateArgumentdefCaption(table: t.ElementT, method: Construct) -> None:
+    """Point a generated `argumentdef` caption link at the resolved canonical method."""
+    interfaceName = method.parent.name if method.parent is not None else None
+    linkingTexts = method.linkingTexts
+    if not interfaceName or not linkingTexts:
+        return
+    for child in table.elementChildren():
+        if child.tag != "caption":
+            continue
+        for link in child.iterElements("a"):
+            if not link.hasAttr("bs-argumentdef-caption"):
+                continue
+            link.removeAttr("bs-argumentdef-caption")
+            hadInterface = bool(link.get("bs-link-for"))
+            link.set("bs-link-for", interfaceName)
+            if link.get("bs-lt") not in linkingTexts:
+                # Prefer methodName (`constructor(...)` for constructors) so a constructor caption
+                # won't collide with a same-named `method` <dfn> under `data-link-type="idl"`.
+                link.set("bs-lt", method.methodName or linkingTexts[0])
+            if not hadInterface:
+                label = link.textContent()
+                if not label.startswith((f"{interfaceName}.", f"{interfaceName}(")):
+                    link.replaceContents([f"{interfaceName}.{label}"])
+            return
+
+
 def formatArgumentdefTables(doc: t.SpecT) -> None:
-    """Populate Type/Nullable/Optional columns in `argumentdef` tables from parsed WebIDL methods."""
+    """Resolve `data-dfn-for` and populate Type/Nullable/Optional columns in `argumentdef` tables."""
     for table in h.findByClass(doc, "argumentdef"):
         if table.tag != "table":
             continue
         forMethod = table.get("data-dfn-for", "")
         if not forMethod:
             continue
-        methods = doc.widl.findMethods(forMethod, ui=idl.IDLUI.fromEl(table))
-        if len(methods) > 1:
-            methodOptions = "\n".join("  " + method.fullName for method in methods if method.fullName)
-            m.die(
-                f"Multiple methods matching the argument signature '{forMethod}'. Switch to one of the following to disambiguate:\n{methodOptions}",
-                el=table,
-            )
+        resolved = idl.resolveArgumentMethod(doc, forMethod, el=table, requireMatch=True)
+        if resolved is None:
             continue
-        elif not methods:
-            m.die(f"Can't find method '{forMethod}'.", el=table)
-            continue
-        else:
-            method = methods[0]
+        method, forList = resolved
+        if forList:
+            table.set("data-dfn-for", ", ".join(forList))
+        _updateArgumentdefCaption(table, method)
         tbodyRows = [tr for tbody in table.iterElements("tbody") for tr in tbody.elementChildren() if tr.tag == "tr"]
         for i, tr in enumerate(tbodyRows):
             tds = list(tr.iterElements("td"))

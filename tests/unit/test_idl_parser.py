@@ -323,6 +323,74 @@ class TestIdlQueriesAndNormalization(unittest.TestCase):
         self.assertEqual(len(parser.findMethods("Foo/varop(first, ...rest)")), 1)
         self.assertEqual(len(parser.findMethods("Foo/varop(long first, DOMString... rest)")), 1)
 
+    def test_findMethods_autolink_flexibility(self) -> None:
+        parser = IDLParser(
+            """
+            interface Foo {
+              constructor(long a, optional DOMString b);
+              undefined _or(boolean flag);
+              undefined unique(long x, long y);
+              getter DOMString (unsigned long index);
+            };
+            interface Multi {
+              constructor(long x);
+              constructor(long x, long y);
+            };
+            interface Part {
+              undefined split(long a);
+              undefined zero(long a);
+            };
+            partial interface Part {
+              undefined split(DOMString b);
+              undefined zero();
+            };
+            interface Other {
+              undefined zero(long z);
+            };
+            """,
+        )
+        # Constructor aliases: qualified with/without parens, unqualified only with parens
+        for spec in (
+            "Foo/Foo()",
+            "Foo/Foo(a)",
+            "Foo/Foo",
+            "Foo/constructor()",
+            "Foo/constructor(a)",
+            "Foo()",
+            "Foo(a)",
+        ):
+            found = parser.findMethods(spec)
+            self.assertEqual([meth.fullName for meth in found], ["Foo/constructor(a, b)"], spec)
+        self.assertEqual(parser.findMethods("Foo"), [])
+        self.assertEqual(
+            parser.findMethods("Foo/Foo()")[0].argumentForValues,
+            ["Foo/Foo(a, b)", "Foo/constructor(a, b)", "Foo/Foo(a)", "Foo/constructor(a)"],
+        )
+
+        # Overloaded constructors
+        self.assertEqual(len(parser.findMethods("Multi/Multi()")), 2)
+        self.assertEqual([meth.fullName for meth in parser.findMethods("Multi/Multi(x)")], ["Multi/constructor(x)"])
+
+        # Leading underscore escape and synthetic special-operation names
+        for spec in ("Foo/_or()", "Foo/or()", "Foo/_or", "_or()"):
+            self.assertEqual([meth.fullName for meth in parser.findMethods(spec)], ["Foo/or(flag)"], spec)
+        self.assertEqual(
+            [meth.fullName for meth in parser.findMethods("Foo/__getter__(index)")],
+            ["Foo/__getter__(index)"],
+        )
+
+        # Whitespace and malformed specifiers
+        self.assertEqual([meth.fullName for meth in parser.findMethods(" Foo / unique(x,\n y) ")], ["Foo/unique(x, y)"])
+        self.assertEqual([meth.fullName for meth in parser.findMethods("Foo/unique(x,y)")], ["Foo/unique(x, y)"])
+        for bad in ("Foo/unique/x", "Foo/unique(x", "Foo/unique(x, y) extra", "unique(wrong)", "Foo/unique(,)"):
+            self.assertEqual(parser.findMethods(bad), [], bad)
+
+        # Partial interface overloads and exact 0-arg preference across containers
+        self.assertEqual(len(parser.findMethods("Part/split()")), 2)
+        self.assertEqual([meth.fullName for meth in parser.findMethods("Part/zero()")], ["Part/zero()"])
+        self.assertEqual(len(parser.findMethods("Part/zero")), 2)
+        self.assertEqual([meth.fullName for meth in parser.findMethods("zero()")], ["Part/zero()"])
+
 
 class TestIdlErrorRecoveryAndValidation(unittest.TestCase):
     def test_syntax_errors_missing_semicolons_and_variadic_error(self) -> None:

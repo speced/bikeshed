@@ -8,6 +8,7 @@ if t.TYPE_CHECKING:
     from .main import (
         getParser,
         markupIDLBlock,
+        resolveArgumentMethod,
     )
     from .merge import mergeMarkup
     from .productions import nodesFromType
@@ -18,6 +19,7 @@ _EXPORTS: dict[str, str] = {
     "IDLParser": "queries",
     "getParser": "main",
     "markupIDLBlock": "main",
+    "resolveArgumentMethod": "main",
     "normalizeIdlWhitespace": "builtins",
     "IDLUI": "validation",
     "IDLSilent": "validation",

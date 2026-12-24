@@ -350,6 +350,19 @@ class Construct:
         return []
 
     @property
+    def linkingTexts(self) -> list[str]:
+        """Return all canonical linking texts for a method-ish construct (including constructor aliases)."""
+        return self.methodNames
+
+    @property
+    def argumentForValues(self) -> list[str]:
+        """Return canonical `Interface/method(...)` `for` values for this construct's arguments."""
+        if self.parent is None or not self.parent.name:
+            return []
+        parentName = self.parent.name
+        return [f"{parentName}/{meth}" for meth in self.linkingTexts]
+
+    @property
     def normalName(self) -> str | None:
         return self.methodName if self.methodName else self.name
 
@@ -758,6 +771,49 @@ class Operation(Construct):
             return []
         prefix = self._name or ""
         return [f"{prefix}({argName})" for argName in self._arguments.argumentNames]
+
+    @property
+    def linkingTexts(self) -> list[str]:
+        """
+        Return all canonical linking texts for this operation.
+        The full linking text is "foo(bar, baz)"; beyond that, any optional
+        or variadic arguments can be omitted, and constructors also include
+        the owning interface's name before each `constructor(...)` variant.
+        """
+        args = self._arguments.arguments if self._arguments is not None else []
+        methodName = t.cast(str, self._name)
+        isCtor = self.isConstructor
+        parentName = t.cast(str, self.parent.name) if isCtor and self.parent is not None else ""
+
+        if not args:
+            return [f"{parentName}()", "constructor()"] if isCtor else [f"{methodName}()"]
+
+        # Valid WebIDL forbids required args after optional/variadic args (and anything after
+        # variadic), so truncating at every prefix `args[:i]` from `optStart` produces all valid
+        # call-arity variants, while the final full signature preserves the `...` variadic marker.
+        optStart: int | None = None
+        for i, arg in enumerate(args):
+            if arg.optional or arg.variadic:
+                optStart = i
+                break
+
+        fullArgStr = ", ".join(f"...{arg.name}" if arg.variadic else arg.name for arg in args if arg.name)
+        fullName = f"{methodName}({fullArgStr})"
+        if optStart is None:
+            return [f"{parentName}({fullArgStr})", fullName] if isCtor else [fullName]
+
+        texts: list[str] = []
+        prefixes = [methodName, parentName] if isCtor else [methodName]
+        for i in range(optStart, len(args)):
+            argText = ", ".join(arg.name for arg in args[:i])
+            for prefix in prefixes:
+                texts.append(f"{prefix}({argText})")
+
+        texts.append(fullName)
+        if isCtor:
+            texts.append(f"{parentName}({fullArgStr})")
+        texts.reverse()
+        return texts
 
 
 class IterableMember(Construct):
