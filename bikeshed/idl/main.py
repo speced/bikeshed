@@ -221,8 +221,18 @@ def resolveArgumentMethod(
     method = methods[0]
     forList = method.argumentForValues
     normalized = normalizeIdlWhitespace(forMethod)
-    if normalized in forList and forList[0] != normalized:
-        forList = config.uniqueList([normalized, *forList])
+    if normalized in forList:
+        # On a non-clashing static method, keep the bare signature first so the
+        # generated argument ID stays on the default (non-`!static`) form.
+        preferred = normalized
+        if "/static " in normalized:
+            owner, _, meth = normalized.partition("/")
+            if meth.startswith("static "):
+                bare = f"{owner}/{meth.removeprefix('static ')}"
+                if bare in forList:
+                    preferred = bare
+        if forList[0] != preferred:
+            forList = config.uniqueList([preferred, *forList])
     return method, forList
 
 

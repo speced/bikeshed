@@ -231,5 +231,5 @@ typeRe["type"] = re.compile(r"^<[\w-]+>$")
 typeRe["function"] = re.compile(r"^[\w-]+\(.*\)$")
 typeRe["selector"] = re.compile(r"^::?[\w-]+(\(|$)")
 typeRe["constructor"] = typeRe["function"]
-typeRe["method"] = typeRe["function"]
+typeRe["method"] = re.compile(r"^(?:static )?[\w-]+\(.*\)$")
 typeRe["interface"] = re.compile(r"^\w+$")

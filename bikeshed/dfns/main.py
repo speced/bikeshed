@@ -82,6 +82,7 @@ _IDL_TYPES_USING_FOR: frozenset[str] = config.idlTypes & config.typesUsingFor
 _CONSTRUCTOR_NEW_RE = re.compile(r"^new\s+([\w\[\]-]+\s*\(.*\))$")
 _CONSTRUCTOR_NAME_RE = re.compile(r"^([\w-]+)\s*\(.*\)$")
 _METHOD_LT_RE = re.compile(r"^[\w\[\]-]+\s*\(.*\)$", re.DOTALL)
+_STATIC_METHOD_LT_RE = re.compile(r"^(?:static\s+)?[\w\[\]-]+\s*\(.*\)$", re.DOTALL)
 
 
 def _inferConstructorFor(doc: t.SpecT, primaryDfnText: str) -> str | None:
@@ -116,7 +117,8 @@ def _normalizeFunctionishDfn(
             el=el,
         )
         return None
-    if not re.match(r"^[\w\[\]-]+\s*\(", primaryDfnText):
+    nameRe = r"^(?:static\s+)?[\w\[\]-]+\s*\(" if dfnType == "method" else r"^[\w\[\]-]+\s*\("
+    if not re.match(nameRe, primaryDfnText):
         m.die(
             f"Function/method names can only contain alphanums, underscores, dashes, or []. Got '{primaryDfnText}'.",
             el=el,
@@ -142,10 +144,11 @@ def _normalizeFunctionishDfn(
         ui = idl.IDLUI.fromEl(el)
         names: list[str] = []
         seen: set[str] = set()
+        ltRe = _STATIC_METHOD_LT_RE if dfnType == "method" else _METHOD_LT_RE
         for part in rawLts:
             if part in seen:
                 continue
-            if _METHOD_LT_RE.match(part):
+            if ltRe.match(part):
                 expanded = doc.widl.normalizedMethodNames(part, forVals, ui=ui, dfnType=dfnType)
             else:
                 expanded = [part]
@@ -205,6 +208,51 @@ def _normalizeArgumentDfnFor(doc: t.SpecT, el: t.ElementT, dfnFor: str) -> str:
     return ", ".join(expanded) if expanded != rawFors else dfnFor
 
 
+def _findAttributeLinkingTexts(doc: t.SpecT, query: str, forVals: list[str]) -> list[str]:
+    prefix = "static " if query.startswith("static ") else ""
+    bare = query[len(prefix) :]
+    altQuery = f"{prefix}{bare[1:]}" if bare.startswith("_") and len(bare) > 1 else None
+    matched: list[str] = []
+    for iface in forVals:
+        attrs = doc.widl.findTypedMembers("attribute", query, iface)
+        if not attrs and altQuery is not None:
+            attrs = doc.widl.findTypedMembers("attribute", altQuery, iface)
+        for attr in attrs:
+            matched.extend(attr.linkingTexts)
+    return matched
+
+
+def _normalizeStaticAttributeDfn(
+    doc: t.SpecT,
+    el: t.ElementT,
+    primaryDfnText: str,
+    dfnFor: str | None,
+) -> str:
+    """
+    Expand a prose `<dfn attribute>` to canonical IDL linking texts when it uses a `static ` prefix,
+    or when a bare name unambiguously matches a clashing static attribute (e.g. clashed only with a method).
+    """
+    forVals = config.splitForValues(dfnFor) if dfnFor else []
+    if not forVals:
+        return primaryDfnText
+    rawLt = el.get("data-lt")
+    rawLts = [" ".join(x.split()) for x in rawLt.split("|") if x.strip()] if rawLt is not None else [primaryDfnText]
+    names: list[str] = []
+    changed = False
+    for part in rawLts:
+        matched = _findAttributeLinkingTexts(doc, part, forVals)
+        if matched and (part.startswith("static ") or all(lt.startswith("static ") for lt in matched)):
+            names.extend(matched)
+            changed = True
+        else:
+            names.append(part)
+    if not changed:
+        return primaryDfnText
+    uniqueNames = config.uniqueList(names)
+    el.set("data-lt", "|".join(uniqueNames))
+    return uniqueNames[0]
+
+
 def _assignDfnId(
     doc: t.SpecT,
     el: t.ElementT,
@@ -213,6 +261,15 @@ def _assignDfnId(
     dfnFor: str | None,
 ) -> None:
     singleFor: str | None = config.splitForValues(dfnFor)[0] if dfnFor else None
+    if (
+        (dfnType in ("method", "attribute") and primaryDfnText.startswith("static "))
+        or (dfnType == "argument" and singleFor is not None and "static " in singleFor)
+    ) and (staticIds := idl.staticIdlDfnIds(dfnType, primaryDfnText, singleFor)) is not None:
+        rawId, altId = staticIds
+        if altId is not None:
+            el.set("bs-alternate-id", altId)
+        el.set("id", h.safeID(doc, rawId))
+        return
     if dfnType in _IDL_FUNCTIONISH_TYPES:
         match = re.match(r"[^(]*", primaryDfnText)
         parenlessID = match.group(0) if match else primaryDfnText
@@ -293,6 +350,13 @@ def classifyDfns(doc: t.SpecT, dfns: list[t.ElementT]) -> None:
             if normalized is None:
                 continue
             primaryDfnText = normalized
+        elif (
+            dfnType == "attribute"
+            and doc.hasWidl
+            and not el.hasAttr("bs-idl-type")
+            and (primaryDfnText.startswith("static ") or doc.widl.hasStaticClashes)
+        ):
+            primaryDfnText = _normalizeStaticAttributeDfn(doc, el, primaryDfnText, dfnFor)
         # Automatically fill in id if necessary.
         if el.get("id") is None:
             _assignDfnId(doc, el, dfnType, primaryDfnText, dfnFor)

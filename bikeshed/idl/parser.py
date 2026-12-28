@@ -977,6 +977,7 @@ def _parseAttributeRest(
     extAttrs: ast.ExtendedAttributeList | None,
     parent: ast.Construct | None,
     *,
+    isStatic: bool = False,
     stringifierTok: int = NO_TOK,
 ) -> ast.Attribute | None:
     """Parse `["readonly"] "attribute" TypeWithExtendedAttributes AttributeName [Ignore] ";"`."""
@@ -1008,6 +1009,7 @@ def _parseAttributeRest(
         parent=parent,
         extendedAttributes=extAttrs,
         readonly=readonly,
+        isStatic=isStatic,
         stringifierTok=stringifierTok,
     )
     _setExtAttrParent(extAttrs, attr)
@@ -1024,6 +1026,7 @@ def _parseOperationRest(
     idlType: ast.IdlConstructType = "method",
     specialToks: list[int] | None = None,
     stringifierTok: int = NO_TOK,
+    isStatic: bool = False,
 ) -> ast.Operation | None:
     """Parse `[OperationName] "(" [ArgumentList] ")" [Ignore] ";"`."""
     kinds = stream.kinds
@@ -1063,6 +1066,7 @@ def _parseOperationRest(
         arguments=args,
         specialToks=specialToks,
         stringifierTok=stringifierTok,
+        isStatic=isStatic,
         parent=parent,
         extendedAttributes=extAttrs,
     )
@@ -1176,11 +1180,11 @@ def _parseStaticMember(
     stream.pos += 1
     pos = stream.pos
     if kinds[pos] == TOK_KEYWORD and texts[pos] in ("readonly", "attribute"):
-        return _parseAttributeRest(stream, startTok, extAttrs, parent)
+        return _parseAttributeRest(stream, startTok, extAttrs, parent, isStatic=True)
     retType = _parseType(stream, withExtAttrs=False, parent=None)
     if retType is None:
         return None
-    return _parseOperationRest(stream, startTok, extAttrs, parent, retType)
+    return _parseOperationRest(stream, startTok, extAttrs, parent, retType, isStatic=True)
 
 
 def _parseIterable(

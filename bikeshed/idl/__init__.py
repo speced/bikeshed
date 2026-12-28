@@ -4,7 +4,7 @@ from .. import h, t
 
 if t.TYPE_CHECKING:
     from .builders import IDLBuilder
-    from .builtins import normalizeIdlWhitespace
+    from .builtins import normalizeIdlWhitespace, staticIdlDfnIds
     from .main import (
         getParser,
         markupIDLBlock,
@@ -21,6 +21,7 @@ _EXPORTS: dict[str, str] = {
     "markupIDLBlock": "main",
     "resolveArgumentMethod": "main",
     "normalizeIdlWhitespace": "builtins",
+    "staticIdlDfnIds": "builtins",
     "IDLUI": "validation",
     "IDLSilent": "validation",
     "IDLBuilder": "builders",

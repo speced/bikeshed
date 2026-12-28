@@ -9,6 +9,7 @@ from .builtins import (
     mergeManualDfnLinkingTexts,
     parseForcedInterfaces,
     resolveWebIDLBuiltin,
+    staticIdlDfnIds,
 )
 from .tokenizer import NO_TOK, TokenStream
 
@@ -395,7 +396,12 @@ class IDLBuilder:
             attrs["id"] = presetId
         else:
             singleFor = effectiveForList[0] if effectiveForList else None
-            if idlType in _IDL_FUNCTIONISH_TYPES:
+            staticIds = staticIdlDfnIds(idlType, primaryDfnText, singleFor)
+            if staticIds is not None:
+                rawId, altId = staticIds
+                if altId is not None:
+                    el.rareBs = {"bs-alternate-id": altId}
+            elif idlType in _IDL_FUNCTIONISH_TYPES:
                 parenIdx = primaryDfnText.find("(")
                 parenlessID = primaryDfnText[:parenIdx] if parenIdx >= 0 else primaryDfnText
                 rawId = config.simplifyText(f"{singleFor}-{parenlessID}()")
@@ -708,6 +714,9 @@ class IDLBuilder:
         elif idlType in config.functionishTypes:
             assert isinstance(construct, ast.Operation)
             linkingTexts = self._getMethodLinkingTexts(construct)
+        elif idlType == "attribute":
+            assert isinstance(construct, ast.Attribute)
+            linkingTexts = construct.linkingTexts
         else:
             normalName = construct.normalName
             assert normalName is not None

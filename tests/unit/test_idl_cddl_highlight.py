@@ -1178,6 +1178,427 @@ interface Mistyped {
             self.assertEqual(h.linkTextsFromElement(mistyped), ["Mistyped(x)"])
         self.assertIn("Multiple methods on 'Split' match 'dup()'", badConsole)
 
+    def test_static_idl_aliases_and_clashes(self) -> None:
+        """Static methods and attributes always get `static ` aliases and shift to `!static` IDs on clash."""
+        body = """
+<xmp class=idl>
+[Exposed=Window]
+interface Solo {
+\tstatic USVString onlyStatic(DOMString a, optional long b);
+\tstatic readonly attribute unsigned long count;
+\tstatic undefined pair(long x);
+\tstatic undefined pair(DOMString y);
+\tstatic undefined proseOnly(long v);
+\tstatic readonly attribute boolean proseAttr;
+};
+
+interface mixin BodyMix {
+\tundefined json();
+};
+[Exposed=Window]
+interface Resp {
+\tstatic undefined json(any data);
+};
+Resp includes BodyMix;
+
+[Exposed=Window]
+interface Decoder {
+\tstatic USVString decode(optional DOMString input, optional DOMString options);
+\tUSVString decode(optional DOMString input, optional DOMString options);
+\tstatic undefined ping();
+\tundefined ping();
+\tstatic undefined parse(DOMString raw);
+\tundefined parse(long code);
+\tstatic undefined multi(long a);
+\tstatic undefined multi(DOMString b);
+\tundefined multi(long a);
+\tstatic readonly attribute unsigned long label;
+\tattribute DOMString label;
+\tstatic undefined mixed();
+\tattribute long mixed;
+\tstatic undefined _or(long x);
+\tundefined _or(long x);
+};
+
+[Exposed=Window]
+interface SplitA {
+\tstatic undefined hop();
+};
+[Exposed=Window]
+interface SplitB {
+\tattribute long tag;
+};
+
+[Exposed=Window]
+interface Prose {
+\tstatic undefined run(boolean x);
+\tundefined run(DOMString x);
+\tstatic undefined go(long y);
+\tundefined go(long y);
+\tstatic undefined half();
+\tundefined half();
+\tstatic readonly attribute unsigned long mode;
+\tattribute DOMString mode;
+};
+</xmp>
+
+<xmp class=idl>
+partial interface SplitA {
+\tundefined hop();
+};
+partial interface SplitB {
+\tstatic readonly attribute DOMString tag;
+};
+</xmp>
+
+<pre class=idl>
+[Exposed=Window]
+interface Merged {
+\tstatic undefined flip(long n);
+\tundefined flip(long n);
+\tstatic readonly attribute long flag;
+\tattribute long flag;
+\t// <span class=note-marker>keep merged path</span>
+};
+</pre>
+
+The <dfn method for=Solo>static proseOnly(|v|)</dfn> method takes <dfn argument for="Solo/static proseOnly(v)">v</dfn> (|v|),
+and <dfn attribute for=Solo>static proseAttr</dfn> is static.
+
+The <dfn method for=Prose>run(|x|)</dfn> and static <dfn method for=Prose lt="static run(x)">run(|x|)</dfn> methods,
+plus <dfn method for=Prose>static go(|y|)</dfn>, <dfn method for=Prose>go(|y|)</dfn>,
+and only regular <dfn method for=Prose>half()</dfn>.
+
+<dl id=prose-attrs dfn-type=attribute dfn-for=Prose>
+\t<dt><dfn>mode</dfn></dt>
+\t<dd>Regular mode.</dd>
+\t<dt><dfn lt="static mode">mode</dfn></dt>
+\t<dd>Static mode.</dd>
+</dl>
+
+<pre class=argumentdef id=prose-run-args for="Prose/static run()">
+x: Static flag.
+</pre>
+
+<p id=links>
+{{Solo/onlyStatic()}}
+{{Solo/static onlyStatic()}}
+{{Solo/static count}}
+{{Solo/static onlyStatic()/a}}
+{{Decoder/decode()}}
+{{Decoder/static decode()}}
+{{Decoder/static decode()|Decoder.decode()}}
+{{Decoder/static decode()!!method}}
+{{Decoder/decode()/input}}
+{{Decoder/static decode()/input}}
+{{Decoder/parse()}}
+{{Decoder/static parse()}}
+{{Decoder/static parse()/raw}}
+{{Decoder/label}}
+{{Decoder/static label}}
+{{Decoder/static label!!attribute}}
+{{Decoder/static _or()}}
+{{Decoder/static _or()/x}}
+{{static ping()}}
+</p>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertEqual(console, "")
+        with doc:
+            dfnsById = {el.get("id"): el for el in h.findDfns(doc) if el.get("id")}
+            expectedLts = {
+                # Non-clashing static members keep default IDs and append `static ` aliases.
+                "dom-solo-onlystatic": [
+                    "onlyStatic(a, b)",
+                    "onlyStatic(a)",
+                    "static onlyStatic(a, b)",
+                    "static onlyStatic(a)",
+                ],
+                "dom-solo-count": ["count", "static count"],
+                "dom-solo-pair": ["pair(x)", "static pair(x)"],
+                "dom-solo-pair-y": ["pair(y)", "static pair(y)"],
+                "dom-solo-proseonly": ["proseOnly(v)", "static proseOnly(v)"],
+                "dom-solo-proseattr": ["proseAttr", "static proseAttr"],
+                # Mixin `includes` is not a clash.
+                "dom-resp-json": ["json(data)", "static json(data)"],
+                "dom-bodymix-json": ["json()"],
+                # Clashing static members shift to `!static` IDs and drop bare linking texts.
+                "dom-decoder-decode": ["decode(input, options)", "decode(input)", "decode()"],
+                "dom-decoder-!static-decode": [
+                    "static decode(input, options)",
+                    "static decode(input)",
+                    "static decode()",
+                ],
+                "dom-decoder-ping": ["ping()"],
+                "dom-decoder-!static-ping": ["static ping()"],
+                "dom-decoder-parse": ["parse(code)"],
+                "dom-decoder-!static-parse": ["static parse(raw)"],
+                "dom-decoder-multi": ["multi(a)"],
+                "dom-decoder-!static-multi": ["static multi(a)"],
+                "dom-decoder-!static-multi-b": ["static multi(b)"],
+                "dom-decoder-label": ["label"],
+                "dom-decoder-!static-label": ["static label"],
+                "dom-decoder-mixed": ["mixed"],
+                "dom-decoder-!static-mixed": ["static mixed()"],
+                "dom-decoder-or": ["or(x)"],
+                "dom-decoder-!static-or": ["static or(x)"],
+                # Clashes across `partial interface` blocks in either order.
+                "dom-splita-hop": ["hop()"],
+                "dom-splita-!static-hop": ["static hop()"],
+                "dom-splitb-tag": ["tag"],
+                "dom-splitb-!static-tag": ["static tag"],
+                # Prose dfns (including single regular `half()` leaving static `half()` defined in IDL).
+                "dom-prose-run": ["run(x)"],
+                "dom-prose-!static-run": ["static run(x)"],
+                "dom-prose-go": ["go(y)"],
+                "dom-prose-!static-go": ["static go(y)"],
+                "dom-prose-half": ["half()"],
+                "dom-prose-!static-half": ["static half()"],
+                "dom-prose-mode": ["mode"],
+                "dom-prose-!static-mode": ["static mode"],
+                # Merged IDL block path.
+                "dom-merged-flip": ["flip(n)"],
+                "dom-merged-!static-flip": ["static flip(n)"],
+                "dom-merged-flag": ["flag"],
+                "dom-merged-!static-flag": ["static flag"],
+            }
+            for dfnId, lts in expectedLts.items():
+                self.assertIn(dfnId, dfnsById)
+                self.assertEqual(h.linkTextsFromElement(dfnsById[dfnId]), lts, dfnId)
+
+            # Argument IDs and `data-dfn-for` values.
+            self.assertEqual(
+                dfnsById["dom-solo-onlystatic-a-b-a"].get("data-dfn-for"),
+                "Solo/onlyStatic(a, b), Solo/onlyStatic(a), Solo/static onlyStatic(a, b), Solo/static onlyStatic(a)",
+            )
+            self.assertEqual(
+                dfnsById["dom-solo-proseonly-v-v"].get("data-dfn-for"),
+                "Solo/proseOnly(v), Solo/static proseOnly(v)",
+            )
+            self.assertEqual(
+                dfnsById["dom-decoder-decode-input-options-input"].get("data-dfn-for"),
+                "Decoder/decode(input, options), Decoder/decode(input), Decoder/decode()",
+            )
+            self.assertEqual(
+                dfnsById["dom-decoder-!static-decode-input-options-input"].get("data-dfn-for"),
+                "Decoder/static decode(input, options), Decoder/static decode(input), Decoder/static decode()",
+            )
+            self.assertIn("dom-decoder-!static-decode-input-options-options", dfnsById)
+            self.assertIn("dom-merged-!static-flip-n-n", dfnsById)
+            self.assertEqual(dfnsById["dom-prose-!static-run-x-x"].get("data-dfn-for"), "Prose/static run(x)")
+
+            # `attribute-info` distinguishes regular and static attributes.
+            attrDl = find("#prose-attrs", doc)
+            assert attrDl is not None
+            dts = [dt.textContent() for dt in h.findByTag(attrDl, "dt")]
+            self.assertEqual(dts, ["mode,  of type DOMString", "mode,  of type unsigned long, readonly"])
+
+            # `argumentdef` caption strips `static`, links to the static method, and uses its parameter type.
+            argTable = find("#prose-run-args", doc)
+            assert argTable is not None
+            captionLink = find("caption a", argTable)
+            assert captionLink is not None
+            self.assertEqual(captionLink.textContent(), "Prose.run()")
+            self.assertEqual(captionLink.get("href"), "#dom-prose-!static-run")
+            tds = h.findByTag(argTable, "td")
+            self.assertEqual(tds[1].textContent().strip(), "boolean")
+
+            # Autolinks resolve to the right target and omit `static ` from default visible text.
+            linksP = find("#links", doc)
+            assert linksP is not None
+            gotLinks = [(a.textContent(), a.get("href")) for a in h.findByTag(linksP, "a")]
+            self.assertEqual(
+                gotLinks,
+                [
+                    ("onlyStatic()", "#dom-solo-onlystatic"),
+                    ("onlyStatic()", "#dom-solo-onlystatic"),
+                    ("count", "#dom-solo-count"),
+                    ("a", "#dom-solo-onlystatic-a-b-a"),
+                    ("decode()", "#dom-decoder-decode"),
+                    ("decode()", "#dom-decoder-!static-decode"),
+                    ("Decoder.decode()", "#dom-decoder-!static-decode"),
+                    ("decode()", "#dom-decoder-!static-decode"),
+                    ("input", "#dom-decoder-decode-input-options-input"),
+                    ("input", "#dom-decoder-!static-decode-input-options-input"),
+                    ("parse()", "#dom-decoder-parse"),
+                    ("parse()", "#dom-decoder-!static-parse"),
+                    ("raw", "#dom-decoder-!static-parse-raw-raw"),
+                    ("label", "#dom-decoder-label"),
+                    ("label", "#dom-decoder-!static-label"),
+                    ("label", "#dom-decoder-!static-label"),
+                    ("_or()", "#dom-decoder-!static-or"),
+                    ("x", "#dom-decoder-!static-or-x-x"),
+                    ("ping()", "#dom-decoder-!static-ping"),
+                ],
+            )
+
+        badBody = """
+<xmp class=idl>
+[Exposed=Window]
+interface Amb {
+\tstatic undefined multi(long a);
+\tstatic undefined multi(DOMString b);
+\tundefined multi();
+\tundefined _static(long k);
+};
+</xmp>
+<dfn method for=Amb>static multi()</dfn>
+<dfn argument for="Amb/static multi()">z</dfn>
+<dfn constructor for=Amb>static Amb()</dfn>
+<dfn method for=Amb>static (k)</dfn>
+"""
+        badDoc, badConsole = _preprocessSpec(badBody)
+        with badDoc:
+            badDfns = {el.get("id"): el for el in h.findDfns(badDoc) if el.get("id")}
+            self.assertIn("dom-amb-static", badDfns)
+            self.assertEqual(h.linkTextsFromElement(badDfns["dom-amb-static"]), ["static(k)"])
+        self.assertIn("Multiple methods on 'Amb' match 'static multi()'", badConsole)
+        self.assertIn("  static multi(a)", badConsole)
+        self.assertIn("  static multi(b)", badConsole)
+        self.assertIn("  Amb/static multi(a)", badConsole)
+        self.assertIn("  Amb/static multi(b)", badConsole)
+        self.assertIn("Got 'static Amb()'", badConsole)
+
+    def test_static_idl_unambiguous_bare_dfn_fallback(self) -> None:
+        """Bare prose dfns and argument refs link to a clashing static member when no regular one matches."""
+        body = """
+<xmp class=idl>
+[Exposed=Window]
+interface Infer {
+\tstatic undefined parse(DOMString raw, optional boolean strict);
+\tundefined parse(long code);
+\tstatic undefined json(any data);
+\tundefined json();
+\tstatic undefined open(DOMString url, optional boolean force);
+\tundefined open(DOMString url, optional long timeout);
+\tstatic undefined load();
+\tundefined load(long id);
+\tstatic undefined _or(DOMString left);
+\tundefined _or(long right);
+\tstatic undefined opOnly(long n);
+\tattribute long opOnly;
+\tstatic readonly attribute unsigned long attrOnly;
+\tundefined attrOnly();
+\tstatic readonly attribute long both;
+\tattribute DOMString both;
+};
+</xmp>
+
+<dfn method for=Infer>parse(raw)</dfn> takes <dfn argument for="Infer/parse(raw)">raw</dfn>.
+<dfn method for=Infer>parse(code)</dfn>.
+<dfn method for=Infer>json(data)</dfn> and <dfn method for=Infer>json()</dfn>.
+<dfn method for=Infer>open(url, force)</dfn> and <dfn method for=Infer>open(url)</dfn>.
+<dfn method for=Infer>load()</dfn>.
+<dfn method for=Infer>_or(left)</dfn>.
+<dfn method for=Infer>opOnly()</dfn>.
+<dfn attribute for=Infer>both</dfn>.
+
+<dl id=infer-attrs dfn-type=attribute dfn-for=Infer>
+\t<dt><dfn>attrOnly</dfn></dt>
+\t<dd>Static attribute clashing only with a regular method.</dd>
+</dl>
+<p id=manual-attr-info><span attribute-info for="Infer/attrOnly"></span></p>
+
+<pre class=argumentdef id=infer-json-args for="Infer/json(data)">
+data: Payload.
+</pre>
+"""
+        doc, console = _preprocessSpec(body)
+        self.assertEqual(console, "")
+        with doc:
+            dfnsById = {el.get("id"): el for el in h.findDfns(doc) if el.get("id")}
+            expectedLts = {
+                "dom-infer-!static-parse": ["static parse(raw, strict)", "static parse(raw)"],
+                "dom-infer-parse": ["parse(code)"],
+                "dom-infer-!static-json": ["static json(data)"],
+                "dom-infer-json": ["json()"],
+                "dom-infer-!static-open": ["static open(url, force)", "static open(url)"],
+                "dom-infer-open": ["open(url, timeout)", "open(url)"],
+                # `load()` is valid argless shorthand for regular `load(id)`, so it stays regular.
+                "dom-infer-load": ["load(id)"],
+                "dom-infer-!static-load": ["static load()"],
+                "dom-infer-!static-or": ["static or(left)"],
+                "dom-infer-or": ["or(right)"],
+                # Cross-kind clashes match unambiguously by dfn type.
+                "dom-infer-!static-oponly": ["static opOnly(n)"],
+                "dom-infer-oponly": ["opOnly"],
+                "dom-infer-!static-attronly": ["static attrOnly"],
+                "dom-infer-attronly": ["attrOnly()"],
+                # Same-kind attribute clash keeps bare `both` on the regular attribute.
+                "dom-infer-both": ["both"],
+                "dom-infer-!static-both": ["static both"],
+            }
+            for dfnId, lts in expectedLts.items():
+                self.assertIn(dfnId, dfnsById)
+                self.assertEqual(h.linkTextsFromElement(dfnsById[dfnId]), lts, dfnId)
+
+            # Confirm the prose dfns won (not auto-emitted inside the IDL block) and IDL linked to them.
+            idlPre = find("pre.idl", doc)
+            assert idlPre is not None
+            idlHrefs = {a.get("href") for a in h.findByTag(idlPre, "a")}
+            for proseId in (
+                "dom-infer-!static-parse",
+                "dom-infer-!static-json",
+                "dom-infer-!static-open",
+                "dom-infer-!static-or",
+                "dom-infer-!static-oponly",
+                "dom-infer-!static-attronly",
+                "dom-infer-!static-parse-raw-strict-raw",
+                "dom-infer-!static-json-data-data",
+            ):
+                self.assertFalse(dfnsById[proseId].hasAncestorTag("pre"), proseId)
+                self.assertIn(f"#{proseId}", idlHrefs)
+            self.assertTrue(dfnsById["dom-infer-!static-load"].hasAncestorTag("pre"))
+            self.assertTrue(dfnsById["dom-infer-!static-both"].hasAncestorTag("pre"))
+
+            self.assertEqual(
+                dfnsById["dom-infer-!static-parse-raw-strict-raw"].get("data-dfn-for"),
+                "Infer/static parse(raw, strict), Infer/static parse(raw)",
+            )
+            dt = find("#infer-attrs > dt", doc)
+            assert dt is not None
+            self.assertEqual(dt.textContent(), "attrOnly,  of type unsigned long, readonly")
+            manualSpan = find("#manual-attr-info > span", doc)
+            assert manualSpan is not None
+            self.assertEqual(manualSpan.textContent(), " of type unsigned long, readonly")
+
+            captionLink = find("#infer-json-args caption a", doc)
+            assert captionLink is not None
+            self.assertEqual(captionLink.textContent(), "Infer.json(data)")
+            self.assertEqual(captionLink.get("href"), "#dom-infer-!static-json")
+
+        badBody = """
+<xmp class=idl>
+[Exposed=Window]
+interface Amb2 {
+\tstatic undefined multi(long a);
+\tundefined multi(DOMString b);
+\tundefined multi(boolean c);
+\tstatic undefined dup(long a);
+\tundefined dup(long a);
+};
+</xmp>
+<dfn method for=Amb2>multi()</dfn>
+<dfn method for=Amb2>dup(a)</dfn>
+<dfn method for=Amb2>dup(a)</dfn>
+"""
+        badDoc, badConsole = _preprocessSpec(badBody)
+        with badDoc:
+            # Ambiguous regular overloads must not fall back to the static method, even unqualified.
+            self.assertEqual(badDoc.widl.normalizedMethodNames("multi()", dfnType="method"), ["multi()"])
+            self.assertEqual(badDoc.widl.normalizedMethodNames("multi(a)", dfnType="method"), ["static multi(a)"])
+            # Explicit `static ` never falls back to a regular method.
+            self.assertEqual(
+                badDoc.widl.normalizedMethodNames("static multi(b)", "Amb2", dfnType="method"),
+                ["static multi(b)"],
+            )
+            self.assertEqual(badDoc.widl.findMethods("Amb2/static multi(b)"), [])
+        self.assertIn("Multiple methods on 'Amb2' match 'multi()'", badConsole)
+        self.assertIn("  multi(b)", badConsole)
+        self.assertIn("  multi(c)", badConsole)
+        self.assertNotIn("  static multi(a)", badConsole)
+        self.assertIn("Multiple local 'method' <dfn>s for 'Amb2' have the same linking text 'dup(a)'.", badConsole)
+
 
 class TestCddlProcessing(unittest.TestCase):
     """Covers cddl002, cddl003, cddl004, cddl005."""

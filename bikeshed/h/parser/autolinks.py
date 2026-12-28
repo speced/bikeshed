@@ -378,6 +378,9 @@ def parseAutolinkIdl(
         # make {{Foo/constructor()}} output as "Foo()" so you know what it's linking to.
         name = linkFor.rpartition("/")[2] if "/" in linkFor else linkFor
         visibleText = name + lt.removeprefix("constructor")
+    elif lt.startswith("static ") and not lt.startswith("static (") and linkType in ("idl", "method", "attribute"):
+        # make {{Foo/static foo()}} (and {{Foo/static bar}}) output without the `static` prefix.
+        visibleText = lt.removeprefix("static ")
     else:
         visibleText = lt
 

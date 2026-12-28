@@ -657,7 +657,9 @@ class Attribute(_NamedConstruct):
     """WebIDL attribute member (regular, mixin, readonly, inherit, static, or stringifier)."""
 
     __slots__ = (
+        "isStatic",
         "readonly",
+        "staticClashes",
         "stringifierTok",
         "type",
     )
@@ -676,6 +678,7 @@ class Attribute(_NamedConstruct):
         parent: Construct | None = None,
         extendedAttributes: ExtendedAttributeList | None = None,
         readonly: bool = False,
+        isStatic: bool = False,
         stringifierTok: int = NO_TOK,
     ) -> None:
         super().__init__(
@@ -689,7 +692,21 @@ class Attribute(_NamedConstruct):
         )
         self.type = attrType
         self.readonly = readonly
+        self.isStatic = isStatic
+        self.staticClashes = False
         self.stringifierTok = stringifierTok
+
+    @property
+    def linkingTexts(self) -> list[str]:
+        """Return canonical linking texts for this attribute (adding or switching to `static ` when static)."""
+        if not self.isStatic:
+            return [self.name]
+        staticName = f"static {self.name}"
+        return [staticName] if self.staticClashes else [self.name, staticName]
+
+    @property
+    def normalName(self) -> str:
+        return f"static {self.name}" if self.staticClashes else self.name
 
     def targetInfoFields(self) -> TargetInfoFields:
         """Return `TargetInfoFields` for `attribute-info` spans."""
@@ -708,8 +725,10 @@ class Operation(Construct):
         "_idlType",
         "_name",
         "isConstructor",
+        "isStatic",
         "returnType",
         "specialToks",
+        "staticClashes",
         "stringifierTok",
     )
 
@@ -727,6 +746,7 @@ class Operation(Construct):
         specialToks: list[int] | None = None,
         stringifierTok: int = NO_TOK,
         isConstructor: bool = False,
+        isStatic: bool = False,
         parent: Construct | None = None,
         extendedAttributes: ExtendedAttributeList | None = None,
     ) -> None:
@@ -745,6 +765,8 @@ class Operation(Construct):
         self.specialToks = specialToks
         self.stringifierTok = stringifierTok
         self.isConstructor = isConstructor
+        self.isStatic = isStatic
+        self.staticClashes = False
 
     @property
     def idlType(self) -> IdlConstructType:
@@ -773,46 +795,60 @@ class Operation(Construct):
         return [f"{prefix}({argName})" for argName in self._arguments.argumentNames]
 
     @property
+    def normalName(self) -> str | None:
+        base = self.methodName if self.methodName else self._name
+        if base is not None and self.staticClashes:
+            return f"static {base}"
+        return base
+
+    @property
     def linkingTexts(self) -> list[str]:
         """
         Return all canonical linking texts for this operation.
         The full linking text is "foo(bar, baz)"; beyond that, any optional
-        or variadic arguments can be omitted, and constructors also include
-        the owning interface's name before each `constructor(...)` variant.
+        or variadic arguments can be omitted, constructors also include
+        the owning interface's name before each `constructor(...)` variant,
+        and static operations append `static `-prefixed variants (or emit only
+        those when `staticClashes` is set).
         """
         args = self._arguments.arguments if self._arguments is not None else []
         methodName = t.cast(str, self._name)
         isCtor = self.isConstructor
         parentName = t.cast(str, self.parent.name) if isCtor and self.parent is not None else ""
 
+        texts: list[str]
         if not args:
-            return [f"{parentName}()", "constructor()"] if isCtor else [f"{methodName}()"]
+            texts = [f"{parentName}()", "constructor()"] if isCtor else [f"{methodName}()"]
+        else:
+            # Valid WebIDL forbids required args after optional/variadic args (and anything after
+            # variadic), so truncating at every prefix `args[:i]` from `optStart` produces all valid
+            # call-arity variants, while the final full signature preserves the `...` variadic marker.
+            optStart: int | None = None
+            for i, arg in enumerate(args):
+                if arg.optional or arg.variadic:
+                    optStart = i
+                    break
 
-        # Valid WebIDL forbids required args after optional/variadic args (and anything after
-        # variadic), so truncating at every prefix `args[:i]` from `optStart` produces all valid
-        # call-arity variants, while the final full signature preserves the `...` variadic marker.
-        optStart: int | None = None
-        for i, arg in enumerate(args):
-            if arg.optional or arg.variadic:
-                optStart = i
-                break
+            fullArgStr = ", ".join(f"...{arg.name}" if arg.variadic else arg.name for arg in args if arg.name)
+            fullName = f"{methodName}({fullArgStr})"
+            if optStart is None:
+                texts = [f"{parentName}({fullArgStr})", fullName] if isCtor else [fullName]
+            else:
+                texts = []
+                prefixes = [methodName, parentName] if isCtor else [methodName]
+                for i in range(optStart, len(args)):
+                    argText = ", ".join(arg.name for arg in args[:i])
+                    for prefix in prefixes:
+                        texts.append(f"{prefix}({argText})")
 
-        fullArgStr = ", ".join(f"...{arg.name}" if arg.variadic else arg.name for arg in args if arg.name)
-        fullName = f"{methodName}({fullArgStr})"
-        if optStart is None:
-            return [f"{parentName}({fullArgStr})", fullName] if isCtor else [fullName]
+                texts.append(fullName)
+                if isCtor:
+                    texts.append(f"{parentName}({fullArgStr})")
+                texts.reverse()
 
-        texts: list[str] = []
-        prefixes = [methodName, parentName] if isCtor else [methodName]
-        for i in range(optStart, len(args)):
-            argText = ", ".join(arg.name for arg in args[:i])
-            for prefix in prefixes:
-                texts.append(f"{prefix}({argText})")
-
-        texts.append(fullName)
-        if isCtor:
-            texts.append(f"{parentName}({fullArgStr})")
-        texts.reverse()
+        if self.isStatic:
+            staticTexts = [f"static {text}" for text in texts]
+            return staticTexts if self.staticClashes else [*texts, *staticTexts]
         return texts
 
 

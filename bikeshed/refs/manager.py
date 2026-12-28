@@ -79,8 +79,11 @@ def _expandArglessMethodFors(
             interfaceName = None
             methodName = lf
         mv = refSource.fetchMethod(methodName)
-        if mv is None and methodName.startswith("_") and len(methodName) > 3:
-            mv = refSource.fetchMethod(methodName[1:])
+        if mv is None:
+            if methodName.startswith("_") and len(methodName) > 3:
+                mv = refSource.fetchMethod(methodName[1:])
+            elif methodName.startswith("static _") and len(methodName) > 10:
+                mv = refSource.fetchMethod("static " + methodName[8:])
         if mv is None:
             continue
         for variant in mv.variants.values():

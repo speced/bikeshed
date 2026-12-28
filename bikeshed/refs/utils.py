@@ -174,8 +174,15 @@ def linkTextVariations(str: str, linkType: str | None) -> t.Generator[str, None,
             yield variation + " " + rest
 
     if config.linkTypeIn(linkType, "idl"):
-        # _or <-> or
-        if str[0] == "_":
+        # _or <-> or (including after a `static ` prefix)
+        if str.startswith("static ") and len(str) > 7:
+            rest = str[7:]
+            if rest[0] == "_":
+                if len(rest) > 1:
+                    yield "static " + rest[1:]
+            else:
+                yield "static _" + rest
+        elif str[0] == "_":
             yield str[1:]
         else:
             yield "_" + str

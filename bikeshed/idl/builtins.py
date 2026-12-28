@@ -93,9 +93,59 @@ _WEBIDL_BUILTIN_REFS: dict[tuple[str, str], Ref] = {
 }
 
 
+def _normalizeIdlSegment(text: str) -> str:
+    parts = text.split()
+    if len(parts) >= 2 and parts[0] == "static" and not parts[1].startswith("("):
+        return "static " + "".join(parts[1:]).replace(",", ", ")
+    return "".join(parts).replace(",", ", ")
+
+
 def normalizeIdlWhitespace(text: str) -> str:
-    # Remove all whitespace, then add a single space after commas.
-    return "".join(text.split()).replace(",", ", ")
+    # Remove all whitespace except a single space after commas and after a leading `static` keyword
+    # (including after `/` in `Interface/static method(...)` argument `for` values).
+    if "/" in text:
+        return "/".join(_normalizeIdlSegment(part) for part in text.split("/"))
+    return _normalizeIdlSegment(text)
+
+
+def _formatStaticDomId(owner: str | None, rest: str, *, slot: bool = False) -> str:
+    """Build a `dom-<owner>-!static-<rest>` ID, keeping `!static` outside `config.simplifyText()`."""
+    ownerPart = config.simplifyText(owner) if owner else ""
+    restPart = config.simplifyText(rest)
+    prefix = f"dom-{ownerPart}-!static" if ownerPart else "dom-!static"
+    rawId = f"{prefix}-{restPart}" if restPart else prefix
+    return f"{rawId}-slot" if slot else rawId
+
+
+def staticIdlDfnIds(
+    dfnType: str,
+    primaryDfnText: str,
+    singleFor: str | None,
+) -> tuple[str, str | None] | None:
+    """
+    Return `(id, alternateId)` with a `!static` token when an IDL definition's primary
+    linking text (or, for an argument, its primary `for` method) carries a `static ` prefix.
+    """
+    if dfnType == "method" and primaryDfnText.startswith("static "):
+        bareText = primaryDfnText.removeprefix("static ").lstrip()
+        parenIdx = bareText.find("(")
+        parenless = bareText[:parenIdx] if parenIdx >= 0 else bareText
+        isSlot = bareText.startswith("[[")
+        return (
+            _formatStaticDomId(singleFor, f"{parenless}()", slot=isSlot),
+            _formatStaticDomId(singleFor, bareText, slot=isSlot),
+        )
+    if dfnType == "attribute" and primaryDfnText.startswith("static "):
+        bareText = primaryDfnText.removeprefix("static ").lstrip()
+        return (_formatStaticDomId(singleFor, bareText, slot=bareText.startswith("[[")), None)
+    if dfnType == "argument" and singleFor is not None:
+        owner, sep, methodPart = singleFor.partition("/")
+        if not sep:
+            owner, methodPart = "", singleFor
+        if methodPart.startswith("static "):
+            bareMethod = methodPart.removeprefix("static ").lstrip()
+            return (_formatStaticDomId(owner, f"{bareMethod}-{primaryDfnText}"), None)
+    return None
 
 
 def resolveWebIDLBuiltin(
@@ -279,7 +329,14 @@ def findLocalManualDfn(
             if varCandidates is None:
                 varCandidates = []
                 if queryText:
-                    altTexts: list[str] = [queryText[1:] if queryText.startswith("_") else f"_{queryText}"]
+                    if queryText.startswith("static ") and len(queryText) > 7:
+                        rest = queryText[7:]
+                        if rest[0] == "_":
+                            altTexts = [f"static {rest[1:]}"] if len(rest) > 1 else []
+                        else:
+                            altTexts = [f"static _{rest}"]
+                    else:
+                        altTexts = [queryText[1:] if queryText.startswith("_") else f"_{queryText}"]
                     if "(" not in queryText:
                         altTexts.append(f"{queryText}()")
                     if idlType == "enum-value":

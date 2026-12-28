@@ -327,7 +327,8 @@ def transformArgumentdef(data: str, el: t.ElementT, doc: t.SpecT) -> t.ElementT 
     captionAttrs = {"data-link-type": "idl", "bs-lt": method, "bs-argumentdef-caption": ""}
     if interface:
         captionAttrs["bs-link-for"] = interface
-    captionText = f"{interface}.{method}" if interface else method
+    displayMethod = re.sub(r"^static\s+(?!\()", "", method)
+    captionText = f"{interface}.{displayMethod}" if interface else displayMethod
 
     table.appendChild(
         h.E.caption(
@@ -598,8 +599,10 @@ def _updateArgumentdefCaption(table: t.ElementT, method: Construct) -> None:
             link.set("bs-link-for", interfaceName)
             if link.get("bs-lt") not in linkingTexts:
                 # Prefer methodName (`constructor(...)` for constructors) so a constructor caption
-                # won't collide with a same-named `method` <dfn> under `data-link-type="idl"`.
-                link.set("bs-lt", method.methodName or linkingTexts[0])
+                # won't collide with a same-named `method` <dfn> under `data-link-type="idl"`,
+                # as long as it remains a valid linking text (clashing static methods omit bare names).
+                methodName = method.methodName
+                link.set("bs-lt", methodName if methodName in linkingTexts else linkingTexts[0])
             if not hadInterface:
                 label = link.textContent()
                 if not label.startswith((f"{interfaceName}.", f"{interfaceName}(")):

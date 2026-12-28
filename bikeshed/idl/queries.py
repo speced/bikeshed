@@ -6,7 +6,7 @@ import re
 from .. import config, t
 from . import ast
 from .parser import parseArgumentListText, parseConstructs
-from .tokenizer import stripLeadingUnderscore
+from .tokenizer import NO_TOK, stripLeadingUnderscore
 
 if t.TYPE_CHECKING:
     from .tokenizer import IDLUIProtocol
@@ -14,6 +14,53 @@ if t.TYPE_CHECKING:
 _STRIP_PARENS_RE = re.compile(r"(.*)\(.*\)(.*)")
 _METHOD_SIG_RE = re.compile(r"(.*)\((.*)\)(.*)", re.DOTALL)
 _FIND_METHOD_RE = re.compile(r"(?:([^./(]+)[./])?([^./(]+)(?:\((.*)\))?$", re.DOTALL)
+_STATIC_PREFIX_RE = re.compile(r"^static\s+(.+)$", re.DOTALL)
+
+
+def _splitStaticPrefix(text: str) -> tuple[bool, str]:
+    """Strip a leading `static ` modifier from a member name/signature, ignoring `static(...)`."""
+    stripped = text.strip()
+    if stripped.startswith("static") and (match := _STATIC_PREFIX_RE.match(stripped)):
+        rest = match.group(1)
+        if not rest.startswith("("):
+            return True, rest
+    return False, stripped
+
+
+def _matchesStatic(member: ast.Construct, *, wantStatic: bool) -> bool:
+    if isinstance(member, (ast.Operation, ast.Attribute)):
+        return member.isStatic if wantStatic else not member.staticClashes
+    return not wantStatic
+
+
+def _hasStaticMember(iface: ast.Interface) -> bool:
+    return any(isinstance(member, (ast.Operation, ast.Attribute)) and member.isStatic for member in iface.members)
+
+
+def _markStaticClashes(containers: t.Sequence[ast.Construct]) -> bool:
+    """Mark static operations/attributes sharing a name with a regular one across local interface blocks."""
+    regularNames: set[str] = set()
+    staticMembers: list[ast.Operation | ast.Attribute] = []
+    for container in containers:
+        if not isinstance(container, ast.Interface) or container.isMixin:
+            continue
+        for member in container.members:
+            if not isinstance(member, (ast.Operation, ast.Attribute)):
+                continue
+            if not member.name or member.nameTok == NO_TOK:
+                continue
+            if member.isStatic:
+                staticMembers.append(member)
+            elif not (isinstance(member, ast.Operation) and member.isConstructor):
+                regularNames.add(member.name)
+    foundClash = False
+    for member in staticMembers:
+        assert member.name is not None
+        clashes = member.name in regularNames
+        member.staticClashes = clashes
+        if clashes:
+            foundClash = True
+    return foundClash
 
 
 def _candidateMethodNames(name: str) -> tuple[str, ...]:
@@ -41,8 +88,11 @@ def _findContainerMethods(
     argumentNames: t.Sequence[str] | None,
     *,
     dfnType: str | None = None,
+    wantStatic: bool = False,
 ) -> list[ast.Construct]:
     if dfnType == "constructor":
+        if wantStatic:
+            return []
         methods: list[ast.Construct] = []
         if name in ("constructor", container.name):
             methods.extend(_findContainerConstructors(container, argumentNames))
@@ -59,6 +109,7 @@ def _findContainerMethods(
             member
             for member in container.findMethods(name, argumentNames)
             if not (isinstance(member, ast.Operation) and member.isConstructor)
+            and _matchesStatic(member, wantStatic=wantStatic)
         ]
     if dfnType == "stringifier":
         return [
@@ -67,9 +118,12 @@ def _findContainerMethods(
             if member.idlType == "stringifier"
             and member.name == name
             and (argumentNames is None or member.matchesArgumentNames(argumentNames))
+            and _matchesStatic(member, wantStatic=wantStatic)
         ]
-    methods = container.findMethods(name, argumentNames)
-    if name == container.name and name != "constructor":
+    methods = [
+        member for member in container.findMethods(name, argumentNames) if _matchesStatic(member, wantStatic=wantStatic)
+    ]
+    if not wantStatic and name == container.name and name != "constructor":
         methods.extend(_findContainerConstructors(container, argumentNames))
     return methods
 
@@ -80,9 +134,11 @@ class IDLParser:
     __slots__ = (
         "_constructsByName",
         "_methodsByName",
+        "_staticInterfaces",
         "_typedMembersByFull",
         "_typedMembersByNoFor",
         "constructs",
+        "hasStaticClashes",
         "symbolTable",
         "ui",
     )
@@ -90,8 +146,10 @@ class IDLParser:
     ui: IDLUIProtocol | None
     symbolTable: dict[str, ast.Construct]
     constructs: list[ast.Construct]
+    hasStaticClashes: bool
     _constructsByName: dict[str, list[ast.Construct]]
     _methodsByName: dict[str, list[ast.Construct]] | None
+    _staticInterfaces: set[str]
     _typedMembersByFull: dict[tuple[str, str, str], list[ast.Attribute | ast.DictionaryMember]] | None
     _typedMembersByNoFor: dict[tuple[str, str], list[ast.Attribute | ast.DictionaryMember]] | None
 
@@ -104,8 +162,10 @@ class IDLParser:
         self.ui = ui
         self.symbolTable = symbolTable if symbolTable is not None else {}
         self.constructs = []
+        self.hasStaticClashes = False
         self._constructsByName = {}
         self._methodsByName = None
+        self._staticInterfaces = set()
         self._typedMembersByFull = None
         self._typedMembersByNoFor = None
         if text:
@@ -116,6 +176,7 @@ class IDLParser:
         activeUi = ui if ui is not None else self.ui
         newConstructs = parseConstructs(text, ui=activeUi)
         constructsByName = self._constructsByName
+        dirtyStaticInterfaces: set[str] | None = None
         for construct in newConstructs:
             self.constructs.append(construct)
             cname = construct.name
@@ -150,6 +211,19 @@ class IDLParser:
                         pass
                     else:
                         self.symbolTable[cname] = construct
+                if (
+                    isinstance(construct, ast.Interface)
+                    and not construct.isMixin
+                    and (cname in self._staticInterfaces or _hasStaticMember(construct))
+                ):
+                    self._staticInterfaces.add(cname)
+                    if dirtyStaticInterfaces is None:
+                        dirtyStaticInterfaces = set()
+                    dirtyStaticInterfaces.add(cname)
+        if dirtyStaticInterfaces is not None:
+            for cname in dirtyStaticInterfaces:
+                if _markStaticClashes(constructsByName[cname]):
+                    self.hasStaticClashes = True
         self._methodsByName = None
         self._typedMembersByFull = None
         self._typedMembersByNoFor = None
@@ -204,11 +278,24 @@ class IDLParser:
     ) -> list[ast.Attribute | ast.DictionaryMember]:
         """Find all `Attribute` or `DictionaryMember` AST nodes matching `(refType, memberName[, containerName])`."""
         self._ensureTypedMemberIndex()
+        wantStatic = False
+        lookupName = memberName
+        if refType == "attribute":
+            wantStatic, lookupName = _splitStaticPrefix(memberName)
         if containerName is not None:
             assert self._typedMembersByFull is not None
-            return self._typedMembersByFull.get((refType, memberName, containerName), [])
-        assert self._typedMembersByNoFor is not None
-        return self._typedMembersByNoFor.get((refType, memberName), [])
+            matches = self._typedMembersByFull.get((refType, lookupName, containerName), [])
+        else:
+            assert self._typedMembersByNoFor is not None
+            matches = self._typedMembersByNoFor.get((refType, lookupName), [])
+        if refType == "attribute" and matches:
+            filtered = [member for member in matches if _matchesStatic(member, wantStatic=wantStatic)]
+            if not filtered and not wantStatic:
+                # Only clashing static attributes share this name (e.g. clashed with a regular
+                # method, not a regular attribute), so a bare attribute lookup is unambiguous.
+                return list(matches)
+            return filtered
+        return matches
 
     def __bool__(self) -> bool:
         return bool(self.constructs)
@@ -235,18 +322,18 @@ class IDLParser:
 
         if path:
             constructName = path[0]
-            memberName = path[1]
+            wantStatic, memberName = _splitStaticPrefix(path[1])
             argName = path[2] if len(path) > 2 else memberName
             for construct in reversed(self._constructsByName.get(constructName, ())):
                 for member in reversed(construct):
-                    if member.name == memberName:
+                    if member.name == memberName and _matchesStatic(member, wantStatic=wantStatic):
                         if len(path) > 2:
                             arg = member.findArgument(argName)
                             if arg is not None:
                                 return arg
                         else:
                             return member
-                if len(path) == 2:
+                if len(path) == 2 and not wantStatic:
                     arg = construct.findArgument(argName, searchMembers=False)
                     if arg is not None:
                         return arg
@@ -282,18 +369,18 @@ class IDLParser:
         result: list[ast.Construct] = []
         if path:
             constructName = path[0]
-            memberName = path[1]
+            wantStatic, memberName = _splitStaticPrefix(path[1])
             argName = path[2] if len(path) > 2 else memberName
             for construct in self._constructsByName.get(constructName, ()):
                 for member in construct:
-                    if member.name == memberName:
+                    if member.name == memberName and _matchesStatic(member, wantStatic=wantStatic):
                         if len(path) > 2:
                             arg = member.findArgument(argName)
                             if arg is not None:
                                 result.append(arg)
                         else:
                             result.append(member)
-                if len(path) == 2:
+                if len(path) == 2 and not wantStatic:
                     arg = construct.findArgument(argName, searchMembers=False)
                     if arg is not None:
                         result.append(arg)
@@ -312,16 +399,16 @@ class IDLParser:
         """
         Find all methods matching a WebIDL method specifier with IDL-autolink flexibility.
 
-        Supports `Foo/bar(a, b)`, omitted optional/variadic args, typed args, argless `Foo/bar()`,
-        parenless `Foo/bar`, constructor aliases (`Foo/Foo(...)`, `Foo/Foo`, and unqualified
-        `Foo(...)`), leading `_` escapes, overloads across `partial` blocks, and unqualified names.
+        Supports `Foo/bar(a, b)`, `Foo/static bar(a, b)`, omitted optional/variadic args, typed args,
+        argless `Foo/bar()`, parenless `Foo/bar`, constructor aliases (`Foo/Foo(...)`, `Foo/Foo`, and
+        unqualified `Foo(...)`), leading `_` escapes, overloads across `partial` blocks, and unqualified names.
         """
         match = _FIND_METHOD_RE.match(methodText.strip())
         if not match:
             return []
         rawInterface, rawName, argText = match.groups()
         interfaceName = rawInterface.strip() if rawInterface is not None else None
-        name = rawName.strip()
+        wantStatic, name = _splitStaticPrefix(rawName)
         if not name or interfaceName == "":
             return []
 
@@ -339,13 +426,27 @@ class IDLParser:
         else:
             argumentNames = None
 
-        for candName in _candidateMethodNames(name):
-            if interfaceName is not None:
-                methods = self._findMethodsOnInterface(interfaceName, candName, argumentNames, emptyArgs=emptyArgs)
-            else:
-                methods = self._findUnqualifiedMethods(candName, argumentNames, emptyArgs=emptyArgs)
-            if methods:
-                return methods
+        namesToTry = _candidateMethodNames(name)
+        staticModes: tuple[bool, ...] = (False, True) if not wantStatic and self.hasStaticClashes else (wantStatic,)
+        for staticMode in staticModes:
+            for candName in namesToTry:
+                if interfaceName is not None:
+                    methods = self._findMethodsOnInterface(
+                        interfaceName,
+                        candName,
+                        argumentNames,
+                        emptyArgs=emptyArgs,
+                        wantStatic=staticMode,
+                    )
+                else:
+                    methods = self._findUnqualifiedMethods(
+                        candName,
+                        argumentNames,
+                        emptyArgs=emptyArgs,
+                        wantStatic=staticMode,
+                    )
+                if methods:
+                    return methods
         return []
 
     def _findMethodsOnInterface(
@@ -355,16 +456,17 @@ class IDLParser:
         argumentNames: list[str] | None,
         *,
         emptyArgs: bool,
+        wantStatic: bool,
     ) -> list[ast.Construct]:
         containers = self._constructsByName.get(interfaceName, ())
         if not containers:
             return []
         methods: list[ast.Construct] = []
         for container in containers:
-            methods.extend(_findContainerMethods(container, name, argumentNames))
+            methods.extend(_findContainerMethods(container, name, argumentNames, wantStatic=wantStatic))
         if not methods and emptyArgs:
             for container in containers:
-                methods.extend(_findContainerMethods(container, name, None))
+                methods.extend(_findContainerMethods(container, name, None, wantStatic=wantStatic))
         methods.reverse()
         return methods
 
@@ -374,11 +476,14 @@ class IDLParser:
         argumentNames: list[str] | None,
         *,
         emptyArgs: bool,
+        wantStatic: bool,
     ) -> list[ast.Construct]:
-        candidates = list(self._getMethodsByName().get(name, ()))
+        candidates = [
+            member for member in self._getMethodsByName().get(name, ()) if _matchesStatic(member, wantStatic=wantStatic)
+        ]
         # Match `Foo()` / `Foo(a)` to `Foo`'s constructor, but not bare `Foo`
         # (which refers to the interface itself in autolinks).
-        if argumentNames is not None and name != "constructor":
+        if not wantStatic and argumentNames is not None and name != "constructor":
             for container in self._constructsByName.get(name, ()):
                 candidates.extend(_findContainerConstructors(container))
         if not candidates:
@@ -404,11 +509,14 @@ class IDLParser:
         Return all canonical linking names for a WebIDL method, constructor, or stringifier signature.
 
         Matches across `partial` blocks, maps `Foo(...)` to constructors (when `dfnType` allows it),
-        strips a leading `_` escape on fallback, and expands an empty `()` arglist when no 0-arg or
-        all-optional overload matches and only one argful overload signature exists.
+        strips a leading `_` escape on fallback, expands an empty `()` arglist when no 0-arg or
+        all-optional overload matches and only one argful overload signature exists, and falls back
+        to clashing static methods when a bare signature matches no regular method.
         """
         activeUi = ui if ui is not None else self.ui
-        stripped = methodText.strip()
+        rawStripped = methodText.strip()
+        wantStatic, stripped = _splitStaticPrefix(rawStripped)
+        staticPrefix = "static " if wantStatic else ""
         emptyArgs = False
         typedFallback: list[str] | None = None
         argumentNames: list[str] | None
@@ -423,15 +531,20 @@ class IDLParser:
             else:
                 parsedArgs = parseArgumentListText(rawArgs, ui=activeUi)
                 if parsedArgs is not None:
-                    typedFallback = [f"{prefix}({argName})" for argName in parsedArgs.argumentNames]
+                    typedFallback = [f"{staticPrefix}{prefix}({argName})" for argName in parsedArgs.argumentNames]
                     rawArgs = parsedArgs.argumentNames[0]
                 argumentNames = [arg.strip() for arg in rawArgs.split(",") if arg.strip() != ""]
         else:
             name = stripped
             argumentNames = None
 
-        fallback = typedFallback if typedFallback is not None else [f"{name}({', '.join(argumentNames or [])})"]
+        fallback = (
+            typedFallback if typedFallback is not None else [f"{staticPrefix}{name}({', '.join(argumentNames or [])})"]
+        )
         namesToTry = _candidateMethodNames(name)
+        staticModes: tuple[bool, ...] = (
+            (False, True) if not wantStatic and self.hasStaticClashes and dfnType in (None, "method") else (wantStatic,)
+        )
 
         if interfaceName:
             ifaceNames = (interfaceName,) if isinstance(interfaceName, str) else interfaceName
@@ -439,26 +552,36 @@ class IDLParser:
             if not containers:
                 return fallback
             ownerLabel = ", ".join(ifaceNames)
+            for staticMode in staticModes:
+                for candName in namesToTry:
+                    resolved = _normalizeOnContainers(
+                        containers,
+                        candName,
+                        argumentNames,
+                        emptyArgs=emptyArgs,
+                        dfnType=dfnType,
+                        wantStatic=staticMode,
+                        fallback=fallback,
+                        methodText=rawStripped,
+                        ownerLabel=ownerLabel,
+                        ui=activeUi,
+                    )
+                    if resolved is not None:
+                        return resolved
+            return fallback
+
+        for staticMode in staticModes:
             for candName in namesToTry:
-                resolved = _normalizeOnContainers(
-                    containers,
+                resolved = self._normalizeUnqualified(
                     candName,
                     argumentNames,
                     emptyArgs=emptyArgs,
                     dfnType=dfnType,
+                    wantStatic=staticMode,
                     fallback=fallback,
-                    methodText=stripped,
-                    ownerLabel=ownerLabel,
-                    ui=activeUi,
                 )
                 if resolved is not None:
                     return resolved
-            return fallback
-
-        for candName in namesToTry:
-            resolved = self._normalizeUnqualified(candName, argumentNames, emptyArgs=emptyArgs, dfnType=dfnType)
-            if resolved is not None:
-                return resolved
         return fallback
 
     def _normalizeUnqualified(
@@ -468,6 +591,8 @@ class IDLParser:
         *,
         emptyArgs: bool,
         dfnType: str | None,
+        wantStatic: bool,
+        fallback: list[str],
     ) -> list[str] | None:
         candidates: list[ast.Construct]
         if dfnType == "stringifier":
@@ -475,17 +600,33 @@ class IDLParser:
                 member
                 for construct in self.constructs
                 for member in construct
-                if member.idlType == "stringifier" and member.name == name
+                if member.idlType == "stringifier"
+                and member.name == name
+                and _matchesStatic(member, wantStatic=wantStatic)
             ]
         else:
             raw = self._getMethodsByName().get(name, ())
             if dfnType == "constructor":
-                candidates = [meth for meth in raw if isinstance(meth, ast.Operation) and meth.isConstructor]
+                candidates = (
+                    []
+                    if wantStatic
+                    else [meth for meth in raw if isinstance(meth, ast.Operation) and meth.isConstructor]
+                )
             elif dfnType == "method":
-                candidates = [meth for meth in raw if not (isinstance(meth, ast.Operation) and meth.isConstructor)]
+                candidates = [
+                    meth
+                    for meth in raw
+                    if not (isinstance(meth, ast.Operation) and meth.isConstructor)
+                    and _matchesStatic(meth, wantStatic=wantStatic)
+                ]
             else:
-                candidates = list(raw)
-            if argumentNames is not None and name != "constructor" and dfnType in (None, "constructor"):
+                candidates = [meth for meth in raw if _matchesStatic(meth, wantStatic=wantStatic)]
+            if (
+                not wantStatic
+                and argumentNames is not None
+                and name != "constructor"
+                and dfnType in (None, "constructor")
+            ):
                 for container in self._constructsByName.get(name, ()):
                     candidates.extend(_findContainerConstructors(container))
         if not candidates:
@@ -510,6 +651,8 @@ class IDLParser:
             uniqueOverloads = config.uniqueList(tuple(meth.linkingTexts) for meth in candidates if meth.linkingTexts)
             if len(uniqueOverloads) == 1:
                 return list(uniqueOverloads[0])
+            if len(uniqueOverloads) > 1:
+                return fallback
         return None
 
 
@@ -520,6 +663,7 @@ def _normalizeOnContainers(
     *,
     emptyArgs: bool,
     dfnType: str | None,
+    wantStatic: bool,
     fallback: list[str],
     methodText: str,
     ownerLabel: str,
@@ -527,13 +671,13 @@ def _normalizeOnContainers(
 ) -> list[str] | None:
     matched: list[ast.Construct] = []
     for iface in containers:
-        matched.extend(_findContainerMethods(iface, name, argumentNames, dfnType=dfnType))
+        matched.extend(_findContainerMethods(iface, name, argumentNames, dfnType=dfnType, wantStatic=wantStatic))
     if matched:
         return config.uniqueList(itertools.chain.from_iterable(meth.linkingTexts for meth in matched))
     if emptyArgs:
         overloads: list[ast.Construct] = []
         for iface in containers:
-            overloads.extend(_findContainerMethods(iface, name, None, dfnType=dfnType))
+            overloads.extend(_findContainerMethods(iface, name, None, dfnType=dfnType, wantStatic=wantStatic))
         uniqueOverloads = config.uniqueList(tuple(meth.linkingTexts) for meth in overloads if meth.linkingTexts)
         if len(uniqueOverloads) == 1:
             return list(uniqueOverloads[0])
