@@ -377,6 +377,10 @@ def parseIgnoredIdlCase(key: str, val: str, lineNum: str | int | None, *, report
     return [term.lower() for term in config.splitForValues(val)]
 
 
+def parseIgnoredIdlDfns(key: str, val: str, lineNum: str | int | None, *, reporter: m.MessagesState) -> list[str]:
+    return config.splitForValues(val)
+
+
 def parseIdList(key: str, val: str, lineNum: str | int | None, *, reporter: m.MessagesState) -> list[str]:
     terms = [term.strip() for term in val.split(",")]
     if terms and terms[-1] == "":
@@ -460,7 +464,14 @@ def parseRefStatus(key: str, val: str, lineNum: str | int | None, *, reporter: m
 
 def parseComplainAbout(key: str, val: str, lineNum: str | int | None, *, reporter: m.MessagesState) -> dict[str, bool]:
     validLabels = frozenset(
-        ["missing-example-ids", "broken-links", "accidental-2119", "missing-exposed", "mixed-indents"],
+        [
+            "missing-example-ids",
+            "broken-links",
+            "accidental-2119",
+            "missing-exposed",
+            "mixed-indents",
+            "unmatched-idl-dfns",
+        ],
     )
     return parseBoolishList(key, val.lower(), validLabels=validLabels, lineNum=lineNum, reporter=reporter)
 

@@ -444,11 +444,12 @@ abstract: First paragraph.
         self.assertTrue("css" in bareDefaults.markupShorthands)
         self.assertTrue("mixed-indents" in bareDefaults.complainAbout)
         self.assertTrue("missing-exposed" in bareDefaults.complainAbout)
+        self.assertTrue("unmatched-idl-dfns" in bareDefaults.complainAbout)
         self.assertEqual(bareDefaults.explicitAttrs, set())
 
         # 1. Pre-seeded BoolSet defaults in _DEFAULT_LAYER do not clobber lower layers.
         defaults = metadata.fromJson(
-            '{"Markup Shorthands": "css no, dfn no", "Complain About": "mixed-indents no, missing-exposed no", "Boilerplate": "footer off"}',
+            '{"Markup Shorthands": "css no, dfn no", "Complain About": "mixed-indents no, missing-exposed no, unmatched-idl-dfns no", "Boilerplate": "footer off"}',
             source="defaults",
         )
         docLayer = metadata.MetadataLayer()
@@ -461,6 +462,7 @@ abstract: First paragraph.
         self.assertTrue("markdown-inline" in resolved.markupShorthands)
         self.assertFalse("mixed-indents" in resolved.complainAbout)
         self.assertFalse("missing-exposed" in resolved.complainAbout)
+        self.assertFalse("unmatched-idl-dfns" in resolved.complainAbout)
         self.assertTrue("broken-links" in resolved.complainAbout)
         self.assertFalse("footer" in resolved.boilerplate)
         self.assertTrue("header" in resolved.boilerplate)
@@ -482,6 +484,7 @@ abstract: First paragraph.
         )
         self.assertFalse("mixed-indents" in resetResolved.complainAbout)
         self.assertFalse("missing-exposed" in resetResolved.complainAbout)
+        self.assertFalse("unmatched-idl-dfns" in resetResolved.complainAbout)
         self.assertTrue(resetResolved.boilerplate.default)
         self.assertTrue("footer" in resetResolved.boilerplate)
 

@@ -278,7 +278,7 @@ namespace FooNamespace {};
 
 <dfn interface id=d2><code>this one already has a code</code></dfn>
 """
-        doc, console = _preprocessSpec(body)
+        doc, console = _preprocessSpec(body, extraMeta="Complain About: unmatched-idl-dfns no")
         self.assertEqual(console, "")
         with doc:
             hIface = find("#h-iface", doc)
@@ -524,7 +524,10 @@ interface ExplicitHost {};
 {{MakeWidget(label)}}, {{MakeWidget()}}, {{MakeExplicit(name)}}, {{TypedCtor(val)}}, {{TypedCtor()}},
 {{ExplicitLt(arg)}}, {{InheritedHost/InheritedCtor()}}</p>
 """
-        doc, console = _preprocessSpec(body)
+        doc, console = _preprocessSpec(
+            body,
+            extraMeta="Ignored IDL Dfns: NoIdlCtor, TypedCtor, ExplicitLt, InheritedHost/InheritedCtor()",
+        )
         self.assertEqual(console, "")
         with doc:
             # With explicit <code>: preserves single <code>, infers for=URLSearchParams, strips `new `, merges IDL lts

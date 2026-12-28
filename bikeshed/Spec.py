@@ -81,6 +81,7 @@ class IdlCddlState:
     pendingIdlBlocks: list[PendingIdlBlock] = dataclasses.field(default_factory=list)
     pendingParsedIdlBlocks: list[PendingParsedIdlBlock] = dataclasses.field(default_factory=list)
     normativeIdlBlocks: list[t.ElementT] = dataclasses.field(default_factory=list)
+    matchedIdlDfns: set[t.ElementT] = dataclasses.field(default_factory=set)
     preResolvedRefs: dict[t.ElementT, refs.Ref] = dataclasses.field(default_factory=dict)
     pendingCddlEls: list[t.ElementT] = dataclasses.field(default_factory=list)
 
@@ -88,6 +89,7 @@ class IdlCddlState:
         self.pendingIdlBlocks.clear()
         self.pendingParsedIdlBlocks.clear()
         self.normativeIdlBlocks.clear()
+        self.matchedIdlDfns.clear()
         self.preResolvedRefs.clear()
 
     def clear(self) -> None:
@@ -506,6 +508,7 @@ class Spec:
             lint.brokenLinks(self)
             lint.accidental2119(self)
             lint.missingExposed(self)
+            lint.unmatchedIdlDfns(self)
             lint.requiredIDs(self)
             lint.unusedInternalDfns(self)
 

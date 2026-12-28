@@ -3,4 +3,5 @@ from .brokenLinks import brokenLinks
 from .exampleIDs import exampleIDs
 from .missingExposed import missingExposed
 from .requiredIDs import requiredIDs
+from .unmatchedIdlDfns import unmatchedIdlDfns
 from .unusedInternalDfns import unusedInternalDfns

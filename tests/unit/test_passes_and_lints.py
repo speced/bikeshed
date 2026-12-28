@@ -235,6 +235,188 @@ callback interface BadCallbackConst {
         )
         self.assertEqual(silencedConsole, "")
 
+    def test_unmatched_idl_dfns_lint(self) -> None:
+        """`unmatched-idl-dfns` is on by default at lint level and honors exclusions and `Ignored IDL Dfns`."""
+        cleanBody = """
+<xmp class=idl>
+[Exposed=Window]
+interface Widget {
+\tconstructor(long seed);
+\treadonly attribute long value;
+\tundefined doThing(DOMString right);
+\tgetter DOMString (unsigned long index);
+};
+dictionary WidgetInit {
+\tboolean fast = false;
+};
+enum WidgetMode { "on", "off" };
+</xmp>
+
+<pre class=idl>
+[Exposed=Window]
+interface MergedWidget {
+\tconst unsigned short <dfn const for=MergedWidget>KIND</dfn> = 1;
+\treadonly attribute long <a href="#manual-linked">linked</a>;
+\treadonly attribute long mergedAttr;
+};
+</pre>
+
+<dfn interface>Widget</dfn>
+<dfn constructor for=Widget>Widget(seed)</dfn>
+<dfn attribute for="Widget, SubWidget">value</dfn>
+<dfn method for=Widget>doThing(right)</dfn>
+<dfn argument for="Widget/doThing(right)">right</dfn>
+<dfn method for=Widget lt="__getter__(index)">indexed getter</dfn>
+<dfn dict-member for=WidgetInit>fast</dfn>
+<dfn enum-value for=WidgetMode>"on"</dfn>
+<dfn attribute for=MergedWidget id=manual-linked>linked</dfn>
+<dfn attribute for=MergedWidget>mergedAttr</dfn>
+
+<dfn event for=Widget>change</dfn>
+<dfn permission>"widgets"</dfn>
+<dfn exception>WidgetError</dfn>
+<dfn extended-attribute>WidgetAttr</dfn>
+<dfn serializer for=Widget>toJSON</dfn>
+<dfn iterator for=Widget>iter</dfn>
+<dfn maplike for=Widget>entries</dfn>
+<dfn setlike for=Widget>items</dfn>
+<dfn attribute for=Widget>\\[[state]]</dfn>
+<dfn method for=Widget>\\[[Run]](x)</dfn>
+<dfn argument for="Widget/[[Run]](x)">x</dfn>
+<dfn interface class=no-ref>NoRefIface</dfn>
+<dfn interface ignore>IgnoredIface</dfn>
+<dfn interface id=opt-out-self unmatched-idl-dfn>SelfOptOut</dfn>
+<dfn interface bs-unmatched-idl-dfn>DirectBsOptOut</dfn>
+<section id=opt-out-section unmatched-idl-dfn>
+\t<ul dfn-type=interface>
+\t\t<li><dfn>HistoricalIface</dfn></li>
+\t</ul>
+\t<p><dfn attribute for=Widget>historicalAttr</dfn></p>
+</section>
+"""
+        cleanDoc, cleanConsole = _preprocessSpec(cleanBody)
+        self.assertEqual(cleanConsole, "")
+        with cleanDoc:
+            optOutSelf = find("#opt-out-self", cleanDoc)
+            optOutSection = find("#opt-out-section", cleanDoc)
+            assert optOutSelf is not None and optOutSection is not None
+            self.assertTrue(optOutSelf.hasAttr("bs-unmatched-idl-dfn"))
+            self.assertFalse(optOutSelf.hasAttr("unmatched-idl-dfn"))
+            self.assertTrue(optOutSection.hasAttr("bs-unmatched-idl-dfn"))
+            self.assertFalse(optOutSection.hasAttr("unmatched-idl-dfn"))
+            self.assertIn("SelfOptOut", cleanDoc.refs.localRefs.refs)
+            self.assertIn("HistoricalIface", cleanDoc.refs.localRefs.refs)
+            self.assertNotIn("unmatched-idl-dfn", h.outerHTML(cleanDoc.document))
+
+        badBody = """
+<xmp class=idl>
+[Exposed=Window]
+interface Widget {
+\treadonly attribute long value;
+\tundefined doThing(RefOnly right);
+};
+partial interface PartialOnly {
+\treadonly attribute long extra;
+};
+</xmp>
+
+<dfn method for=Widget>doThing(wrong)</dfn>
+<dfn attribute for=Other>value</dfn>
+<dfn interface>Ghost</dfn>
+<dfn interface>PartialOnly</dfn>
+<dfn interface>RefOnly</dfn>
+<dfn enum-value for=ExtEnum>"alpha"</dfn>
+<dfn enum-value for=ExtEnum>beta</dfn>
+<dfn method for=ExtSheet>insertRule(rule, index)</dfn>
+<dfn attribute for=ExtIface>prop</dfn>
+<dfn argument for="ExtIface/run(a, b)">a</dfn>
+"""
+        expectedLabels = [
+            "Widget/doThing(wrong)",
+            "Other/value",
+            "Ghost",
+            "PartialOnly",
+            "RefOnly",
+            'ExtEnum/"alpha"',
+            "ExtEnum/beta",
+            "ExtSheet/insertRule(rule, index)",
+            "ExtIface/prop",
+            "ExtIface/run(a, b)/a",
+        ]
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="lint"):
+            docLint = Spec(
+                inputSource=InputSource.StringInputSource(
+                    BASE_METADATA.format(extra="") + "\n" + badBody,
+                    sourceName="<unmatched-idl-lint>",
+                ),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            )
+            with docLint:
+                docLint.preprocess()
+                self.assertEqual(m.getState().categoryCounts["lint"], len(expectedLabels))
+                self.assertEqual(m.getState().categoryCounts["warning"], 0)
+        out = buf.getvalue()
+        for label in expectedLabels:
+            self.assertIn(f"Ignored IDL Dfns: {label}", out)
+
+        # `Ignored IDL Dfns` is case-sensitive, preserves commas inside parens, allows quoted/unquoted
+        # enum values, supports ignoring a whole owner (including its arguments), and ignores bare member names.
+        _, partialConsole = _preprocessSpec(
+            badBody,
+            extraMeta=(
+                'Ignored IDL Dfns: ghost, value, ExtSheet/insertRule(rule, index), ExtEnum/alpha, ExtEnum/"beta"\n'
+                + "Ignored IDL Dfns: ExtIface, PartialOnly, RefOnly"
+            ),
+        )
+        for suppressed in (
+            "ExtSheet/insertRule(rule, index)",
+            'ExtEnum/"alpha"',
+            "ExtEnum/beta",
+            "ExtIface/prop",
+            "ExtIface/run(a, b)/a",
+            "PartialOnly",
+            "RefOnly",
+        ):
+            self.assertNotIn(f"Ignored IDL Dfns: {suppressed}", partialConsole)
+        for remaining in ("Widget/doThing(wrong)", "Other/value", "Ghost"):
+            self.assertIn(f"Ignored IDL Dfns: {remaining}", partialConsole)
+
+        _, exactGhostConsole = _preprocessSpec(
+            badBody,
+            extraMeta="Ignored IDL Dfns: Ghost",
+        )
+        self.assertNotIn("Ignored IDL Dfns: Ghost", exactGhostConsole)
+
+        _, disabledConsole = _preprocessSpec(
+            badBody,
+            extraMeta="Complain About: unmatched-idl-dfns no",
+        )
+        self.assertEqual(disabledConsole, "")
+
+        # Also fires in specs without any IDL block at all.
+        _, noIdlConsole = _preprocessSpec('<dfn attribute for="not an interface">name</dfn>')
+        self.assertIn("Ignored IDL Dfns: not an interface/name", noIdlConsole)
+
+        # Does not double-report duplicates or `for`-capitalization mismatches.
+        dedupBody = """
+<xmp class=idl>
+[Exposed=Window]
+interface CaseBox {
+\treadonly attribute long size;
+\treadonly attribute long dup;
+};
+</xmp>
+<dfn attribute for=Casebox>size</dfn>
+<dfn attribute for=CaseBox>dup</dfn>
+<dfn attribute for=CaseBox>dup</dfn>
+"""
+        _, dedupConsole = _preprocessSpec(dedupBody)
+        self.assertIn("differs only in capitalization", dedupConsole)
+        self.assertIn("Multiple local 'attribute' <dfn>s", dedupConsole)
+        self.assertNotIn("doesn't match any term in a local IDL block", dedupConsole)
+
     def test_mixed_indent_lint_ignores_opaque_and_metadata_blocks(self) -> None:
         tabLines = "\n".join("\tf" for _ in range(60))
         body = """

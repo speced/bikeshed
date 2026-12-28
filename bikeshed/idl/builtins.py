@@ -224,6 +224,8 @@ def _warnCaseMismatchedFor(
                             + f"If this is intentional, silence this warning with `Ignored IDL Case: {linkFor}/{idlText}`.",
                             el=ref.el,
                         )
+                        if ref.el is not None:
+                            ref.el.set("bs-idl-case-warned", "")
                         warnedEls.add(ref.el)
                         break
                 if ref.el in warnedEls:

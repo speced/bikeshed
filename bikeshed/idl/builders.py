@@ -336,6 +336,7 @@ class IDLBuilder:
             dfn = ref.el
             assert dfn is not None
             assert self._updatedLocalDfns is not None
+            doc.idlCddl.matchedIdlDfns.add(dfn)
             mergeManualDfnLinkingTexts(dfn, linkingTexts, self._updatedLocalDfns)
             self._emitLink(
                 idlType,
@@ -637,7 +638,7 @@ class IDLBuilder:
                     endChar,
                     bsLt=t.cast(str, construct.normalName),
                     bsLinkFor=construct.parent.fullName,
-                    rareBs={"bs-okay-to-fail": "", "bs-unwrap-on-link-fail": ""},
+                    rareBs={"bs-okay-to-fail": "", "bs-unwrap-on-link-fail": "", "bs-idl-def-link": ""},
                 )
             return
         builtinType = _BUILTIN_TYPES.get(text)

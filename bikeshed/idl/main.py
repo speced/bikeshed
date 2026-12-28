@@ -262,8 +262,9 @@ def processIDL(doc: t.SpecT) -> None:
     mergedNewDfns: list[t.ElementT] = []
     if idlCddl.pendingIdlBlocks:
         for pre, idlEls in idlCddl.pendingIdlBlocks:
-            blockNewDfns, _ = markupIDLBlock(pre, doc, idlEls, updatedLocalDfns=updatedLocalDfns)
+            blockNewDfns, blockLocalDfns = markupIDLBlock(pre, doc, idlEls, updatedLocalDfns=updatedLocalDfns)
             mergedNewDfns.extend(blockNewDfns)
+            idlCddl.matchedIdlDfns.update(blockLocalDfns)
         idlCddl.pendingIdlBlocks.clear()
 
     if mergedNewDfns:
@@ -277,8 +278,10 @@ def processIDL(doc: t.SpecT) -> None:
         h.dedupIDs(doc)
 
     if newIdlDfns:
+        idlCddl.matchedIdlDfns.update(entry.el for entry in newIdlDfns)
         doc.refs.addIdlLocalDfns(newIdlDfns)
     if mergedNewDfns:
+        idlCddl.matchedIdlDfns.update(mergedNewDfns)
         doc.refs.addLocalDfns(dfn for dfn in mergedNewDfns if dfn.get("id") is not None)
     if updatedLocalDfns:
         for dfn, extraLts in updatedLocalDfns.items():

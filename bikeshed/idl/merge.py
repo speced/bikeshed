@@ -155,6 +155,8 @@ def _replacePostWithOrig(orig: _OrigElement, post: _PostElement) -> None:
         return
 
     post.remove = True
+    if orig.element.tag == "a" and post.element.tag == "idl":
+        orig.element.set("bs-idl-def-link", "")
     # If it's a fully manual link, don't transfer any attributes
     if orig.element.tag == "a" and orig.element.hasAttr("href"):
         return

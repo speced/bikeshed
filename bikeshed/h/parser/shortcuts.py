@@ -85,6 +85,7 @@ ATTR_SHORTCUTS = {
     "data-biblio-obsolete": "bs-biblio-obsolete",
     "boilerplate": "bs-boilerplate",
     "data-no-idl": "bs-no-idl",
+    "unmatched-idl-dfn": "bs-unmatched-idl-dfn",
     "data-no-cddl": "bs-no-cddl",
     "data-no-macros": "bs-no-macros",
     "data-deco": "bs-deco",

@@ -155,6 +155,7 @@ class MetadataManager:
         self.ignoreCanIUseUrlFailure: list[str] = []
         self.ignoreMDNFailure: list[str] = []
         self.ignoredIdlCase: list[str] = []
+        self.ignoredIdlDfns: list[str] = []
         self.ignoredTerms: list[str] = []
         self.ignoredVars: list[str] = []
         self.implementationReport: str | None = None
@@ -970,7 +971,10 @@ def merge(*layers: MetadataLayer | None) -> MetadataLayer:
 # so MetadataManager() stays bare empty for every accumulator and `Reset Metadata` drops them uniformly.
 _DEFAULT_LAYER: MetadataLayer = (
     MetadataLayer()
-    .addParsedData("Complain About", {"mixed-indents": True, "missing-exposed": True})
+    .addParsedData(
+        "Complain About",
+        {"mixed-indents": True, "missing-exposed": True, "unmatched-idl-dfns": True},
+    )
     .addParsedData(
         "Markup Shorthands",
         {
