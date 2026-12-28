@@ -76,7 +76,7 @@ def unmatchedIdlDfns(doc: t.SpecT) -> None:
 
         if ignored is None:
             ignored = set(doc.md.ignoredIdlDfns)
-        if _isIgnored(ignored, dfnType, linkTexts, forVals):
+        if isIgnoredIdlDfn(ignored, dfnType, linkTexts, forVals):
             continue
 
         primaryLt = linkTexts[0]
@@ -119,7 +119,7 @@ def _isRegisteredInLocalRefs(doc: t.SpecT, el: t.ElementT, linkTexts: list[str])
     return False
 
 
-def _isIgnored(ignored: set[str], dfnType: str, linkTexts: list[str], forVals: list[str]) -> bool:
+def isIgnoredIdlDfn(ignored: set[str], dfnType: str, linkTexts: list[str], forVals: list[str]) -> bool:
     if not ignored:
         return False
     if not forVals:

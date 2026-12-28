@@ -76,7 +76,7 @@ interface Foo {
 };
 </script>
 """
-        doc, console = _preprocessSpec(body)
+        doc, console = _preprocessSpec(body, extraMeta="Complain About: missing-manual-idl-dfns no")
         self.assertEqual(console, "")
         with doc:
             for pid in ("p1", "p2", "p3"):
@@ -125,7 +125,7 @@ interface Foo {
 \t\tconst x = 1;
 </script>
 """
-        doc, console = _preprocessSpec(body)
+        doc, console = _preprocessSpec(body, extraMeta="Complain About: missing-manual-idl-dfns no")
         self.assertEqual(console, "")
         with doc:
             xmpPre = find("#xmp-idl", doc)
@@ -396,7 +396,7 @@ interface IndirectCtor {
 <p id=factory-links>{{Make()}}, {{Make(w)}}, {{Make(w, h)}}</p>
 <p id=indirect-links>{{IndirectCtor()}}, {{IndirectCtor(bar)}}, {{IndirectCtor(baz)}}</p>
 """
-        doc, console = _preprocessSpec(body)
+        doc, console = _preprocessSpec(body, extraMeta="Complain About: missing-manual-idl-dfns no")
         self.assertEqual(console, "")
         with doc:
             expectedLinks = {
@@ -664,7 +664,7 @@ interface Foo {
 \tc: Unions and HKTs and extended attributes, oh my!
 </pre>
 """
-        doc, console = _preprocessSpec(body)
+        doc, console = _preprocessSpec(body, extraMeta="Complain About: missing-manual-idl-dfns no")
         self.assertEqual(console, "")
         with doc:
             dictDefs = find("#dict-defs", doc)
@@ -731,7 +731,7 @@ interface Bar {
 <dfn constructor for=Foo>MakeFoo(arg1, arg2)</dfn>
 <dfn constructor for=Bar>Bar()</dfn>
 """
-        doc, console = _preprocessSpec(body)
+        doc, console = _preprocessSpec(body, extraMeta="Complain About: missing-manual-idl-dfns no")
         self.assertEqual(console, "")
         with doc:
             barDfn = find("#dom-extattrs-bar", doc)
@@ -924,7 +924,7 @@ Standalone:
 {{FontFaceSet/load()/font}}
 </p>
 """
-        doc, console = _preprocessSpec(body)
+        doc, console = _preprocessSpec(body, extraMeta="Complain About: missing-manual-idl-dfns no")
         self.assertEqual(console, "")
         with doc:
             idlPre = find("pre.idl", doc)
@@ -1305,7 +1305,7 @@ x: Static flag.
 {{static ping()}}
 </p>
 """
-        doc, console = _preprocessSpec(body)
+        doc, console = _preprocessSpec(body, extraMeta="Complain About: missing-manual-idl-dfns no")
         self.assertEqual(console, "")
         with doc:
             dfnsById = {el.get("id"): el for el in h.findDfns(doc) if el.get("id")}
@@ -1506,7 +1506,7 @@ interface Infer {
 data: Payload.
 </pre>
 """
-        doc, console = _preprocessSpec(body)
+        doc, console = _preprocessSpec(body, extraMeta="Complain About: missing-manual-idl-dfns no")
         self.assertEqual(console, "")
         with doc:
             dfnsById = {el.get("id"): el for el in h.findDfns(doc) if el.get("id")}
@@ -2146,7 +2146,7 @@ foo
 \ttab-indented
 </xmp>
 
-<xmp class=idl>
+<xmp class=idl unmatched-idl-dfn>
 [Exposed=Window]
 namespace Foo {
     // <length>

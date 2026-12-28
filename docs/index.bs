@@ -1915,6 +1915,22 @@ These keys control Bikeshed's error reporting, build failure thresholds, and opt
 			and `namespace` has an `[Exposed]` extended attribute.
 
 			This value *is turned on by default*. You can turn it off with `Complain About: missing-exposed no`.
+		: `missing-manual-idl-dfns` (default: **on**)
+		:: Checks that every `method` and `attribute` in a normative IDL block
+			matches a manual <{dfn}> (rather than being auto-defined by the IDL block itself).
+			This skips `[Default]` operations (such as `[Default] object toJSON()`),
+			attributes with HTML's full-reflection extended attributes
+			(`[Reflect]`, `[ReflectURL]`, `[ReflectNonNegative]`, `[ReflectPositive]`, and `[ReflectPositiveWithFallback]`,
+			though not `[ReflectSetter]`),
+			`callback interface` members,
+			unnamed special operations,
+			terms given a manual <{dfn}> or <{a}> directly inside the IDL block,
+			and terms already reported as `for`-capitalization mismatches.
+			To skip an IDL block or whole section,
+			put an `unmatched-idl-dfn` boolean attribute on the IDL block or an ancestor element;
+			to skip individual members or constructs, see [=metadata/Ignored IDL Dfns=].
+
+			This value *is turned on by default*. You can turn it off with `Complain About: missing-manual-idl-dfns no`.
 		: `mixed-indents` (default: **on**)
 		:: Checks that all of your line-starting whitespace is either tabs *or* spaces, not both.
 			(Complains both about a line using spaces when your document otherwise uses tabs, or vice versa,
@@ -1959,12 +1975,13 @@ These keys control Bikeshed's error reporting, build failure thresholds, and opt
 
 	: <dfn>Ignored IDL Dfns</dfn>
 	:: Accepts a comma-separated list of IDL names (matched case-sensitively; commas inside `(...)` are preserved)
-		to skip in the `unmatched-idl-dfns` lint (see [=metadata/Complain About=]),
-		for example when a definition's IDL block lives in another document.
+		to skip in the `unmatched-idl-dfns` and `missing-manual-idl-dfns` lints (see [=metadata/Complain About=]),
+		for example when a definition's IDL block lives in another document
+		or an IDL member is intentionally defined only by its IDL block.
 		Use `Name` for a top-level definition (like an interface or dictionary) or to skip all definitions `for` that construct,
 		and `Owner/member` for a specific member (such as `CSSStyleSheet/insertRule(rule, index)` or `PermissionName/"usb"`;
 		enum values match with or without surrounding quotes).
-		You can also put an `unmatched-idl-dfn` attribute directly on a <{dfn}> or an ancestor element to skip it in place.
+		You can also put an `unmatched-idl-dfn` attribute directly on a <{dfn}>, an IDL block, or an ancestor element to skip it in place.
 </dl>
 
 
@@ -4662,7 +4679,7 @@ and automatically contain its type, nullability, and optionality
 (determined from the IDL block),
 like:
 
-<pre class=idl style="display:none">
+<pre class=idl style="display:none" unmatched-idl-dfn>
 	[Exposed=Window]
 	interface Foo {
 		undefined bar(long arg1, DOMString? arg2);

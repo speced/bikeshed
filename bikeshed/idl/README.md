@@ -125,6 +125,7 @@ Called from `Spec.processDocument()` right after manual `<dfn>` elements are ind
 - [`boilerplate/indexes.py`](../boilerplate/indexes.py) (`addIDLSection`) — Reuses `doc.idlCddl.normativeIdlBlocks` and builds a detached `<pre>` via `_buildIndexPre()` (shared with `addCDDLSection`) before attaching once.
 - [`lint/missingExposed.py`](../lint/missingExposed.py) — Inspects `doc.widl.constructs` for `[Exposed]` / `[NoInterfaceObject]` / `[LegacyNoInterfaceObject]` on non-partial namespaces, non-mixin interfaces, and callback interfaces with constants, emitting exact line numbers via `construct.nameLineNum`.
 - [`lint/unmatchedIdlDfns.py`](../lint/unmatchedIdlDfns.py) — Checks prose IDL `<dfn>`s against `doc.idlCddl.matchedIdlDfns`, `doc.idlCddl.normativeIdlBlocks`, and `bs-idl-def-link` anchors (unnamed special operations and manual merged `<a>` links) without importing `bikeshed.idl`.
+- [`lint/missingManualIdlDfns.py`](../lint/missingManualIdlDfns.py) — Reports auto-generated IDL `method` and `attribute` `<dfn>`s recorded in `doc.idlCddl.missingManualIdlDfns` (populated by `IDLBuilder` / `markupIDLBlock`, excluding `[Default]`, HTML's full-reflection `[Reflect*]` attributes, `callback interface` members, and `for`-capitalization mismatches) in `doc.idlCddl.normativeIdlBlocks` order without importing `bikeshed.idl`.
 
 ---
 

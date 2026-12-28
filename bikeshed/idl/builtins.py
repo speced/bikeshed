@@ -198,7 +198,7 @@ def _warnCaseMismatchedFor(
     linkTypes: t.AbstractSet[str],
     unmatchedCandidates: list[tuple[str, list[Ref]]],
     linkFors: t.Sequence[str],
-) -> None:
+) -> bool:
     """Warn if an unmatched IDL construct had a prose `<dfn>` whose `for` differed only in capitalization."""
     ignored = set(doc.md.ignoredIdlCase)
     loweredFors = [(lf, lf.lower()) for lf in linkFors]
@@ -230,6 +230,7 @@ def _warnCaseMismatchedFor(
                         break
                 if ref.el in warnedEls:
                     break
+    return bool(warnedEls)
 
 
 def findLocalManualDfn(
@@ -238,9 +239,12 @@ def findLocalManualDfn(
     linkingTexts: t.Sequence[str],
     linkFors: t.Sequence[str],
     el: t.ElementT | None = None,
-) -> tuple[Ref | str | None, str]:
+) -> tuple[Ref | str | None, str, bool]:
     """
     Find a local manual `<dfn>` matching an IDL construct's `idlType`, `linkingTexts`, and `linkFors`.
+
+    Returns `(ref, matchedText, caseWarned)`, where `caseWarned` is True when no match was found
+    and a `for`-capitalization mismatch warning was emitted for a prose `<dfn>`.
 
     Checks exact linking texts first, then IDL spelling variations (`_foo` <-> `foo`,
     `Name` -> `Name()` for non-functionish constructs such as callbacks, and `"val"` <-> `val`
@@ -308,7 +312,7 @@ def findLocalManualDfn(
             for linkFor in forsToCheck:
                 ref = fallbackGetRef(idlText, linkFor)
                 if ref:
-                    return ref, idlText
+                    return ref, idlText, False
             if linkFors and (dfnCands := refsDict.get(queryText)):
                 if unmatchedCandidates is None:
                     unmatchedCandidates = []
@@ -324,7 +328,7 @@ def findLocalManualDfn(
                 if len(matched) == 1:
                     if linkFor is None and matched[0].for_ and hasAmbiguousForlessForeign(queryText):
                         continue
-                    return matched[0], idlText
+                    return matched[0], idlText, False
                 if len(matched) > 1:
                     continue
 
@@ -354,7 +358,7 @@ def findLocalManualDfn(
                 if len(matched) == 1:
                     if linkFor is None and matched[0].for_ and hasAmbiguousForlessForeign(queryText):
                         continue
-                    return matched[0], idlText
+                    return matched[0], idlText, False
 
         if linkFors:
             if directCandidates:
@@ -366,9 +370,10 @@ def findLocalManualDfn(
                     unmatchedCandidates = []
                 unmatchedCandidates.append((idlText, varCandidates))
 
+    caseWarned = False
     if unmatchedCandidates is not None:
-        _warnCaseMismatchedFor(doc, linkTypes, unmatchedCandidates, linkFors)
-    return None, lastText
+        caseWarned = _warnCaseMismatchedFor(doc, linkTypes, unmatchedCandidates, linkFors)
+    return None, lastText, caseWarned
 
 
 def mergeManualDfnLinkingTexts(

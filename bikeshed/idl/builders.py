@@ -44,6 +44,33 @@ _DFN_TYPE_TO_PREFIX: dict[str, str] = {v: k for k, v in config.dfnClassToType.it
 _IDL_FUNCTIONISH_TYPES: frozenset[str] = config.functionishTypes & config.idlTypes
 _IDL_TYPES_USING_FOR: frozenset[str] = config.idlTypes & config.typesUsingFor
 
+# HTML's primary reflection extended attributes that define both getting and setting
+# (excludes [ReflectSetter], which only defines setting, and augmenting [ReflectDefault]/[ReflectRange]).
+_SELF_DEFINING_ATTR_EXT_ATTRS: frozenset[str] = frozenset(
+    (
+        "Reflect",
+        "ReflectURL",
+        "ReflectNonNegative",
+        "ReflectPositive",
+        "ReflectPositiveWithFallback",
+    ),
+)
+
+
+def _needsManualDfn(idlType: str, construct: ast.Construct) -> bool:
+    """Return True if an IDL method or attribute expects a manual `<dfn>` when not self-defining."""
+    if idlType not in ("method", "attribute"):
+        return False
+    # Callback interface members are implemented by author code, not the UA.
+    if isinstance(construct.parent, ast.Callback):
+        return False
+    extAttrs = construct.extendedAttributes
+    if extAttrs is None:
+        return True
+    if idlType == "method":
+        return not any(ea.name == "Default" for ea in extAttrs.attributes)
+    return not any(ea.name in _SELF_DEFINING_ATTR_EXT_ATTRS for ea in extAttrs.attributes)
+
 
 class IDLBuilder:
     """
@@ -292,6 +319,7 @@ class IDLBuilder:
         endChar: int,
         presetId: str | None = None,
         presetExport: bool = False,
+        needsManualDfn: bool = False,
     ) -> None:
         if self._directDoc is None:
             # Indirect mode: emit an `<idl>` placeholder for `mergeMarkup()` + `markupIDLBlock()`.
@@ -302,6 +330,8 @@ class IDLBuilder:
             rareBs: dict[str, str] = {"bs-idl-type": idlType}
             if forStr is not None:
                 rareBs["bs-idl-for"] = forStr
+            if needsManualDfn:
+                rareBs["bs-idl-needs-manual-dfn"] = ""
             child.rareBs = rareBs
             if presetId is not None or presetExport:
                 htmlAttrs: dict[str, str] = {}
@@ -329,8 +359,9 @@ class IDLBuilder:
         )
         ref: Ref | str | None = None
         matchedText = ""
+        caseWarned = False
         if not forceDfn:
-            ref, matchedText = findLocalManualDfn(doc, idlType, linkingTexts, forList)
+            ref, matchedText, caseWarned = findLocalManualDfn(doc, idlType, linkingTexts, forList)
 
         if ref is not None and not isinstance(ref, str):
             dfn = ref.el
@@ -439,6 +470,8 @@ class IDLBuilder:
 
         assert self._newIdlDfns is not None
         self._newIdlDfns.append(NewIdlDfn(el, idlType, linkingTexts, effectiveForList))
+        if needsManualDfn and not caseWarned:
+            doc.idlCddl.missingManualIdlDfns.add(el)
         self._appendLeafElement(el, text, endChar)
 
     def _visitExtAttrs(self, extAttrs: ast.ExtendedAttributeList | None) -> None:
@@ -754,6 +787,7 @@ class IDLBuilder:
             forStr=forStr,
             startChar=startChar,
             endChar=endChar,
+            needsManualDfn=_needsManualDfn(idlType, construct),
         )
 
     def _emitEnumValue(self, tokIdx: int, construct: ast.Construct) -> None:

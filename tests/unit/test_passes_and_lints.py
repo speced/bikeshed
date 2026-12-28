@@ -347,7 +347,7 @@ partial interface PartialOnly {
         with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="lint"):
             docLint = Spec(
                 inputSource=InputSource.StringInputSource(
-                    BASE_METADATA.format(extra="") + "\n" + badBody,
+                    BASE_METADATA.format(extra="Complain About: missing-manual-idl-dfns no") + "\n" + badBody,
                     sourceName="<unmatched-idl-lint>",
                 ),
                 fileRequester=retrieve.DataFileRequester(fileType="readonly"),
@@ -391,7 +391,7 @@ partial interface PartialOnly {
 
         _, disabledConsole = _preprocessSpec(
             badBody,
-            extraMeta="Complain About: unmatched-idl-dfns no",
+            extraMeta="Complain About: unmatched-idl-dfns no, missing-manual-idl-dfns no",
         )
         self.assertEqual(disabledConsole, "")
 
@@ -416,6 +416,259 @@ interface CaseBox {
         self.assertIn("differs only in capitalization", dedupConsole)
         self.assertIn("Multiple local 'attribute' <dfn>s", dedupConsole)
         self.assertNotIn("doesn't match any term in a local IDL block", dedupConsole)
+
+    def test_missing_manual_idl_dfns_lint(self) -> None:
+        """`missing-manual-idl-dfns` is on by default at lint level and honors exclusions and opt-outs."""
+        cleanBody = """
+<xmp class=idl>
+typedef long WidgetId;
+callback WidgetCallback = undefined (long code);
+callback interface WidgetListener {
+\tundefined handleWidget(long code);
+};
+dictionary WidgetInit {
+\tboolean fast = false;
+};
+enum WidgetMode { "on", "off" };
+
+[Exposed=Window]
+interface Widget {
+\tconstructor(long seed);
+\tconst unsigned short READY = 1;
+\treadonly attribute long value;
+\tstringifier attribute DOMString label;
+\tundefined doThing(DOMString right);
+\tgetter DOMString (unsigned long index);
+\t[Default] object toJSON();
+\t[Exposed=Window,
+\t Default] object altJSON();
+\t[CEReactions, Reflect] attribute DOMString refPlain;
+\t[CEReactions, Reflect="data-x"] attribute DOMString refNamed;
+\t[CEReactions, ReflectURL] attribute USVString refUrl;
+\t[CEReactions, ReflectNonNegative] attribute long refNonNeg;
+\t[CEReactions, ReflectPositive] attribute unsigned long refPos;
+\t[CEReactions, ReflectPositiveWithFallback] attribute unsigned long refPosFb;
+};
+</xmp>
+
+<pre class=idl>
+[Exposed=Window]
+interface MergedClean {
+\treadonly attribute long <dfn attribute for=MergedClean>inlineManual</dfn>;
+\treadonly attribute long <a href="#manual-linked">linked</a>;
+\treadonly attribute long matched;
+\t[Default] object toJSON();
+};
+</pre>
+
+<div class=example>
+<xmp class=idl>
+[Exposed=Window]
+interface ExampleOnly {
+\treadonly attribute long ignoredExample;
+};
+</xmp>
+</div>
+
+<pre class=idl data-no-idl>
+[Exposed=Window]
+interface NoIdlOnly {
+\treadonly attribute long ignoredNoIdl;
+};
+</pre>
+
+<div ignore>
+<xmp class=idl>
+[Exposed=Window]
+interface IgnoredSubtree {
+\treadonly attribute long ignoredAttr;
+};
+</xmp>
+</div>
+
+<pre class=idl unmatched-idl-dfn>
+[Exposed=Window]
+interface PreOptOut {
+\treadonly attribute long preAttr;
+\tundefined preMethod();
+};
+</pre>
+
+<xmp class=idl unmatched-idl-dfn>
+[Exposed=Window]
+interface XmpOptOut {
+\treadonly attribute long xmpAttr;
+};
+</xmp>
+
+<script type=idl unmatched-idl-dfn>
+[Exposed=Window]
+interface ScriptOptOut {
+\treadonly attribute long scriptAttr;
+};
+</script>
+
+<section unmatched-idl-dfn>
+<xmp class=idl>
+[Exposed=Window]
+interface SectionOptOut {
+\treadonly attribute long sectionAttr;
+};
+</xmp>
+</section>
+
+<dfn attribute for=Widget>value</dfn>
+<dfn attribute for=Widget>label</dfn>
+<dfn method for=Widget>doThing(right)</dfn>
+<dfn attribute for=MergedClean id=manual-linked>linked</dfn>
+<dfn attribute for=MergedClean>matched</dfn>
+"""
+        cleanDoc, cleanConsole = _preprocessSpec(cleanBody)
+        self.assertEqual(cleanConsole, "")
+        with cleanDoc:
+            self.assertIn("preAttr", cleanDoc.refs.localRefs.refs)
+            self.assertIn("xmpAttr", cleanDoc.refs.localRefs.refs)
+            self.assertIn("scriptAttr", cleanDoc.refs.localRefs.refs)
+            self.assertIn("sectionAttr", cleanDoc.refs.localRefs.refs)
+            self.assertNotIn("unmatched-idl-dfn", h.outerHTML(cleanDoc.document))
+            self.assertNotIn("bs-idl-needs-manual-dfn", h.outerHTML(cleanDoc.document))
+
+        # Place a merged IDL block before a plain-text block to verify document order.
+        badBody = """
+<pre class=idl>
+[Exposed=Window]
+interface FirstMerged {
+\tconst unsigned short <dfn const for=FirstMerged>K</dfn> = 1;
+\treadonly attribute long firstMissing;
+};
+</pre>
+
+<xmp class=idl>
+[Exposed=Window]
+interface Base {
+\treadonly attribute long value;
+\t[ReflectSetter] attribute DOMString setterOnly;
+\tattribute EventHandler onchange;
+\tundefined run(long a, optional long b);
+\tundefined overload(long x);
+\tundefined overload(DOMString y);
+\tundefined parse(DOMString s);
+\tstatic undefined parse(DOMString s);
+};
+[Exposed=Window]
+interface Sub : Base {
+\tinherit attribute long value;
+};
+partial interface Base {
+\treadonly attribute long extra;
+};
+interface mixin Mix {
+\tundefined mixed();
+};
+[Exposed=Window]
+namespace Tools {
+\tundefined helper();
+};
+</xmp>
+
+<dfn method for=Base>overload(x)</dfn>
+"""
+        expectedLabels = [
+            "FirstMerged/firstMissing",
+            "Base/value",
+            "Base/setterOnly",
+            "Base/onchange",
+            "Base/run(a, b)",
+            "Base/overload(y)",
+            "Base/parse(s)",
+            "Base/static parse(s)",
+            "Sub/value",
+            "Base/extra",
+            "Mix/mixed()",
+            "Tools/helper()",
+        ]
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="lint"):
+            docLint = Spec(
+                inputSource=InputSource.StringInputSource(
+                    BASE_METADATA.format(extra="") + "\n" + badBody,
+                    sourceName="<missing-manual-idl-lint>",
+                ),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            )
+            with docLint:
+                docLint.preprocess()
+                self.assertEqual(m.getState().categoryCounts["lint"], len(expectedLabels))
+                self.assertEqual(m.getState().categoryCounts["warning"], 0)
+        outLines = buf.getvalue().strip().splitlines()
+        self.assertEqual(len(outLines), len(expectedLabels))
+        for line, label in zip(outLines, expectedLabels, strict=True):
+            self.assertIn(f"Ignored IDL Dfns: {label}", line)
+
+        # `Ignored IDL Dfns` supports owners, exact members, optional-arg aliases, and clashing static
+        # names, while staying case-sensitive and ignoring bare member names.
+        _, partialConsole = _preprocessSpec(
+            badBody,
+            extraMeta=(
+                "Ignored IDL Dfns: value, base, FirstMerged, Base/run(a), Base/static parse(s)\n"
+                + "Ignored IDL Dfns: Base/setterOnly, Tools"
+            ),
+        )
+        for suppressed in (
+            "FirstMerged/firstMissing",
+            "Base/run(a, b)",
+            "Base/static parse(s)",
+            "Base/setterOnly",
+            "Tools/helper()",
+        ):
+            self.assertNotIn(f"Ignored IDL Dfns: {suppressed}", partialConsole)
+        for remaining in (
+            "Base/value",
+            "Base/onchange",
+            "Base/overload(y)",
+            "Base/parse(s)",
+            "Sub/value",
+            "Base/extra",
+            "Mix/mixed()",
+        ):
+            self.assertIn(f"Ignored IDL Dfns: {remaining}", partialConsole)
+
+        _, disabledConsole = _preprocessSpec(
+            badBody,
+            extraMeta="Complain About: missing-manual-idl-dfns no",
+        )
+        self.assertEqual(disabledConsole, "")
+
+        # Does not double-report `for`-capitalization mismatches in plain or merged IDL blocks,
+        # unless the case warning itself is silenced via `Ignored IDL Case`.
+        dedupBody = """
+<xmp class=idl>
+[Exposed=Window]
+interface CaseBox {
+\treadonly attribute long size;
+};
+</xmp>
+<pre class=idl>
+[Exposed=Window]
+interface MergedCase {
+\tconst unsigned short <dfn const for=MergedCase>K</dfn> = 1;
+\treadonly attribute long width;
+};
+</pre>
+<dfn attribute for=Casebox>size</dfn>
+<dfn attribute for=Mergedcase>width</dfn>
+"""
+        _, dedupConsole = _preprocessSpec(dedupBody)
+        self.assertEqual(dedupConsole.count("differs only in capitalization"), 2)
+        self.assertNotIn("doesn't have a matching manual <dfn>", dedupConsole)
+
+        _, ignoredCaseConsole = _preprocessSpec(
+            dedupBody,
+            extraMeta="Ignored IDL Case: CaseBox/size",
+        )
+        self.assertIn("Ignored IDL Dfns: CaseBox/size", ignoredCaseConsole)
+        self.assertNotIn("Ignored IDL Dfns: MergedCase/width", ignoredCaseConsole)
 
     def test_mixed_indent_lint_ignores_opaque_and_metadata_blocks(self) -> None:
         tabLines = "\n".join("\tf" for _ in range(60))

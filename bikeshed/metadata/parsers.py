@@ -469,6 +469,7 @@ def parseComplainAbout(key: str, val: str, lineNum: str | int | None, *, reporte
             "broken-links",
             "accidental-2119",
             "missing-exposed",
+            "missing-manual-idl-dfns",
             "mixed-indents",
             "unmatched-idl-dfns",
         ],

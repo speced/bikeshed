@@ -41,6 +41,7 @@ Notable user-facing changes to Bikeshed are documented here, newest first. To ge
 * Switch the bikeshed-version meta to emitting exactly the same as 'bikeshed --version'. ([44bc75585](https://github.com/speced/bikeshed/commit/44bc75585894b9328d08bfb7167adebbb0ca8bfd).)
 * Don't generate/insert standard boilerplate when there's a custom boilerplate that'll go there later anyway. ([Issue 1503](https://github.com/speced/bikeshed/issues/1503).)
 * Don't convert -- to em-dash inside of opaque elements. ([Issue 2568](https://github.com/speced/bikeshed/issues/2568).)
+* Added a new default-on lint 'missing-manual-idl-dfns' that complains if any IDL methods or attributes don't have a manual definition. ([Issue 1431](https://github.com/speced/bikeshed/commit/ba4b4b69b6e46d58a9252bc3124efd842612fd97))
 
 ## 9.1.1 - 2026-12-22
 

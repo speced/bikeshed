@@ -759,7 +759,7 @@ Editor: Example Editor
 Date: 1970-01-01
 </pre>
 
-<xmp class=idl>
+<xmp class=idl unmatched-idl-dfn>
 typedef sequence<long> LongSeq;
 typedef (LongSeq or DOMString) SeqUnion;
 typedef FrozenArray<DOMString> FrozenStrs;
@@ -1095,7 +1095,7 @@ Editor: Example Editor
 Date: 1970-01-01
 </pre>
 
-<pre class=idl>
+<pre class=idl unmatched-idl-dfn>
 [Exposed=Window,
  LegacyFactoryFunction=Audio(optional DOMString src),
  LegacyFactoryFunction=Make(DOMString head, long... rest)]
@@ -1372,7 +1372,7 @@ dictionary SampleInit {
   <dd>Tags list.</dd>
 </dl>
 """
-        doc, console = _preprocessSpec(body)
+        doc, console = _preprocessSpec(body, extraMeta="Complain About: missing-manual-idl-dfns no")
         self.assertEqual(console, "")
         with doc:
             # attribute-info / dict-member-info filled from AST (including stripped [EnforceRange])

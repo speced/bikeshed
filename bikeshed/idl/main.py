@@ -139,8 +139,9 @@ def markupIDLBlock(
         linkFors: list[str] = config.splitForValues(rawFor) if rawFor else []
         ref: Ref | str | None = None
         idlText = ""
+        caseWarned = False
         if not forceDfn:
-            ref, idlText = findLocalManualDfn(doc, idlType, linkingTexts, linkFors, el=el)
+            ref, idlText, caseWarned = findLocalManualDfn(doc, idlType, linkingTexts, linkFors, el=el)
         if ref is None or isinstance(ref, str) or forceDfn:
             el.tag = "dfn"
             el.set("data-dfn-type", idlType)
@@ -150,6 +151,8 @@ def markupIDLBlock(
             if idlFor := el.get("bs-idl-for"):
                 el.set("data-dfn-for", idlFor)
             newDfns.append(el)
+            if not caseWarned and el.hasAttr("bs-idl-needs-manual-dfn"):
+                doc.idlCddl.missingManualIdlDfns.add(el)
         else:
             # Copy over the auto-generated linking text to the manual dfn.
             dfn = ref.el

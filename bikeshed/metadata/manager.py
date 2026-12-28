@@ -973,7 +973,12 @@ _DEFAULT_LAYER: MetadataLayer = (
     MetadataLayer()
     .addParsedData(
         "Complain About",
-        {"mixed-indents": True, "missing-exposed": True, "unmatched-idl-dfns": True},
+        {
+            "mixed-indents": True,
+            "missing-exposed": True,
+            "missing-manual-idl-dfns": True,
+            "unmatched-idl-dfns": True,
+        },
     )
     .addParsedData(
         "Markup Shorthands",
