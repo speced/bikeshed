@@ -4,7 +4,23 @@ Notable user-facing changes to Bikeshed are documented here, newest first. To ge
 
 ## Unreleased
 
-* Add a new default-on lint catching prose IDL definitions that don't match with a local IDL block, since these are *usually* errors. ([9e7f20ac1](https://github.com/speced/bikeshed/commit/9e7f20ac10b0463fdb4fc7be70f3cd38731cc5d5).)
+### Significant Breaking Changes
+
+These affected a lot of my integration tests, and are likely to bite a meaningful percentage of people. (Other changes *might* be breaking, but they're much rarer and often fixing latent errors.)
+
+* New default-on lint: `missing-manual-idl-dfns`, ensuring all your IDL methods and attributes have manual definitions, rather than just being left undefined in the IDL block. This catches a *lot* of specs, I think, but it's important. (Remember, you can turn off lints with the [`Complain About` metadata](https://speced.github.io/bikeshed/#metadata-complain-about) if needed temporarily.)
+* New default-on lint: [`unmatched-idl-dfns`](https://speced.github.io/bikeshed/#metadata-complain-about:~:text=unmatched%2Didl%2Ddfns%20(default%3A%20on)), ensuring all your manual IDL definitions correspond to IDL block entries. This mostly catches real typos and mistakes, but in some cases goes off on definitions where the IDL block is in another spec entirely. This (and the previous lint error) can be ignored in individual cases with the [`Ignored IDL Dfns` metadata](https://speced.github.io/bikeshed/#metadata-ignored-idl-dfns), or by adding the `unmatched-idl-dfn` attribute to the dfn or IDL block, or an ancestor.
+* The existing `missing-exposed` lint is now on by default, ensuring every non-partial, non-mixin IDL interface (without `[NoInterfaceObject]`/`[LegacyNoInterfaceObject]`), namespace, and callback interface with constants has an `[Exposed]` extended attribute. Turn it off with `Complain About: missing-exposed no` if needed.
+* Markdown backtick code spans, fenced code blocks, and `` \` `` escapes are now ignored inside opaque elements like `<pre>` (finally consistent with *all other* Markdown syntaxes in opaques). If you previously wrote `` \` `` inside a `<pre>` (such as to escape JS template literals), the backslash will now show up literally in the output; and if you relied on backticks inside a `<pre>` to escape HTML tags (like `` `<img>` ``), those tags are now parsed as real HTML (switch to `<xmp>` or escape `<` as `&lt;`).
+* The indent inference logic was rewritten and improved, including support for 1-space indents and ignoring lines inside opaque elements, fenced code blocks, and HTML comments. Specs without explicit [`Indent` metadata](https://speced.github.io/bikeshed/#metadata-indent) may get a different inferred indent width, which can change Markdown list nesting or surface new indentation warnings/errors; set `Indent` explicitly if it guesses wrong.
+* New warning for lines or list items indented more than the surrounding list, but not far enough to nest inside it (either treating them as siblings or closing the list). Adjust the indentation, or set [`Indent` metadata](https://speced.github.io/bikeshed/#metadata-indent) if Bikeshed inferred the wrong width
+* Static IDL methods and attributes now always get `static ...` linking-text aliases in `data-lt`, argument `data-dfn-for`, and the local index. Existing IDs stay the same unless a static and non-static member share a name on the same interface in a single spec, in which case the static one shifts to `dom-<iface>-!static-<member>` and keeps only the `static ` linking texts. (If you don't have ambiguous same-named things on static and non-static, this should have zero effect on you; if it does, you can use `{{Foo/static bar()}}` and `<dfn method for=Foo>static bar()</dfn>` to disambiguate now.)
+* Manual IDL method/constructor `<dfn>`s and `argumentdef` / `<dfn argument>` `for` values now normalize and match IDL signatures more reliably (including argless `()` shorthands and constructor aliases). Previously-unmatched definitions now link up to the IDL block instead of leaving a duplicate `<dfn>`, which drops the old duplicate/shorthand `<dfn>` IDs; ambiguous argless method `<dfn>`s and `argumentdef`s with mismatched arguments also now error.
+
+
+### All Changes
+
+* Add a new default-on lint catching prose IDL definitions that don't match with a local IDL block, since these are *usually* errors. ([40ed885ba](https://github.com/speced/bikeshed/commit/40ed885ba6dec999076e93c7f4649c9b0c18e301).)
 * Support regular and static ops with the same identifier. Optimistically keep their IDs the same, but dedup on clash in a single spec. ([Issue 2270](https://github.com/speced/bikeshed/issues/2270).)
 * Properly type the MessagesState methods and context managers. Make fh optional in newMessageState. ([a60407fa5](https://github.com/speced/bikeshed/commit/a60407fa5dbf1857b6d8ab89361583618b38b985).)
 * Normalize manual IDL method and constructor `<dfn>` linking texts in pass 1. ([0864a84df](https://github.com/speced/bikeshed/commit/0864a84df13ddc4410440eab3205ca852ccf389b).)
@@ -41,7 +57,7 @@ Notable user-facing changes to Bikeshed are documented here, newest first. To ge
 * Switch the bikeshed-version meta to emitting exactly the same as 'bikeshed --version'. ([44bc75585](https://github.com/speced/bikeshed/commit/44bc75585894b9328d08bfb7167adebbb0ca8bfd).)
 * Don't generate/insert standard boilerplate when there's a custom boilerplate that'll go there later anyway. ([Issue 1503](https://github.com/speced/bikeshed/issues/1503).)
 * Don't convert -- to em-dash inside of opaque elements. ([Issue 2568](https://github.com/speced/bikeshed/issues/2568).)
-* Added a new default-on lint 'missing-manual-idl-dfns' that complains if any IDL methods or attributes don't have a manual definition. ([Issue 1431](https://github.com/speced/bikeshed/commit/ba4b4b69b6e46d58a9252bc3124efd842612fd97))
+* Added a new default-on lint 'missing-manual-idl-dfns' that complains if any IDL methods or attributes don't have a manual definition. ([Issue 1431](https://github.com/speced/bikeshed/issues/1431))
 
 ## 9.1.1 - 2026-12-22
 
