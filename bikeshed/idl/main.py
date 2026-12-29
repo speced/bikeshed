@@ -12,7 +12,7 @@ from .builtins import (
     parseForcedInterfaces,
 )
 from .queries import IDLParser
-from .validation import IDLUI, IDLSilent, validateIDLConstructs
+from .validation import IDLUI, IDLSilent, validateIDLConstructs, validateIDLOverloads
 
 if t.TYPE_CHECKING:
     from ..refs.ref import Ref
@@ -94,6 +94,9 @@ def markupIDL(doc: t.SpecT) -> None:
             idlChildren = list(el.iterElements("idl"))
             if idlChildren:
                 doc.idlCddl.pendingIdlBlocks.append(PendingIdlBlock(el, idlChildren))
+
+    if parsedBlocks:
+        validateIDLOverloads(doc.widl.constructs, symbolTable=symbolTable)
 
 
 def checkForExtraneousXmp(el: t.ElementT) -> t.ElementT | None:

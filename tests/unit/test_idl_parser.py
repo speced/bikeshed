@@ -21,7 +21,7 @@ from bikeshed.idl.tokenizer import (
     TOK_STRING,
     TokenStream,
 )
-from bikeshed.idl.validation import IDLUI, validateIDLConstructs
+from bikeshed.idl.validation import IDLUI, validateIDLConstructs, validateIDLOverloads
 from tests.unit.dom_selectors import find, findAll
 
 
@@ -670,7 +670,7 @@ typedef MutualA PointsIntoCycle;
 
 typedef long OkBase;
 typedef (OkBase or DOMString) OkLeft;
-typedef (OkBase or boolean) OkRight;
+typedef (sequence<OkBase> or boolean) OkRight;
 typedef (OkLeft or OkRight) OkDiamond;
 
 [Exposed=Window]
@@ -849,6 +849,657 @@ dictionary SeqDict {
             "okDictMember",
         ):
             self.assertNotIn(okName, out)
+
+    def test_invalid_overloads_flagged_and_unknowns_conservative(self) -> None:
+        # Regression test for #1451: validate WebIDL #idl-overloading rules using the live spec,
+        # treating unresolved cross-spec references conservatively so valid specs are not rejected.
+        def runOverloads(idlText: str) -> tuple[str, int, int]:
+            parser = IDLParser()
+            ui = IDLUI(lineStart=0)
+            parser.parse(idlText, ui=ui)
+            buf = io.StringIO()
+            with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+                validateIDLOverloads(parser.constructs, symbolTable=parser.symbolTable)
+                counts = m.getState().categoryCounts
+                return buf.getvalue(), counts["fatal"], counts["warning"]
+
+        validIdl = """
+enum Color { "red", "blue" };
+dictionary Opts { long x; };
+callback NormalCb = undefined ();
+callback interface CbIface { undefined handle(); };
+typedef [Clamp] long ClampedLong;
+typedef (long or DOMString) NumOrStr;
+typedef Promise<undefined> VoidPromise;
+[Exposed=Window] interface Alpha {};
+[Exposed=Window] interface Beta {};
+[Exposed=Window] interface SubForeignA : ForeignBase {};
+[Exposed=Window] interface SubForeignB : ForeignBase {};
+partial interface PartialA {};
+partial interface PartialB {};
+
+[Exposed=Window,
+ LegacyFactoryFunction=Make(long x),
+ LegacyFactoryFunction=Make(DOMString y)]
+interface Valid {
+  constructor();
+  constructor(Alpha a);
+  constructor(Beta b);
+
+  // Live #distinguishable-table pairs (including notes a, c, d, undefined, symbol, async_sequence).
+  undefined undefOk(undefined x);
+  undefined undefOk(boolean x);
+  undefined undefOk(long x);
+  undefined undefOk(DOMString x);
+  undefined undefOk(object x);
+  undefined undefOk(symbol x);
+
+  undefined cbVsDict(NormalCb cb);
+  undefined cbVsDict(Opts opts);
+
+  undefined cbVsRecord(NormalCb cb);
+  undefined cbVsRecord(record<DOMString, long> rec);
+
+  undefined cbVsCbIface(Function cb);
+  undefined cbVsCbIface(CbIface ci);
+
+  undefined strVsAsyncSeq(DOMString s);
+  undefined strVsAsyncSeq(async_sequence<long> seq);
+
+  undefined asyncSeqVsDict(async_sequence<long> seq);
+  undefined asyncSeqVsDict(Opts opts);
+
+  undefined buffers(ArrayBuffer a);
+  undefined buffers(SharedArrayBuffer b);
+  undefined buffers(Uint8Array c);
+  undefined buffers(BigInt64Array d);
+  undefined buffers(Alpha e);
+
+  undefined viewVsBuf(ArrayBufferView v);
+  undefined viewVsBuf(ArrayBuffer b);
+
+  undefined nullVsRecord(long? x);
+  undefined nullVsRecord(record<DOMString, long> r);
+
+  undefined nullVsCbIface(long? x);
+  undefined nullVsCbIface(CbIface c);
+
+  // bigint vs numeric is allowed when NOT at the distinguishing argument index,
+  // or when both live in the same overload's union (or as a matching prefix).
+  undefined bigintAfter(DOMString tag, bigint v);
+  undefined bigintAfter(boolean tag, long v);
+
+  undefined bigintSameUnion((bigint or long) v);
+  undefined bigintSameUnion(boolean flag);
+
+  undefined bigintUnionPrefix((bigint or long) v, DOMString tag);
+  undefined bigintUnionPrefix((bigint or long) v, boolean tag);
+
+  undefined bigintUnionMaybeSamePrefix((bigint or ForeignOne) v, DOMString tag);
+  undefined bigintUnionMaybeSamePrefix((long or ForeignTwo) v, boolean tag);
+
+  // Matching prefix types (including typedefs, annotations, whitespace, and union order).
+  undefined prefixTypedef(ClampedLong x, DOMString y);
+  undefined prefixTypedef([Clamp] long x, boolean y);
+
+  undefined prefixWs(unsigned  long x, DOMString y);
+  undefined prefixWs(unsigned long x, boolean y);
+
+  undefined prefixUnion(NumOrStr x, Alpha y);
+  undefined prefixUnion((DOMString or long) x, Beta y);
+
+  undefined prefixShared([AllowShared] (Uint8Array or Int8Array) x, DOMString y);
+  undefined prefixShared(([AllowShared] Uint8Array or [AllowShared] Int8Array) x, boolean y);
+
+  // Static and regular operations are separate overload kinds.
+  undefined sameName(long x);
+  static undefined sameName(long x);
+
+  // All-Promise returns (including via typedef).
+  Promise<long> allPromise(long x);
+  VoidPromise allPromise(DOMString y);
+
+  // Variadic and optional with distinct arities/distinguishing args.
+  undefined specEx(DOMString a);
+  undefined specEx(Alpha a, DOMString b, double... c);
+  undefined specEx();
+  undefined specEx(Beta a, DOMString b, optional DOMString c, double... d);
+
+  // Conservative handling of unknown cross-spec types.
+  undefined foreignPair(ForeignOne a);
+  undefined foreignPair(ForeignTwo b);
+
+  undefined foreignVsKnown(ForeignOne a, long b);
+  undefined foreignVsKnown(DOMString a, double b);
+
+  undefined foreignVsObject(CSSOMString a);
+  undefined foreignVsObject(object b);
+
+  undefined foreignVsNull(ForeignOne a);
+  undefined foreignVsNull(double? b);
+
+  undefined foreignPrefixSame(ForeignOne a, DOMString b);
+  undefined foreignPrefixSame(ForeignOne a, boolean b);
+
+  undefined foreignPrefixMaybeTypedef(long a, DOMString b);
+  undefined foreignPrefixMaybeTypedef(long a, boolean b);
+  undefined foreignPrefixMaybeTypedef(ForeignTypedef a, symbol b);
+
+  undefined foreignSeqUnion((sequence<ForeignOne> or long) a, DOMString b);
+  undefined foreignSeqUnion((sequence<DOMString> or long) a, boolean b);
+
+  undefined foreignInheritance(SubForeignA a);
+  undefined foreignInheritance(SubForeignB b);
+
+  undefined partialPair(PartialA a);
+  undefined partialPair(PartialB b);
+
+  Promise<long> foreignReturn(long x);
+  ForeignMaybePromise foreignReturn(DOMString y);
+};
+
+partial interface Valid {
+  // Static in partial does not overload regular in main interface.
+  static undefined undefOk(long x);
+};
+
+[Exposed=Window]
+namespace ValidNs {
+  boolean supports(DOMString cond);
+};
+partial namespace ValidNs {
+  boolean supports(DOMString prop, DOMString val);
+};
+"""
+        out, fatals, warnings = runOverloads(validIdl)
+        self.assertEqual(out, "")
+        self.assertEqual(fatals, 0)
+        self.assertEqual(warnings, 0)
+
+        invalidCases = [
+            # (snippet, expected substring)
+            (
+                "undefined f(DOMString a); undefined f(USVString b);",
+                "indistinguishable types 'DOMString' and 'USVString'",
+            ),
+            ("undefined f(DOMString a); undefined f(Color b);", "indistinguishable types 'DOMString' and 'Color'"),
+            (
+                "undefined f(long a); undefined f(unrestricted double b);",
+                "indistinguishable types 'long' and 'unrestricted double'",
+            ),
+            ("undefined f(undefined a); undefined f(Opts b);", "indistinguishable types 'undefined' and 'Opts'"),
+            (
+                "undefined f(undefined a); undefined f(record<DOMString, long> b);",
+                "indistinguishable types 'undefined' and 'record<DOMString, long>'",
+            ),
+            ("undefined f(OldCb a); undefined f(Opts b);", "indistinguishable types 'OldCb' and 'Opts'"),
+            (
+                "undefined f(async_sequence<long> a); undefined f(sequence<long> b);",
+                "indistinguishable types 'async_sequence<long>' and 'sequence<long>'",
+            ),
+            (
+                "undefined f(async_sequence<long> a); undefined f(FrozenArray<long> b);",
+                "indistinguishable types 'async_sequence<long>' and 'FrozenArray<long>'",
+            ),
+            (
+                "undefined f(object a); undefined f(async_sequence<long> b);",
+                "indistinguishable types 'object' and 'async_sequence<long>'",
+            ),
+            ("undefined f(object a); undefined f(PartialA b);", "indistinguishable types 'object' and 'PartialA'"),
+            ("undefined f(double? a); undefined f(Opts b);", "indistinguishable types 'double?' and 'Opts'"),
+            ("undefined f((Alpha or long)? a); undefined f((Beta or DOMString)? b);", "indistinguishable types"),
+            ("undefined f((Opts or long) a); undefined f((Beta or DOMString?) b);", "indistinguishable types"),
+            (
+                "undefined f(ForeignA? a); undefined f(ForeignB? b);",
+                "indistinguishable types 'ForeignA?' and 'ForeignB?'",
+            ),
+            ("undefined f(ForeignA? a); undefined f(Opts b);", "indistinguishable types 'ForeignA?' and 'Opts'"),
+            (
+                "undefined f(Promise<long> a); undefined f(ForeignA b);",
+                "indistinguishable types 'Promise<long>' and 'ForeignA'",
+            ),
+            ("undefined f(any a); undefined f(ForeignA b);", "indistinguishable types 'any' and 'ForeignA'"),
+            (
+                "undefined f(ObservableArray<long> a); undefined f(DOMString b);",
+                "indistinguishable types 'ObservableArray<long>' and 'DOMString'",
+            ),
+            ("undefined f(ForeignA a); undefined f(ForeignA b);", "indistinguishable types 'ForeignA' and 'ForeignA'"),
+            ("undefined f(Parent a); undefined f(Child b);", "indistinguishable types 'Parent' and 'Child'"),
+            (
+                "undefined f(SubForeign a); undefined f(ForeignBase b);",
+                "indistinguishable types 'SubForeign' and 'ForeignBase'",
+            ),
+            (
+                "undefined f(SubErr a); undefined f(DOMException b);",
+                "indistinguishable types 'SubErr' and 'DOMException'",
+            ),
+            (
+                "undefined f(BufferSource a); undefined f(Uint8Array b);",
+                "indistinguishable types 'BufferSource' and 'Uint8Array'",
+            ),
+            (
+                "undefined f(AllowSharedBufferSource a); undefined f(SharedArrayBuffer b);",
+                "indistinguishable types 'AllowSharedBufferSource' and 'SharedArrayBuffer'",
+            ),
+            (
+                "undefined f([AllowShared] Uint8Array a); undefined f(Uint8Array b);",
+                "indistinguishable types '[AllowShared] Uint8Array' and 'Uint8Array'",
+            ),
+            (
+                "undefined f(Function a); undefined f(VoidFunction b);",
+                "indistinguishable types 'Function' and 'VoidFunction'",
+            ),
+            (
+                "undefined f(bigint a); undefined f(long b);",
+                "distinguishing argument 1 cannot have both a bigint type ('bigint') and a numeric type ('long')",
+            ),
+            (
+                "undefined f(bigint? a); undefined f(double b);",
+                "distinguishing argument 1 cannot have both a bigint type ('bigint?') and a numeric type ('double')",
+            ),
+            (
+                "undefined f((bigint or DOMString) a); undefined f(long b);",
+                "distinguishing argument 1 cannot have both a bigint type ('(bigint or DOMString)') and a numeric type ('long')",
+            ),
+            (
+                "undefined f((bigint or DOMString) a); undefined f((double or boolean) b);",
+                "distinguishing argument 1 cannot have both a bigint type ('(bigint or DOMString)') and a numeric type ('(double or boolean)')",
+            ),
+            (
+                "undefined f((bigint or ForeignA) a); undefined f((long or ForeignB) b);",
+                "argument 1 cannot mix a bigint type ('(bigint or ForeignA)') and a numeric type ('(long or ForeignB)')",
+            ),
+            (
+                "undefined f((DOMString or long) a); undefined f(USVString b);",
+                "indistinguishable types '(DOMString or long)' and 'USVString'",
+            ),
+            (
+                "undefined f((DOMString or long) a); undefined f((boolean or double) b);",
+                "indistinguishable types '(DOMString or long)' and '(boolean or double)'",
+            ),
+            (
+                "undefined f(((Parent or DOMString) or boolean) a); undefined f((Child or symbol) b);",
+                "indistinguishable types '((Parent or DOMString) or boolean)' and '(Child or symbol)'",
+            ),
+            (
+                "undefined f((long or ForeignA) a); undefined f((double or ForeignB) b);",
+                "indistinguishable types '(long or ForeignA)' and '(double or ForeignB)'",
+            ),
+            (
+                "undefined f(bigint a, DOMString x); undefined f(long b, boolean y); undefined f(ForeignA c, symbol z);",
+                "argument 1 cannot mix a bigint type ('bigint') and a numeric type ('long')",
+            ),
+            ("undefined f(); undefined f(optional long a);", "multiple overloads can be called with 0 arguments"),
+            (
+                "undefined f(long... a); undefined f(DOMString... b);",
+                "multiple overloads can be called with 0 arguments",
+            ),
+            (
+                "undefined f(long a, optional long b, optional long c); undefined f(double a, optional long b, optional long c);",
+                "at 1 argument: argument 1 has indistinguishable types 'long' and 'double'",
+            ),
+            (
+                "undefined f(long a, double b, Alpha c); undefined f(double a, double b, DOMString c);",
+                "argument 1 (before distinguishing argument 3) must have the same type in all overloads, but got 'long' and 'double'",
+            ),
+            (
+                "undefined f(long a, ForeignA b); undefined f(double a, DOMString b);",
+                "argument 1 (before any distinguishing argument) must have the same type in all overloads, but got 'long' and 'double'",
+            ),
+            (
+                "undefined f([Clamp] long a, DOMString b); undefined f(long a, boolean b);",
+                "must have the same type in all overloads, but got '[Clamp] long' and 'long'",
+            ),
+            (
+                "undefined f(optional long a, optional DOMString b); undefined f(long a, boolean b);",
+                "must have the same optionality in all overloads, but got 'optional' and 'required'",
+            ),
+            (
+                "undefined f(long... a); undefined f(long a, DOMString b);",
+                "must have the same optionality in all overloads, but got 'variadic' and 'required'",
+            ),
+            (
+                "undefined f(long a, long b); undefined f(DOMString a, DOMString b); undefined f(long a, DOMString b);",
+                "at 2 arguments: no argument distinguishes all overloads",
+            ),
+            (
+                "Promise<long> f(long a); undefined f(DOMString b);",
+                "must either all return a Promise type or none of them may",
+            ),
+            (
+                "Promise<long> f(long a); void f(DOMString b);",
+                "must either all return a Promise type or none of them may",
+            ),
+            ("static undefined f(long a); static undefined f(double b);", "Invalid overloads for 'Bad/static f()'"),
+            ("constructor(long a); constructor(double b);", "Invalid overloads for 'Bad/constructor()'"),
+            ("getter DOMString item(unsigned long i); DOMString item(double d);", "Invalid overloads for 'Bad/item()'"),
+            (
+                "undefined f(ForeignA a, long b); undefined f(ForeignA a, double b);",
+                "at 2 arguments: no argument distinguishes all overloads (e.g. argument 2 has indistinguishable types 'long' and 'double')",
+            ),
+        ]
+        preamble = """
+enum Color { "red", "blue" };
+dictionary Opts { long x; };
+[LegacyTreatNonObjectAsNull] callback OldCb = any (any x);
+[Exposed=Window] interface Alpha {};
+[Exposed=Window] interface Beta {};
+[Exposed=Window] interface Parent {};
+[Exposed=Window] interface Child : Parent {};
+[Exposed=Window] interface SubForeign : ForeignBase {};
+[Exposed=Window] interface SubErr : DOMException {};
+partial interface PartialA {};
+"""
+        for snippet, expected in invalidCases:
+            with self.subTest(snippet=snippet):
+                out, fatals, warnings = runOverloads(
+                    f"{preamble}\n[Exposed=Window] interface Bad {{\n  {snippet}\n}};\n",
+                )
+                self.assertEqual(fatals, 1, msg=f"Expected 1 fatal for {snippet!r}, got:\n{out}")
+                self.assertEqual(warnings, 0, msg=out)
+                self.assertIn(expected, out)
+
+        # Recursive typedefs do not crash overload validation or emit spurious overload errors.
+        cycleOut, cycleFatals, _ = runOverloads(
+            "typedef Loop Loop;\n[Exposed=Window] interface C { undefined f(Loop a); undefined f(long b); };\n",
+        )
+        self.assertEqual(cycleOut, "")
+        self.assertEqual(cycleFatals, 0)
+
+        # Two included mixins defining the same operation also conflict on the target interface.
+        twoMixOut, twoMixFatals, _ = runOverloads(
+            "interface mixin M1 { undefined ping(long a); };\n"
+            + "interface mixin M2 { undefined ping(DOMString b); };\n"
+            + "interface Target {};\n"
+            + "Target includes M1;\n"
+            + "Target includes M2;\n",
+        )
+        self.assertEqual(twoMixFatals, 1, msg=twoMixOut)
+        self.assertIn("Including mixin 'M2' in 'Target' overloads operation 'ping()'", twoMixOut)
+        self.assertIn("(also defined on 'M1')", twoMixOut)
+
+        # End-to-end Spec run: exact line numbers, [LegacyFactoryFunction], cross-definition
+        # (partial interface, partial mixin, includes), and namespace overloads across blocks.
+        bsText = """<pre class=metadata>
+Title: Overload Validation Test
+Group: test
+Shortname: overload-val
+Level: 1
+Status: LS
+ED: http://example.com/overload-val
+Abstract: Testing WebIDL overload validation.
+Editor: Example Editor
+Date: 1970-01-01
+</pre>
+
+<xmp class=idl unmatched-idl-dfn>
+[Exposed=Window,
+ LegacyFactoryFunction=Make(long a),
+ LegacyFactoryFunction=Make(double b)]
+interface Host {
+  undefined split(long x);
+  undefined fromMix(long x);
+};
+interface mixin Mix {
+  undefined fromMix(DOMString y);
+  undefined mixSplit(long x);
+};
+partial interface mixin Mix {
+  undefined mixSplit(DOMString y);
+};
+[Exposed=Window]
+namespace Ns {
+  undefined run(long x);
+};
+</xmp>
+
+<xmp class=idl unmatched-idl-dfn>
+partial interface Host {
+  undefined split(DOMString y);
+};
+Host includes Mix;
+partial namespace Ns {
+  undefined run(double y);
+};
+</xmp>
+"""
+        buf = io.StringIO()
+        with (
+            m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"),
+            Spec(
+                inputSource=InputSource.StringInputSource(bsText, sourceName="<overload-test>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            ) as doc,
+        ):
+            doc.preprocess()
+            fatalCount = m.getState().categoryCounts["fatal"]
+        out = buf.getvalue()
+        self.assertEqual(fatalCount, 5, msg=out)
+        self.assertIn("LINE 16: Invalid overloads for 'Host/Make()' at 1 argument", out)
+        self.assertIn(
+            "LINE 26: Operation 'Mix/mixSplit()' must not be overloaded across separate interface mixin and partial interface mixin definitions.",
+            out,
+        )
+        self.assertIn(
+            "LINE 36: Operation 'Host/split()' must not be overloaded across separate interface and partial interface definitions.",
+            out,
+        )
+        self.assertIn(
+            "LINE 38: Including mixin 'Mix' in 'Host' overloads operation 'fromMix()' across separate definitions (also defined on 'Host').",
+            out,
+        )
+        self.assertIn("LINE 40: Invalid overloads for 'Ns/run()' at 1 argument", out)
+
+    def test_invalid_union_and_nullable_union_types_flagged(self) -> None:
+        # Regression test for #1452: validate WebIDL #idl-union and nullable-union (#idl-nullable-type)
+        # constraints using the live spec, treating unresolved cross-spec types conservatively.
+        def runValidate(idlText: str) -> tuple[str, int, int]:
+            parser = IDLParser()
+            ui = IDLUI(lineStart=0)
+            parser.parse(idlText, ui=ui)
+            buf = io.StringIO()
+            with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+                validateIDLConstructs(parser.constructs, symbolTable=parser.symbolTable, ui=ui)
+                counts = m.getState().categoryCounts
+                return buf.getvalue(), counts["fatal"], counts["warning"]
+
+        preamble = """
+enum Color { "red", "blue" };
+dictionary Opts { required long x; };
+callback NormalCb = undefined ();
+[LegacyTreatNonObjectAsNull] callback OldCb = any (any x);
+callback interface CbIface { undefined handle(); };
+[Exposed=Window] interface Alpha {};
+[Exposed=Window] interface Beta {};
+[Exposed=Window] interface Parent {};
+[Exposed=Window] interface Child : Parent {};
+[Exposed=Window] interface SubForeign : ForeignBase {};
+partial interface PartialA {};
+partial interface PartialB {};
+typedef any AnyAlias;
+typedef Promise<long> PromAlias;
+typedef long? MaybeLong;
+typedef (long or DOMString) NumOrStr;
+typedef (long or Opts) DictUnion;
+typedef (long? or DOMString) NullMemUnion;
+typedef (long or DOMString)? NullableUnion;
+"""
+
+        validIdl = preamble + """
+[Exposed=Window]
+interface Valid {
+  undefined a((long or DOMString)? x);
+  undefined b((long? or DOMString) x);
+  undefined c((long or Opts) x);
+  undefined d((long? or record<DOMString, long>) x);
+  undefined e((long? or CbIface) x);
+  undefined f((record<DOMString, long> or long)? x);
+  undefined g((NormalCb or Opts) x);
+  undefined h((DOMString or async_sequence<long>) x);
+  undefined i((undefined or boolean or long or DOMString or object or symbol) x);
+  undefined j((bigint or long) x);
+  undefined k((ArrayBufferView or ArrayBuffer)? x);
+  undefined l(BufferSource? x);
+  undefined m(NumOrStr? x);
+  undefined n((Alpha or Beta or Uint8Array or SharedArrayBuffer) x);
+  // Conservative on unknown cross-spec types.
+  undefined o((ForeignA or ForeignB)? x);
+  undefined p((long? or ForeignA) x);
+  undefined q((Opts or ForeignA) x);
+  undefined r((CSSOMString or object) x);
+  undefined s((PartialA or PartialB) x);
+  undefined t(ForeignTypedef? x);
+};
+"""
+        out, fatals, warnings = runValidate(validIdl)
+        self.assertEqual(out, "")
+        self.assertEqual(fatals, 0)
+        self.assertEqual(warnings, 0)
+
+        invalidCases = [
+            # Nullable-union and nullable-member rules (#idl-nullable-type, #idl-union)
+            ("undefined f((long? or DOMString?) x);", "at most one nullable member type"),
+            ("undefined f((MaybeLong or DOMString?) x);", "at most one nullable member type"),
+            ("undefined f(((long? or DOMString) or boolean?) x);", "at most one nullable member type"),
+            ("undefined f((ForeignA? or ForeignB?) x);", "at most one nullable member type"),
+            (
+                "undefined f((long? or Opts) x);",
+                "cannot have both a nullable member type and a dictionary type ('Opts')",
+            ),
+            (
+                "undefined f((Opts? or long) x);",
+                "cannot have both a nullable member type and a dictionary type ('Opts')",
+            ),
+            (
+                "undefined f((DictUnion or boolean?) x);",
+                "cannot have both a nullable member type and a dictionary type ('Opts')",
+            ),
+            (
+                "undefined f((ForeignA? or Opts) x);",
+                "cannot have both a nullable member type and a dictionary type ('Opts')",
+            ),
+            (
+                "undefined f((long? or DOMString)? x);",
+                "already includes a nullable member type cannot be nullable",
+            ),
+            ("undefined f((Opts or long)? x);", "containing dictionary type 'Opts' cannot be nullable"),
+            ("undefined f(DictUnion? x);", "'DictUnion' contains dictionary type 'Opts' and cannot be nullable"),
+            (
+                "undefined f(NullMemUnion? x);",
+                "'NullMemUnion' already includes a nullable member type and cannot be nullable",
+            ),
+            ("undefined f(NullableUnion? x);", "'NullableUnion' is already nullable"),
+            # Forbidden member types
+            ("undefined f((any or long) x);", "'any' cannot be a union member type"),
+            ("undefined f((AnyAlias or long) x);", "'any' cannot be a union member type"),
+            (
+                "undefined f((Promise<long> or DOMString) x);",
+                "Promise type 'Promise<long>' cannot be a union member type",
+            ),
+            ("undefined f((PromAlias or DOMString) x);", "Promise type 'PromAlias' cannot be a union member type"),
+            # Pairwise distinguishability of flattened members (including live-spec rules)
+            ("undefined f((DOMString or USVString) x);", "'DOMString' and 'USVString' are not distinguishable"),
+            ("undefined f((DOMString or Color) x);", "'DOMString' and 'Color' are not distinguishable"),
+            ("undefined f((long or long) x);", "'long' and 'long' are not distinguishable"),
+            ("undefined f((ForeignA or ForeignA) x);", "'ForeignA' and 'ForeignA' are not distinguishable"),
+            ("undefined f((undefined or Opts) x);", "'undefined' and 'Opts' are not distinguishable"),
+            ("undefined f((OldCb or Opts) x);", "'OldCb' and 'Opts' are not distinguishable"),
+            (
+                "undefined f((async_sequence<long> or sequence<long>) x);",
+                "'async_sequence<long>' and 'sequence<long>' are not distinguishable",
+            ),
+            ("undefined f((object or PartialA) x);", "'object' and 'PartialA' are not distinguishable"),
+            ("undefined f((Parent or Child) x);", "'Parent' and 'Child' are not distinguishable"),
+            ("undefined f((SubForeign or ForeignBase) x);", "'SubForeign' and 'ForeignBase' are not distinguishable"),
+            (
+                "undefined f((BufferSource or Uint8Array) x);",
+                "'Uint8Array' (in 'BufferSource') and 'Uint8Array' are not distinguishable",
+            ),
+            # Only one error per conflicting direct-member pair (not 13 for every typed array).
+            ("undefined f((BufferSource or ArrayBufferView) x);", "are not distinguishable"),
+            (
+                "undefined f((NumOrStr or double) x);",
+                "'long' (in 'NumOrStr') and 'double' are not distinguishable",
+            ),
+            # Nested inside generics and non-argument positions
+            ("undefined f(sequence<(long or double)> x);", "'long' and 'double' are not distinguishable"),
+            ("Promise<(Opts or long)?> f();", "containing dictionary type 'Opts' cannot be nullable"),
+            ("undefined f(record<DOMString, (long? or DOMString?)> x);", "at most one nullable member type"),
+            (
+                "readonly attribute (DOMString or USVString) attr;",
+                "'DOMString' and 'USVString' are not distinguishable",
+            ),
+            ("maplike<DOMString, (long or double)>;", "'long' and 'double' are not distinguishable"),
+            ("setlike<(long or double)>;", "'long' and 'double' are not distinguishable"),
+            ("iterable<(long or double)>;", "'long' and 'double' are not distinguishable"),
+            # Nested invalid unions are reported once, not duplicated on the outer union.
+            ("undefined f(((long or double) or DOMString) x);", "Invalid union type '(long or double)'"),
+            ("undefined f(((long? or DOMString?) or boolean) x);", "Invalid union type '(long? or DOMString?)'"),
+            ("undefined f(((long? or Opts) or boolean) x);", "Invalid union type '(long? or Opts)'"),
+        ]
+        for snippet, expected in invalidCases:
+            with self.subTest(snippet=snippet):
+                out, fatals, warnings = runValidate(
+                    f"{preamble}\n[Exposed=Window] interface Bad {{\n  {snippet}\n}};\n",
+                )
+                self.assertEqual(fatals, 1, msg=f"Expected 1 fatal for {snippet!r}, got:\n{out}")
+                self.assertEqual(warnings, 0, msg=out)
+                self.assertIn(expected, out)
+
+        # Invalid union typedef is reported once at its declaration, not repeated at each use site;
+        # recursive union typedefs only report the recursion error.
+        tdOut, tdFatals, _ = runValidate(
+            "typedef (long or double) BadU;\n"
+            + "[Exposed=Window] interface Uses { undefined a(BadU x); undefined b(BadU y); };\n"
+            + "typedef (Loop or long) Loop;\n",
+        )
+        self.assertEqual(tdFatals, 2, msg=tdOut)
+        self.assertIn("Invalid union type '(long or double)'", tdOut)
+        self.assertIn("Typedef 'Loop' cannot refer to itself.", tdOut)
+
+        # End-to-end Spec run: exact line numbers across typedef, dictionary member, callback, and attribute.
+        bsText = """<pre class=metadata>
+Title: Union Validation Test
+Group: test
+Shortname: union-val
+Level: 1
+Status: LS
+ED: http://example.com/union-val
+Abstract: Testing WebIDL union and nullable-union validation.
+Editor: Example Editor
+Date: 1970-01-01
+</pre>
+
+<xmp class=idl unmatched-idl-dfn>
+dictionary Opts { required long x; };
+typedef (Opts or long) OptsOrLong;
+dictionary Holder {
+  OptsOrLong? badField;
+};
+callback BadCb = (long? or DOMString?) ();
+[Exposed=Window]
+interface Host {
+  readonly attribute (DOMString or USVString) badAttr;
+};
+</xmp>
+"""
+        buf = io.StringIO()
+        with (
+            m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"),
+            Spec(
+                inputSource=InputSource.StringInputSource(bsText, sourceName="<union-test>"),
+                fileRequester=retrieve.DataFileRequester(fileType="readonly"),
+                testing=True,
+            ) as doc,
+        ):
+            doc.preprocess()
+            fatalCount = m.getState().categoryCounts["fatal"]
+        out = buf.getvalue()
+        self.assertEqual(fatalCount, 3, msg=out)
+        self.assertIn("LINE 17: Invalid nullable union type 'OptsOrLong?'", out)
+        self.assertIn("LINE 19: Invalid union type '(long? or DOMString?)'", out)
+        self.assertIn("LINE 22: Invalid union type '(DOMString or USVString)'", out)
 
     def test_idl_prose_dfn_case_mismatched_for_warns(self) -> None:
         # Regression test for #2199: a prose `<dfn>` whose `for` differs only in capitalization

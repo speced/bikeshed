@@ -641,7 +641,7 @@ enum BarEnum { "", "bar" };
 [Exposed=Window]
 interface Foo {
 \tundefined foo(
-\t\tPromise<(DOMString or unsigned long or BarEnum)?> a,
+\t\tPromise<(boolean or unsigned long or BarEnum)?> a,
 \t\tany b,
 \t\t([Clamp] unsigned long? or sequence<record<DOMString, [Exposed=(Window, Worker)] short>>) c
 \t);

@@ -58,6 +58,7 @@ These affected a lot of my integration tests, and are likely to bite a meaningfu
 * Don't generate/insert standard boilerplate when there's a custom boilerplate that'll go there later anyway. ([Issue 1503](https://github.com/speced/bikeshed/issues/1503).)
 * Don't convert -- to em-dash inside of opaque elements. ([Issue 2568](https://github.com/speced/bikeshed/issues/2568).)
 * Added a new default-on lint 'missing-manual-idl-dfns' that complains if any IDL methods or attributes don't have a manual definition. ([Issue 1431](https://github.com/speced/bikeshed/issues/1431))
+* Disallow indistinguishable unions and overloads. Conservative check, might not catch cross-spec problems yet.
 
 ## 9.1.1 - 2026-12-22
 
