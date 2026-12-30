@@ -167,6 +167,46 @@ class TestCommentsDoctypesAttrsAndLines(unittest.TestCase):
         hrefs = [a.get("href") for a in h.findByTag(linkBody, "a")]
         self.assertEqual(hrefs, ["https://example.com/?arg1=foo&arg2=bar"] * 7)
 
+    def test_raw_svg_cdata_is_literal_text(self) -> None:
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            nodes = h.parseRawHTML(
+                "<svg><text>before <![CDATA[<g>&amp;\n]]> after</text><circle/></svg>",
+                context="included SVG",
+            )
+        self.assertEqual(buf.getvalue(), "")
+        svg = nodes[0]
+        assert isinstance(svg, Element)
+        text = h.findFirstByTag(svg, "text")
+        assert text is not None
+        self.assertEqual(text.children, ["before <g>&amp;\n after"])
+        self.assertIsNotNone(h.findFirstByTag(svg, "circle"))
+
+    def test_inline_svg_cdata_after_html_integration_point(self) -> None:
+        body, console = _parseDoc(
+            "<svg><foreignObject><svg><desc><![CDATA[<g>]]></desc></svg></foreignObject></svg>",
+            markdownBlock=False,
+        )
+        self.assertEqual(console, "")
+        desc = h.findFirstByTag(body, "desc")
+        assert desc is not None
+        self.assertEqual(desc.children, ["<g>"])
+
+    def test_cdata_in_html_is_rejected(self) -> None:
+        for source in (
+            "<div><![CDATA[plain]]></div>",
+            "<svg><foreignObject><div><![CDATA[plain]]></div></foreignObject></svg>",
+        ):
+            with self.subTest(source=source):
+                _, console = _parseDoc(source, markdownBlock=False)
+                self.assertIn("CDATA sections ('<![CDATA[...]]>') aren't supported in HTML", console)
+
+    def test_unterminated_svg_cdata_reports_its_location(self) -> None:
+        buf = io.StringIO()
+        with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing", printOn="everything"):
+            h.parseRawHTML("<svg>\n<![CDATA[<g>&abc;", context="included SVG", startLine=7)
+        self.assertIn("LINE 8:1 of included SVG: Hit EOF in the middle of a CDATA section.", buf.getvalue())
+
     def test_doctypes_and_processing_instructions_with_line_tracking(self) -> None:
         src = textwrap.dedent(
             """\

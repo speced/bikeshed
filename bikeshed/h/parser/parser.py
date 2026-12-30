@@ -483,6 +483,25 @@ def _tryMarkdownAutolink(s: Stream, start: int) -> ResultT[list[ParserNode]]:
     return Err(start)
 
 
+def _parseSvgCdata(s: Stream, start: int) -> ResultT[SafeText]:
+    """Parse CDATA as literal text inside SVG, respecting HTML integration points."""
+    for depth, entry in enumerate(reversed(s.openEls.tags)):
+        tag = entry.startTag.tag
+        if tag == "svg":
+            break
+        if depth and tag in ("foreignobject", "desc", "title"):
+            return Err(start)
+    else:
+        return Err(start)
+    dataStart = start + len("<![CDATA[")
+    dataEnd = s.chars.find("]]>", dataStart)
+    if dataEnd == -1:
+        m.die("Hit EOF in the middle of a CDATA section.", lineNum=s.loc(start))
+        return Ok(SafeText.fromStream(s, start, s.length, s.chars[dataStart:]), s.length)
+    end = dataEnd + 3
+    return Ok(SafeText.fromStream(s, start, end, s.chars[dataStart:dataEnd]), end)
+
+
 def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNode]]:
     """Dispatch constructs starting with `<`: doctypes, comments, tags, raw elements, metadata blocks, repo links, and Markdown autolinks."""
     if s.metadataSpans and (metaEnd := s.metadataSpans.get(start)) is not None:
@@ -490,6 +509,10 @@ def parseAngleStart(s: Stream, start: int) -> ResultT[ParserNode | list[ParserNo
     i = start + 1
     nextCh = s.chars[i] if i < s.length else ""
     if nextCh == "!":
+        if s.chars.startswith("<![CDATA[", start):
+            cdataRes = _parseSvgCdata(s, start)
+            if isOk(cdataRes):
+                return cdataRes
         if not s.chars.startswith("--", i + 1):
             autolinkRes = _tryMarkdownAutolink(s, start)
             if isOk(autolinkRes):
