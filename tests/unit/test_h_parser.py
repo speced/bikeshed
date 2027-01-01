@@ -328,6 +328,27 @@ class TestInlineAndBlockParsing(unittest.TestCase):
         self.assertEqual([li.textContent().strip() for li in ul.elementChildren()], ["item 1", "item 2"])
         self.assertIn(">strong</strong>", strFromNodes(nodes))
 
+    def test_unmatched_paragraph_diagnostic_tracks_markdown_autoclose(self) -> None:
+        cases = [
+            ("<p>One.\n\nTwo.\n</p>\n", True, True),
+            ("<p>One.\n\nTwo.\n</p>\n", False, False),
+            ("</p>\n", True, False),
+            ("<p>One.\n<div>Two.</div>\n</p>\n", True, False),
+            ("<p>One.\n\nTwo.\n<p>Three.</p>\n</p>\n", True, False),
+            ("<p>One.\n\nTwo.\n</i>\n</p>\n</p>\n", True, True),
+        ]
+        for source, markdownBlock, expectHint in cases:
+            with self.subTest(source=source, markdownBlock=markdownBlock):
+                buf = io.StringIO()
+                with m.newMessageState(fh=buf, printMode="plain", dieOn="nothing"):
+                    initialDocumentParse(source, ParseConfig(markdownBlock=markdownBlock))
+                diagnostic = "implicitly closed at 3:1 when a Markdown block started"
+                if expectHint:
+                    self.assertIn("The last <p>, opened at 1:1, was " + diagnostic, buf.getvalue())
+                    self.assertEqual(buf.getvalue().count(diagnostic), 1)
+                else:
+                    self.assertNotIn(diagnostic, buf.getvalue())
+
     def test_markdown_emphasis_fences_links_and_blockquotes(self) -> None:
         cfg = ParseConfig(
             markdownBlock=True,

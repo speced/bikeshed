@@ -670,7 +670,7 @@ def _autoClosePreLineParagraph(
         and preLineTagDepth - 1 < len(s.openEls.tags)
         and s.openEls.tags[preLineTagDepth - 1] is preLineTopP
     ):
-        s.openEls.popEntry(preLineTagDepth - 1)
+        s.openEls.closeParagraphForMarkdown(preLineTagDepth - 1, s.loc(lineStart))
         preLineTagDepth -= 1
         if hasContainer:
             preLineParentContext = s.openEls.directParentContext(preLineTagDepth)
