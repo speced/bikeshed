@@ -88,6 +88,7 @@ class TagStack:
     _prodCount: int = 0
     _containerCount: int = 0
     _pCount: int = 0
+    _lastMarkdownClosedParagraph: tuple[str, str] | None = None
     _tagCounts: dict[str, int] = field(default_factory=dict)
     # Tracks enclosing Markdown-synthesized block elements without polluting `self.tags` for HTML end-tag matching.
     _blockParents: list[BlockParent] = field(default_factory=list)
@@ -162,6 +163,7 @@ class TagStack:
             self._containerCount += 1
         elif tag == "p":
             self._pCount += 1
+            self._lastMarkdownClosedParagraph = None
         self._tagCounts[tag] = self._tagCounts.get(tag, 0) + 1
 
     def popEntry(self, index: int = -1) -> TagStackEntry:
@@ -182,6 +184,11 @@ class TagStack:
             self._pCount -= 1
         self._tagCounts[tag] -= 1
         return entry
+
+    def closeParagraphForMarkdown(self, index: int, blockLoc: str) -> None:
+        """Close the open HTML paragraph and remember where Markdown closed it."""
+        entry = self.popEntry(index)
+        self._lastMarkdownClosedParagraph = (entry.startTag.loc, blockLoc)
 
     def pushSynthetic(self, startTag: StartTag) -> TagStackSyntheticEntry:
         """Push a synthetic container entry (e.g. a Markdown-generated `<ul>`/`<ol>`/`<dl>`) onto the stack."""
@@ -296,8 +303,16 @@ class TagStack:
             # a markup error to report.
             openTags = self.printOpenTags()
             openTagsMsg = f"\nOpen tags: {', '.join(openTags)}" if openTags else ""
+            paragraphHint = ""
+            if tag == "p" and self._lastMarkdownClosedParagraph is not None:
+                startLoc, blockLoc = self._lastMarkdownClosedParagraph
+                self._lastMarkdownClosedParagraph = None
+                paragraphHint = (
+                    f"\nThe last <p>, opened at {startLoc}, was implicitly closed at {blockLoc} when a Markdown block started."
+                    + " Use separate paragraphs or wrap them in a <div>."
+                )
             m.die(
-                f"Saw an end tag {node}, but there's no open element corresponding to it.{openTagsMsg}",
+                f"Saw an end tag {node}, but there's no open element corresponding to it.{openTagsMsg}{paragraphHint}",
                 lineNum=node.loc,
             )
         return self._opaqueCount != prevOpaque or self._prodCount != prevProd
